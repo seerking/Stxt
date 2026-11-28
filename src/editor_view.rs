@@ -483,8 +483,7 @@ impl EntityInputHandler for EditorView {
             .map(|r| self.range_from_utf16(r))
             .or_else(|| self.doc.marked_range.clone())
             .unwrap_or_else(|| self.doc.selection_range());
-        self.doc.marked_range = None;
-        self.doc.replace_char_range(range, new_text, true);
+        self.doc.commit_ime_text(range, new_text);
         self.emit_content_changed(cx);
     }
 
@@ -502,14 +501,8 @@ impl EntityInputHandler for EditorView {
             .or_else(|| self.doc.marked_range.clone())
             .unwrap_or_else(|| self.doc.selection_range());
 
-        // IME 组合过程不打断撤销栈，确认上屏时由 replace_text_in_range 记入撤销
-        self.doc.replace_char_range(range.clone(), new_text, false);
-        let new_chars = new_text.chars().count();
-        if new_chars > 0 {
-            self.doc.marked_range = Some(range.start..range.start + new_chars);
-        } else {
-            self.doc.marked_range = None;
-        }
+        // IME 组合过程通过事务记录原始选区，确认上屏时合并为单条撤销
+        self.doc.update_ime_preedit(range.clone(), new_text);
         if let Some(sel_u16) = new_selected_range_utf16 {
             let start_base_u16 = self.char_to_utf16(range.start);
             let s = self.utf16_to_char(start_base_u16 + sel_u16.start);

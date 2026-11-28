@@ -1,50 +1,136 @@
+use crate::session::app_data_dir;
 use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::mpsc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// Stxt单实例通信地址（仅绑定本机回环 127.0.0.1，极速握手 < 2ms，不依赖额外 Win32 命名管道权限）
-const SINGLE_INSTANCE_ADDR: &str = "127.0.0.1:47291";
+#[derive(Serialize, Deserialize)]
+struct InstanceLockInfo {
+    port: u16,
+    token: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct InstanceForwardMsg {
+    token: String,
+    paths: Vec<String>,
+}
+
+fn generate_handshake_token() -> String {
+    let mut hasher = DefaultHasher::new();
+    std::process::id().hash(&mut hasher);
+    if let Ok(d) = SystemTime::now().duration_since(UNIX_EPOCH) {
+        d.as_nanos().hash(&mut hasher);
+    }
+    format!("{:016x}", hasher.finish())
+}
+
+#[cfg(target_os = "windows")]
+fn try_acquire_named_mutex() -> Option<usize> {
+    extern "system" {
+        fn CreateMutexW(
+            lp_mutex_attributes: *const std::ffi::c_void,
+            b_initial_owner: i32,
+            lp_name: *const u16,
+        ) -> usize;
+        fn GetLastError() -> u32;
+        fn CloseHandle(h_object: usize) -> i32;
+    }
+    const ERROR_ALREADY_EXISTS: u32 = 183;
+    let name: Vec<u16> = "Local\\Stxt_SingleInstance_Mutex\0"
+        .encode_utf16()
+        .collect();
+    unsafe {
+        let handle = CreateMutexW(std::ptr::null(), 1, name.as_ptr());
+        if handle == 0 {
+            return None;
+        }
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            CloseHandle(handle);
+            return None;
+        }
+        Some(handle)
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn try_acquire_named_mutex() -> Option<usize> {
+    Some(1)
+}
 
 /// 单实例原子抢占：
-/// 先尝试 `TcpListener::bind`（未运行时耗时 < 0.05ms，彻底规避 Windows `connect()` 2.5s TCP SYN 重试延迟！）。
-/// - 返回 `Some(rx)`：当前进程是首个实例，已在后台线程监听后续打开请求；
-/// - 返回 `None`：已有实例运行，已将文件路径转发给它，当前进程应立即退出。
+/// Windows 下使用命名互斥体 (`Local\Stxt_SingleInstance_Mutex`) 判定首个实例，
+/// 并通过随机本地回环端口 + 握手令牌转发文件路径，避免固定端口被其它程序占用时误发数据。
 pub fn acquire_single_instance_or_forward(files: &[PathBuf]) -> Option<mpsc::Receiver<Vec<PathBuf>>> {
-    if let Ok(listener) = TcpListener::bind(SINGLE_INSTANCE_ADDR) {
-        let (tx, rx) = mpsc::channel::<Vec<PathBuf>>();
-        std::thread::Builder::new()
-            .name("Stxt-single-instance".to_string())
-            .spawn(move || {
-                for conn in listener.incoming().flatten() {
-                    let mut reader = BufReader::new(conn);
-                    let mut line = String::new();
-                    if reader.read_line(&mut line).is_ok() {
-                        let paths: Vec<PathBuf> = serde_json::from_str::<Vec<String>>(line.trim())
-                            .unwrap_or_default()
-                            .into_iter()
-                            .map(PathBuf::from)
-                            .collect();
-                        let _ = tx.send(paths);
-                    }
+    let lock_path = app_data_dir().join("instance.lock");
+
+    if let Some(_mutex_handle) = try_acquire_named_mutex() {
+        if let Ok(listener) = TcpListener::bind("127.0.0.1:0") {
+            let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
+            let token = generate_handshake_token();
+            if port != 0 {
+                let info = InstanceLockInfo {
+                    port,
+                    token: token.clone(),
+                };
+                if let Ok(json) = serde_json::to_string(&info) {
+                    let _ = std::fs::write(&lock_path, json);
                 }
-            })
-            .ok();
-        return Some(rx);
+            }
+            let (tx, rx) = mpsc::channel::<Vec<PathBuf>>();
+            std::thread::Builder::new()
+                .name("Stxt-single-instance".to_string())
+                .spawn(move || {
+                    // 保持 _mutex_handle 在进程生命周期内有效，避免其它实例重复抢占
+                    let _keep_mutex = _mutex_handle;
+                    for conn in listener.incoming().flatten() {
+                        let mut reader = BufReader::new(conn);
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).is_ok() {
+                            if let Ok(msg) = serde_json::from_str::<InstanceForwardMsg>(line.trim()) {
+                                if msg.token == token {
+                                    let paths: Vec<PathBuf> =
+                                        msg.paths.into_iter().map(PathBuf::from).collect();
+                                    let _ = tx.send(paths);
+                                }
+                            }
+                        }
+                    }
+                })
+                .ok();
+            return Some(rx);
+        }
+        return None;
     }
 
-    // 端口已被已有实例占用：connect() 会立刻在 < 1ms 内连上，转发路径后退出
-    if let Ok(mut stream) = TcpStream::connect(SINGLE_INSTANCE_ADDR) {
-        let paths: Vec<String> = files
-            .iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect();
-        if let Ok(json) = serde_json::to_string(&paths) {
-            let _ = stream.write_all(json.as_bytes());
-            let _ = stream.write_all(b"\n");
-            let _ = stream.flush();
+    // 已有实例运行：等待锁文件就绪并校验握手令牌后转发路径
+    for _ in 0..10 {
+        if let Ok(content) = std::fs::read_to_string(&lock_path) {
+            if let Ok(info) = serde_json::from_str::<InstanceLockInfo>(&content) {
+                let addr = format!("127.0.0.1:{}", info.port);
+                if let Ok(mut stream) = TcpStream::connect(&addr) {
+                    let msg = InstanceForwardMsg {
+                        token: info.token,
+                        paths: files
+                            .iter()
+                            .map(|p| p.to_string_lossy().into_owned())
+                            .collect(),
+                    };
+                    if let Ok(json) = serde_json::to_string(&msg) {
+                        let _ = stream.write_all(json.as_bytes());
+                        let _ = stream.write_all(b"\n");
+                        let _ = stream.flush();
+                    }
+                    break;
+                }
+            }
         }
+        std::thread::sleep(Duration::from_millis(30));
     }
     None
 }

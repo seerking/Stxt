@@ -11,6 +11,7 @@ pub struct ReleaseInfo {
     pub tag_name: String,
     pub html_url: String,
     pub zip_download_url: Option<String>,
+    pub sha256sums_url: Option<String>,
     pub notes: String,
 }
 
@@ -49,6 +50,31 @@ pub fn is_newer_version(current: &str, latest: &str) -> bool {
     parse(latest) > parse(current)
 }
 
+pub fn parse_sha256_for_asset(sums_text: &str, asset_name: &str) -> Option<String> {
+    let target_name = asset_name.trim();
+    for line in sums_text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let Some(hash) = parts.next() else {
+            continue;
+        };
+        let Some(name) = parts.next() else {
+            continue;
+        };
+        let clean_name = name.trim_start_matches('*');
+        if clean_name.eq_ignore_ascii_case(target_name)
+            && hash.len() == 64
+            && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Some(hash.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
 /// 在后台线程中检查 GitHub 最新 Release（零额外 HTTP 库，复用 Windows 内置 curl.exe）
 pub fn check_latest_release() -> Result<ReleaseInfo> {
     let mut cmd = Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
@@ -81,19 +107,33 @@ pub fn check_latest_release() -> Result<ReleaseInfo> {
         .iter()
         .find(|a| a.name.to_ascii_lowercase().ends_with(".zip"))
         .map(|a| a.browser_download_url.clone());
+    let sha256sums_url = payload
+        .assets
+        .iter()
+        .find(|a| a.name.eq_ignore_ascii_case("SHA256SUMS.txt"))
+        .map(|a| a.browser_download_url.clone());
 
     Ok(ReleaseInfo {
         tag_name: payload.tag_name,
         html_url: payload.html_url,
         zip_download_url,
+        sha256sums_url,
         notes: payload.body,
     })
 }
 
 /// 下载新版便携 ZIP 并拉起独立更新脚本（等待当前进程退出 -> 覆盖替换 -> 自动重启）
 #[cfg(windows)]
-pub fn download_and_apply_update(zip_url: &str, tag: &str) -> Result<()> {
+pub fn download_and_apply_update(
+    zip_url: &str,
+    sha256sums_url: Option<&str>,
+    tag: &str,
+) -> Result<()> {
     use std::os::windows::process::CommandExt;
+
+    let sums_url = sha256sums_url.ok_or_else(|| {
+        anyhow!("该版本未提供 SHA256SUMS.txt 校验文件，已取消自动更新，请前往 Releases 页面手动下载")
+    })?;
 
     let current_exe = std::env::current_exe().context("无法获取当前程序路径")?;
     let install_dir = current_exe
@@ -104,12 +144,36 @@ pub fn download_and_apply_update(zip_url: &str, tag: &str) -> Result<()> {
     let _ = std::fs::remove_dir_all(&temp_root);
     std::fs::create_dir_all(&temp_root)?;
 
+    let sums_output = Command::new("curl.exe")
+        .args(["-fsSL", "--max-time", "15", sums_url])
+        .creation_flags(0x08000000)
+        .output()
+        .context("下载 SHA256SUMS.txt 校验文件失败")?;
+    if !sums_output.status.success() {
+        let _ = std::fs::remove_dir_all(&temp_root);
+        return Err(anyhow!("下载 SHA256SUMS.txt 校验文件失败"));
+    }
+    let sums_text = String::from_utf8_lossy(&sums_output.stdout);
+    let expected_asset_name = zip_url
+        .rsplit('/')
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("update.zip");
+    let fallback_asset_name = format!("Stxt-win64-{tag}.zip");
+    let expected_sha256 = parse_sha256_for_asset(&sums_text, expected_asset_name)
+        .or_else(|| parse_sha256_for_asset(&sums_text, &fallback_asset_name))
+        .ok_or_else(|| {
+            let _ = std::fs::remove_dir_all(&temp_root);
+            anyhow!("SHA256SUMS.txt 中未找到 {expected_asset_name} 的校验值")
+        })?;
+
     let zip_path = temp_root.join("update.zip");
     let extract_dir = temp_root.join("extracted");
 
-    let mirror_url = "https://seerking.com/downloads/stxt/Stxt-win64-latest.zip";
+    // 优先使用 GitHub Release 官方源，失败时回退到同版本镜像
+    let mirror_url = format!("https://seerking.com/downloads/stxt/Stxt-win64-{tag}.zip");
     let mut downloaded = false;
-    for candidate_url in [mirror_url, zip_url] {
+    for candidate_url in [zip_url, mirror_url.as_str()] {
         let status = Command::new("curl.exe")
             .args([
                 "-fSL",
@@ -127,7 +191,32 @@ pub fn download_and_apply_update(zip_url: &str, tag: &str) -> Result<()> {
         }
     }
     if !downloaded {
+        let _ = std::fs::remove_dir_all(&temp_root);
         return Err(anyhow!("下载更新包失败，请尝试手动前往 Releases 页面下载"));
+    }
+
+    // 校验下载包的 SHA-256 哈希，不匹配立即中止并清理
+    let hash_cmd = format!(
+        "(Get-FileHash -LiteralPath '{}' -Algorithm SHA256).Hash",
+        zip_path.to_string_lossy().replace('\'', "''")
+    );
+    let hash_out = Command::new("powershell.exe")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &hash_cmd])
+        .creation_flags(0x08000000)
+        .output()
+        .context("计算更新包 SHA-256 失败")?;
+    if !hash_out.status.success() {
+        let _ = std::fs::remove_dir_all(&temp_root);
+        return Err(anyhow!("计算更新包 SHA-256 失败"));
+    }
+    let actual_sha256 = String::from_utf8_lossy(&hash_out.stdout)
+        .trim()
+        .to_ascii_lowercase();
+    if actual_sha256 != expected_sha256 {
+        let _ = std::fs::remove_dir_all(&temp_root);
+        return Err(anyhow!(
+            "更新包 SHA-256 校验失败（期望 {expected_sha256}，实际 {actual_sha256}），已中止更新"
+        ));
     }
 
     let expand_cmd = format!(
@@ -141,6 +230,7 @@ pub fn download_and_apply_update(zip_url: &str, tag: &str) -> Result<()> {
         .status()
         .context("解压更新包失败")?;
     if !expand_status.success() {
+        let _ = std::fs::remove_dir_all(&temp_root);
         return Err(anyhow!("解压更新包失败"));
     }
 
@@ -176,7 +266,11 @@ pub fn download_and_apply_update(zip_url: &str, tag: &str) -> Result<()> {
 }
 
 #[cfg(not(windows))]
-pub fn download_and_apply_update(_zip_url: &str, _tag: &str) -> Result<()> {
+pub fn download_and_apply_update(
+    _zip_url: &str,
+    _sha256sums_url: Option<&str>,
+    _tag: &str,
+) -> Result<()> {
     Err(anyhow!("在线原地替换升级仅支持 Windows 平台"))
 }
 
@@ -206,5 +300,18 @@ mod tests {
         assert!(is_newer_version("0.4.0", "1.0.0"));
         assert!(!is_newer_version("0.4.0", "v0.4.0"));
         assert!(!is_newer_version("0.4.1", "v0.4.0"));
+    }
+
+    #[test]
+    fn test_parse_sha256_for_asset() {
+        let sums = "\
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  Stxt-win64-v0.6.3.zip
+0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  Stxt.exe
+";
+        assert_eq!(
+            parse_sha256_for_asset(sums, "Stxt-win64-v0.6.3.zip").as_deref(),
+            Some("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+        );
+        assert_eq!(parse_sha256_for_asset(sums, "missing.zip"), None);
     }
 }

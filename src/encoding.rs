@@ -181,19 +181,23 @@ pub fn decode_bytes(bytes: &[u8], forced: Option<TextEncoding>) -> DecodedText {
     }
 }
 
-pub fn encode_text(text: &str, encoding: TextEncoding, line_ending: LineEnding) -> Vec<u8> {
+pub fn encode_text(
+    text: &str,
+    encoding: TextEncoding,
+    line_ending: LineEnding,
+) -> anyhow::Result<Vec<u8>> {
     let formatted = match line_ending {
         LineEnding::Lf => normalize_to_lf(text),
         LineEnding::Crlf => normalize_to_lf(text).replace('\n', "\r\n"),
     };
 
     match encoding {
-        TextEncoding::Utf8 => formatted.into_bytes(),
+        TextEncoding::Utf8 => Ok(formatted.into_bytes()),
         TextEncoding::Utf8Bom => {
             let mut out = Vec::with_capacity(formatted.len() + 3);
             out.extend_from_slice(&[0xEF, 0xBB, 0xBF]);
             out.extend_from_slice(formatted.as_bytes());
-            out
+            Ok(out)
         }
         TextEncoding::Utf16Le => {
             let mut out = Vec::with_capacity(formatted.len() * 2 + 2);
@@ -201,7 +205,7 @@ pub fn encode_text(text: &str, encoding: TextEncoding, line_ending: LineEnding) 
             for u in formatted.encode_utf16() {
                 out.extend_from_slice(&u.to_le_bytes());
             }
-            out
+            Ok(out)
         }
         TextEncoding::Utf16Be => {
             let mut out = Vec::with_capacity(formatted.len() * 2 + 2);
@@ -209,11 +213,17 @@ pub fn encode_text(text: &str, encoding: TextEncoding, line_ending: LineEnding) 
             for u in formatted.encode_utf16() {
                 out.extend_from_slice(&u.to_be_bytes());
             }
-            out
+            Ok(out)
         }
         _ => {
-            let (cow, _, _) = encoding.to_encoding_rs().encode(&formatted);
-            cow.into_owned()
+            let (cow, _, had_errors) = encoding.to_encoding_rs().encode(&formatted);
+            if had_errors {
+                anyhow::bail!(
+                    "当前文本包含 {} 编码无法表示的字符（如 Emoji 或生僻字），请改存为 UTF-8 或 GB18030",
+                    encoding.label()
+                );
+            }
+            Ok(cow.into_owned())
         }
     }
 }
@@ -362,7 +372,7 @@ mod tests {
     #[test]
     fn test_gbk_detection_and_roundtrip() {
         let sample = "细柳公园移交报告：监理日志 2026年11月，验收合格率100%。\r\n第二行测试内容。";
-        let encoded = encode_text(sample, TextEncoding::Gbk, LineEnding::Crlf);
+        let encoded = encode_text(sample, TextEncoding::Gbk, LineEnding::Crlf).unwrap();
         assert!(std::str::from_utf8(&encoded).is_err());
 
         let decoded = decode_bytes(&encoded, None);
@@ -378,16 +388,25 @@ mod tests {
     #[test]
     fn test_utf8_and_utf16_detection() {
         let sample = "你好，世界！\nHello Stxt";
-        let utf8 = encode_text(sample, TextEncoding::Utf8, LineEnding::Lf);
+        let utf8 = encode_text(sample, TextEncoding::Utf8, LineEnding::Lf).unwrap();
         let d8 = decode_bytes(&utf8, None);
         assert_eq!(d8.encoding, TextEncoding::Utf8);
         assert_eq!(d8.line_ending, LineEnding::Lf);
         assert_eq!(d8.text, sample);
 
-        let utf16 = encode_text(sample, TextEncoding::Utf16Le, LineEnding::Crlf);
+        let utf16 = encode_text(sample, TextEncoding::Utf16Le, LineEnding::Crlf).unwrap();
         let d16 = decode_bytes(&utf16, None);
         assert_eq!(d16.encoding, TextEncoding::Utf16Le);
         assert_eq!(d16.text, sample);
+    }
+
+    #[test]
+    fn test_non_utf8_encoding_rejects_unmappable_chars() {
+        let sample = "包含 Emoji 🚀 的文本";
+        assert!(encode_text(sample, TextEncoding::Gbk, LineEnding::Lf).is_err());
+        assert!(encode_text(sample, TextEncoding::ShiftJis, LineEnding::Lf).is_err());
+        assert!(encode_text(sample, TextEncoding::Gb18030, LineEnding::Lf).is_ok());
+        assert!(encode_text(sample, TextEncoding::Utf8, LineEnding::Lf).is_ok());
     }
 
     #[test]

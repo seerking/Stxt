@@ -1,9 +1,12 @@
 use crate::encoding::{LineEnding, TextEncoding};
 use crate::theme::ThemeMode;
+use ropey::Rope;
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{mpsc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -117,6 +120,108 @@ pub fn session_path() -> PathBuf {
     app_data_dir().join("session.json")
 }
 
+static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+static SESSION_GEN: AtomicU64 = AtomicU64::new(0);
+static CONFIG_GEN: AtomicU64 = AtomicU64::new(0);
+
+fn atomic_write_bytes(target: &Path, data: &[u8]) {
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let base_name = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("data.json");
+    let tmp = target.with_file_name(format!("{}.{}.{}.tmp", base_name, std::process::id(), seq));
+    if std::fs::write(&tmp, data).is_ok() {
+        if std::fs::rename(&tmp, target).is_err() {
+            let _ = std::fs::write(target, data);
+            let _ = std::fs::remove_file(&tmp);
+        }
+    }
+}
+
+pub struct PendingDraftWrite {
+    pub tab_id: String,
+    pub original_path: Option<PathBuf>,
+    pub rope: Rope,
+    pub encoding: TextEncoding,
+    pub line_ending: LineEnding,
+    pub cursor_char: usize,
+    pub updated_at_unix_secs: u64,
+}
+
+enum PersistJob {
+    Config(u64, AppConfig),
+    Session(u64, SessionState),
+    Drafts(Vec<PendingDraftWrite>),
+    RemoveDraft {
+        tab_id: String,
+        path: Option<PathBuf>,
+    },
+}
+
+fn persist_tx() -> &'static mpsc::Sender<PersistJob> {
+    static TX: OnceLock<mpsc::Sender<PersistJob>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<PersistJob>();
+        let _ = std::thread::Builder::new()
+            .name("Stxt-persist-writer".to_string())
+            .spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    match job {
+                        PersistJob::Config(gen, cfg) => {
+                            if gen == CONFIG_GEN.load(Ordering::Acquire) {
+                                save_config(&cfg);
+                            }
+                        }
+                        PersistJob::Session(gen, session) => {
+                            if gen == SESSION_GEN.load(Ordering::Acquire) {
+                                save_session(&session);
+                            }
+                        }
+                        PersistJob::Drafts(drafts) => {
+                            for d in drafts {
+                                let snap = DraftSnapshot {
+                                    tab_id: d.tab_id,
+                                    original_path: d.original_path,
+                                    text: d.rope.to_string(),
+                                    encoding: d.encoding,
+                                    line_ending: d.line_ending,
+                                    cursor_char: d.cursor_char,
+                                    updated_at_unix_secs: d.updated_at_unix_secs,
+                                };
+                                write_draft_snapshot(&snap);
+                            }
+                        }
+                        PersistJob::RemoveDraft { tab_id, path } => {
+                            remove_draft_snapshot(&tab_id, path.as_deref());
+                        }
+                    }
+                }
+            });
+        tx
+    })
+}
+
+pub fn enqueue_save_config(cfg: AppConfig) {
+    let gen = CONFIG_GEN.fetch_add(1, Ordering::AcqRel) + 1;
+    let _ = persist_tx().send(PersistJob::Config(gen, cfg));
+}
+
+pub fn enqueue_save_session(session: SessionState) {
+    let gen = SESSION_GEN.fetch_add(1, Ordering::AcqRel) + 1;
+    let _ = persist_tx().send(PersistJob::Session(gen, session));
+}
+
+pub fn enqueue_write_drafts(drafts: Vec<PendingDraftWrite>) {
+    if !drafts.is_empty() {
+        let _ = persist_tx().send(PersistJob::Drafts(drafts));
+    }
+}
+
+pub fn enqueue_remove_draft(tab_id: String, path: Option<PathBuf>) {
+    let _ = persist_tx().send(PersistJob::RemoveDraft { tab_id, path });
+}
+
 pub fn load_config() -> AppConfig {
     let p = config_path();
     std::fs::read_to_string(&p)
@@ -128,13 +233,7 @@ pub fn load_config() -> AppConfig {
 pub fn save_config(cfg: &AppConfig) {
     let p = config_path();
     if let Ok(json) = serde_json::to_string_pretty(cfg) {
-        let tmp = p.with_extension("json.tmp");
-        if std::fs::write(&tmp, &json).is_ok() {
-            if std::fs::rename(&tmp, &p).is_err() {
-                let _ = std::fs::write(&p, &json);
-                let _ = std::fs::remove_file(&tmp);
-            }
-        }
+        atomic_write_bytes(&p, json.as_bytes());
     }
 }
 
@@ -149,13 +248,7 @@ pub fn load_session() -> SessionState {
 pub fn save_session(session: &SessionState) {
     let p = session_path();
     if let Ok(json) = serde_json::to_string_pretty(session) {
-        let tmp = p.with_extension("json.tmp");
-        if std::fs::write(&tmp, &json).is_ok() {
-            if std::fs::rename(&tmp, &p).is_err() {
-                let _ = std::fs::write(&p, &json);
-                let _ = std::fs::remove_file(&tmp);
-            }
-        }
+        atomic_write_bytes(&p, json.as_bytes());
     }
 }
 
@@ -173,13 +266,7 @@ pub fn draft_file_for_tab(tab_id: &str, path: Option<&Path>) -> PathBuf {
 pub fn write_draft_snapshot(snapshot: &DraftSnapshot) {
     let file = draft_file_for_tab(&snapshot.tab_id, snapshot.original_path.as_deref());
     if let Ok(json) = serde_json::to_string(snapshot) {
-        let tmp = file.with_extension("json.tmp");
-        if std::fs::write(&tmp, &json).is_ok() {
-            if std::fs::rename(&tmp, &file).is_err() {
-                let _ = std::fs::write(&file, &json);
-                let _ = std::fs::remove_file(&tmp);
-            }
-        }
+        atomic_write_bytes(&file, json.as_bytes());
     }
 }
 

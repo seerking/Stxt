@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.6.1)'
+        description: 'Release tag (e.g. v0.6.3)'
         required: false
-        default: 'v0.6.1'
+        default: 'v0.6.3'
 
 permissions:
   contents: write
@@ -86,12 +86,20 @@ jobs:
           Compress-Archive -Path dist/Stxt.exe, dist/Stxt-pdf-worker.exe -DestinationPath "dist/Stxt-win64-$tag.zip" -Force
           Copy-Item "dist/Stxt-win64-$tag.zip" "dist/Stxt-win64-latest.zip" -Force
 
+          $hashTargets = @("Stxt-win64-$tag.zip", "Stxt.exe", "Stxt-pdf-worker.exe")
+          $sumLines = foreach ($name in $hashTargets) {
+            $h = (Get-FileHash -LiteralPath "dist/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $name"
+          }
+          Set-Content -Path "dist/SHA256SUMS.txt" -Value $sumLines -Encoding ascii
+
       - name: Release to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
           files: |
             dist/Stxt-win64-*.zip
+            dist/SHA256SUMS.txt
             target/release/Stxt.exe
             target/release/Stxt-pdf-worker.exe
           generate_release_notes: true
@@ -113,7 +121,7 @@ jobs:
           # Windows 下私钥必须收权，否则 scp 报 UNPROTECTED PRIVATE KEY
           icacls $keyPath /inheritance:r /grant:r "$($env:USERNAME):R" | Out-Null
 
-          $files = @(Get-ChildItem -Path 'dist/Stxt-win64-*.zip', 'dist/Stxt.exe', 'dist/Stxt-pdf-worker.exe' | ForEach-Object { $_.FullName })
+          $files = @(Get-ChildItem -Path 'dist/Stxt-win64-*.zip', 'dist/SHA256SUMS.txt', 'dist/Stxt.exe', 'dist/Stxt-pdf-worker.exe' | ForEach-Object { $_.FullName })
           if ($files.Count -eq 0) { throw 'no release files found in dist/' }
           Write-Host ('uploading: ' + ($files -join ', '))
 

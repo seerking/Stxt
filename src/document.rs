@@ -5,17 +5,33 @@ use std::ops::Range;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+pub const MAX_FIND_MATCHES: usize = 10_000;
+
 #[derive(Debug, Clone)]
-struct EditOp {
-    /// 变更起始 char 偏移
+struct SingleEdit {
+    /// 变更起始 char 偏移（应用该步时的绳索偏移）
     char_start: usize,
     removed: String,
     inserted: String,
+}
+
+#[derive(Debug, Clone)]
+struct EditOp {
+    /// 按应用顺序排列的编辑步骤（撤销时逆序回滚，重做时正序重放）
+    edits: Vec<SingleEdit>,
     cursor_before: usize,
     anchor_before: usize,
     cursor_after: usize,
     anchor_after: usize,
     timestamp: Instant,
+}
+
+#[derive(Debug, Clone)]
+struct ImeCompositionBase {
+    char_start: usize,
+    removed: String,
+    cursor_before: usize,
+    anchor_before: usize,
 }
 
 /// 基于 ropey::Rope 的轻量文本缓冲，支持大文本零拷贝、安全中文光标、撤销/重做与编码保留。
@@ -24,6 +40,7 @@ pub struct TextDocument {
     pub cursor_char: usize,
     pub anchor_char: usize,
     pub marked_range: Option<Range<usize>>,
+    ime_base: Option<ImeCompositionBase>,
     pub encoding: TextEncoding,
     pub line_ending: LineEnding,
     pub dirty: bool,
@@ -39,6 +56,7 @@ impl TextDocument {
             cursor_char: 0,
             anchor_char: 0,
             marked_range: None,
+            ime_base: None,
             encoding: TextEncoding::Utf8,
             line_ending: LineEnding::Crlf,
             dirty: false,
@@ -55,6 +73,7 @@ impl TextDocument {
             cursor_char: 0,
             anchor_char: 0,
             marked_range: None,
+            ime_base: None,
             encoding: decoded.encoding,
             line_ending: decoded.line_ending,
             dirty: false,
@@ -70,6 +89,7 @@ impl TextDocument {
             cursor_char: 0,
             anchor_char: 0,
             marked_range: None,
+            ime_base: None,
             encoding,
             line_ending,
             dirty,
@@ -93,57 +113,45 @@ impl TextDocument {
 
     /// 由外部编辑器（如富文本视图）整体同步正文，内容无变化时返回 false。
     pub fn replace_full_text(&mut self, new_text: &str) -> bool {
-        if self.full_text() == new_text {
+        let old_text = self.full_text();
+        let normalized = new_text.replace("\r\n", "\n").replace('\r', "\n");
+        if old_text == normalized {
             return false;
         }
-        self.rope = Rope::from_str(new_text);
+        let cursor_before = self.cursor_char;
+        let anchor_before = self.anchor_char;
+        self.rope = Rope::from_str(&normalized);
         let max_char = self.rope.len_chars();
         self.cursor_char = self.cursor_char.min(max_char);
         self.anchor_char = self.anchor_char.min(max_char);
         self.marked_range = None;
+        self.ime_base = None;
         self.dirty = true;
         self.revision = self.revision.wrapping_add(1);
+        self.redo_stack.clear();
+
+        if old_text.len() + normalized.len() <= 8 * 1024 * 1024 {
+            self.push_undo_op(EditOp {
+                edits: vec![SingleEdit {
+                    char_start: 0,
+                    removed: old_text,
+                    inserted: normalized,
+                }],
+                cursor_before,
+                anchor_before,
+                cursor_after: self.cursor_char,
+                anchor_after: self.anchor_char,
+                timestamp: Instant::now(),
+            });
+        } else {
+            self.undo_stack.clear();
+        }
         true
     }
 
     /// 查找全部匹配区间（返回字符偏移 Range<usize>，不区分大小写可选，支持中文）
     pub fn find_all_matches(&self, query: &str, case_sensitive: bool) -> Vec<Range<usize>> {
-        if query.is_empty() {
-            return Vec::new();
-        }
-        let text = self.full_text();
-        let mut results = Vec::new();
-        if case_sensitive {
-            let mut byte_pos = 0usize;
-            while let Some(rel) = text[byte_pos..].find(query) {
-                let start_byte = byte_pos + rel;
-                let end_byte = start_byte + query.len();
-                let start_char = self.rope.byte_to_char(start_byte);
-                let end_char = self.rope.byte_to_char(end_byte);
-                results.push(start_char..end_char);
-                byte_pos = end_byte;
-            }
-        } else {
-            let needle: Vec<char> = query.to_lowercase().chars().collect();
-            if needle.is_empty() {
-                return results;
-            }
-            let hay: Vec<char> = text.chars().collect();
-            let hay_lower: Vec<char> = hay
-                .iter()
-                .map(|c| c.to_lowercase().next().unwrap_or(*c))
-                .collect();
-            let mut i = 0usize;
-            while i + needle.len() <= hay_lower.len() {
-                if hay_lower[i..i + needle.len()] == needle[..] {
-                    results.push(i..i + needle.len());
-                    i += needle.len();
-                } else {
-                    i += 1;
-                }
-            }
-        }
-        results
+        find_all_matches_in_rope(&self.rope, query, case_sensitive, MAX_FIND_MATCHES)
     }
 
     pub fn select_char_range(&mut self, range: Range<usize>) {
@@ -151,6 +159,7 @@ impl TextDocument {
         self.anchor_char = range.start.min(max_char);
         self.cursor_char = range.end.min(max_char);
         self.marked_range = None;
+        self.ime_base = None;
     }
 
     pub fn replace_all_matches(
@@ -159,27 +168,47 @@ impl TextDocument {
         replacement: &str,
         case_sensitive: bool,
     ) -> usize {
-        let matches = self.find_all_matches(query, case_sensitive);
+        let matches = find_all_matches_in_rope(&self.rope, query, case_sensitive, usize::MAX);
         let count = matches.len();
         if count == 0 {
             return 0;
         }
+        let normalized_rep = replacement.replace("\r\n", "\n").replace('\r', "\n");
+        let cursor_before = self.cursor_char;
+        let anchor_before = self.anchor_char;
+        let mut edits = Vec::with_capacity(count);
         for r in matches.into_iter().rev() {
+            let removed = self.rope.slice(r.clone()).to_string();
             self.rope.remove(r.clone());
-            self.rope.insert(r.start, replacement);
+            self.rope.insert(r.start, &normalized_rep);
+            edits.push(SingleEdit {
+                char_start: r.start,
+                removed,
+                inserted: normalized_rep.clone(),
+            });
         }
         let max_char = self.len_chars();
         self.cursor_char = self.cursor_char.min(max_char);
         self.anchor_char = self.cursor_char;
         self.marked_range = None;
+        self.ime_base = None;
         self.dirty = true;
         self.revision = self.revision.wrapping_add(1);
+        self.redo_stack.clear();
+        self.push_undo_op(EditOp {
+            edits,
+            cursor_before,
+            anchor_before,
+            cursor_after: self.cursor_char,
+            anchor_after: self.anchor_char,
+            timestamp: Instant::now(),
+        });
         count
     }
 
     pub fn save_to_path(&mut self, path: &Path) -> Result<()> {
         let text = self.full_text();
-        let bytes = encode_text(&text, self.encoding, self.line_ending);
+        let bytes = encode_text(&text, self.encoding, self.line_ending)?;
         // 原子写入（先写临时文件再替换），降低断电损坏风险
         let tmp_path = path.with_extension("Stxt_tmp");
         if std::fs::write(&tmp_path, &bytes).is_ok() {
@@ -380,19 +409,23 @@ impl TextDocument {
             // 合并 400ms 内的连续单字符输入，使 Ctrl+Z 体验自然
             let merged = if let Some(last) = self.undo_stack.last_mut() {
                 let within_window = now.duration_since(last.timestamp) < Duration::from_millis(400);
-                if within_window
-                    && last.removed.is_empty()
-                    && removed.is_empty()
-                    && !normalized.contains('\n')
-                    && !last.inserted.contains('\n')
-                    && last.cursor_after == start
-                    && inserted_chars <= 4
-                {
-                    last.inserted.push_str(&normalized);
-                    last.cursor_after = new_cursor;
-                    last.anchor_after = new_cursor;
-                    last.timestamp = now;
-                    true
+                if within_window && last.edits.len() == 1 {
+                    let single = &mut last.edits[0];
+                    if single.removed.is_empty()
+                        && removed.is_empty()
+                        && !normalized.contains('\n')
+                        && !single.inserted.contains('\n')
+                        && last.cursor_after == start
+                        && inserted_chars <= 4
+                    {
+                        single.inserted.push_str(&normalized);
+                        last.cursor_after = new_cursor;
+                        last.anchor_after = new_cursor;
+                        last.timestamp = now;
+                        true
+                    } else {
+                        false
+                    }
                 } else {
                     false
                 }
@@ -401,24 +434,84 @@ impl TextDocument {
             };
 
             if !merged {
-                self.undo_stack.push(EditOp {
-                    char_start: start,
-                    removed,
-                    inserted: normalized,
+                self.push_undo_op(EditOp {
+                    edits: vec![SingleEdit {
+                        char_start: start,
+                        removed,
+                        inserted: normalized,
+                    }],
                     cursor_before,
                     anchor_before,
                     cursor_after: new_cursor,
                     anchor_after: new_cursor,
                     timestamp: now,
                 });
-                if self.undo_stack.len() > 2000 {
-                    self.undo_stack.remove(0);
-                }
             }
         }
     }
 
+    fn push_undo_op(&mut self, op: EditOp) {
+        self.undo_stack.push(op);
+        if self.undo_stack.len() > 2000 {
+            self.undo_stack.remove(0);
+        }
+    }
+
+    /// IME 组合输入过程（preedit）：首步记录原始选区与被覆盖文本，后续中间态不入撤销栈。
+    pub fn update_ime_preedit(&mut self, range: Range<usize>, new_text: &str) {
+        let len = self.len_chars();
+        let start = range.start.min(len);
+        let end = range.end.min(len).max(start);
+        if self.ime_base.is_none() {
+            let removed = if start < end {
+                self.rope.slice(start..end).to_string()
+            } else {
+                String::new()
+            };
+            self.ime_base = Some(ImeCompositionBase {
+                char_start: start,
+                removed,
+                cursor_before: self.cursor_char,
+                anchor_before: self.anchor_char,
+            });
+        }
+        self.replace_char_range(start..end, new_text, false);
+        let new_chars = new_text.replace("\r\n", "\n").replace('\r', "\n").chars().count();
+        self.marked_range = if new_chars > 0 {
+            Some(start..start + new_chars)
+        } else {
+            None
+        };
+    }
+
+    /// IME 确认上屏（或非 IME 直接替换）：将整个组合事务合并为单条撤销记录。
+    pub fn commit_ime_text(&mut self, range: Range<usize>, new_text: &str) {
+        self.marked_range = None;
+        if let Some(base) = self.ime_base.take() {
+            self.replace_char_range(range.clone(), new_text, false);
+            let normalized = new_text.replace("\r\n", "\n").replace('\r', "\n");
+            if base.removed != normalized && range.start == base.char_start {
+                self.redo_stack.clear();
+                self.push_undo_op(EditOp {
+                    edits: vec![SingleEdit {
+                        char_start: base.char_start,
+                        removed: base.removed,
+                        inserted: normalized,
+                    }],
+                    cursor_before: base.cursor_before,
+                    anchor_before: base.anchor_before,
+                    cursor_after: self.cursor_char,
+                    anchor_after: self.anchor_char,
+                    timestamp: Instant::now(),
+                });
+            }
+        } else {
+            self.replace_char_range(range, new_text, true);
+        }
+    }
+
     pub fn insert_text(&mut self, text: &str) {
+        self.ime_base = None;
         let range = self
             .marked_range
             .take()
@@ -427,6 +520,7 @@ impl TextDocument {
     }
 
     pub fn backspace(&mut self) {
+        self.ime_base = None;
         if self.has_selection() {
             let r = self.selection_range();
             self.replace_char_range(r, "", true);
@@ -438,6 +532,7 @@ impl TextDocument {
     }
 
     pub fn delete_forward(&mut self) {
+        self.ime_base = None;
         if self.has_selection() {
             let r = self.selection_range();
             self.replace_char_range(r, "", true);
@@ -453,13 +548,16 @@ impl TextDocument {
             return false;
         };
         self.marked_range = None;
-        let inserted_chars = op.inserted.chars().count();
-        let end = (op.char_start + inserted_chars).min(self.len_chars());
-        if op.char_start < end {
-            self.rope.remove(op.char_start..end);
-        }
-        if !op.removed.is_empty() {
-            self.rope.insert(op.char_start, &op.removed);
+        self.ime_base = None;
+        for step in op.edits.iter().rev() {
+            let inserted_chars = step.inserted.chars().count();
+            let end = (step.char_start + inserted_chars).min(self.len_chars());
+            if step.char_start < end {
+                self.rope.remove(step.char_start..end);
+            }
+            if !step.removed.is_empty() {
+                self.rope.insert(step.char_start, &step.removed);
+            }
         }
         self.cursor_char = op.cursor_before.min(self.len_chars());
         self.anchor_char = op.anchor_before.min(self.len_chars());
@@ -474,13 +572,16 @@ impl TextDocument {
             return false;
         };
         self.marked_range = None;
-        let removed_chars = op.removed.chars().count();
-        let end = (op.char_start + removed_chars).min(self.len_chars());
-        if op.char_start < end {
-            self.rope.remove(op.char_start..end);
-        }
-        if !op.inserted.is_empty() {
-            self.rope.insert(op.char_start, &op.inserted);
+        self.ime_base = None;
+        for step in &op.edits {
+            let removed_chars = step.removed.chars().count();
+            let end = (step.char_start + removed_chars).min(self.len_chars());
+            if step.char_start < end {
+                self.rope.remove(step.char_start..end);
+            }
+            if !step.inserted.is_empty() {
+                self.rope.insert(step.char_start, &step.inserted);
+            }
         }
         self.cursor_char = op.cursor_after.min(self.len_chars());
         self.anchor_char = op.anchor_after.min(self.len_chars());
@@ -549,6 +650,70 @@ impl TextDocument {
     }
 }
 
+/// 在 Rope 上查找全部匹配区间（支持结果上限，供前台与后台线程复用）
+pub fn find_all_matches_in_rope(
+    rope: &Rope,
+    query: &str,
+    case_sensitive: bool,
+    max_matches: usize,
+) -> Vec<Range<usize>> {
+    if query.is_empty() || max_matches == 0 {
+        return Vec::new();
+    }
+    let text = rope.to_string();
+    let mut results = Vec::new();
+    if case_sensitive {
+        let mut byte_pos = 0usize;
+        while results.len() < max_matches {
+            let Some(rel) = text[byte_pos..].find(query) else {
+                break;
+            };
+            let start_byte = byte_pos + rel;
+            let end_byte = start_byte + query.len();
+            let start_char = rope.byte_to_char(start_byte);
+            let end_char = rope.byte_to_char(end_byte);
+            results.push(start_char..end_char);
+            byte_pos = end_byte;
+        }
+    } else if query.is_ascii() {
+        let hay = text.as_bytes();
+        let needle = query.as_bytes();
+        let mut i = 0usize;
+        while i + needle.len() <= hay.len() && results.len() < max_matches {
+            if hay[i..i + needle.len()].eq_ignore_ascii_case(needle) {
+                let start_char = rope.byte_to_char(i);
+                let end_char = rope.byte_to_char(i + needle.len());
+                results.push(start_char..end_char);
+                i += needle.len();
+            } else {
+                i += 1;
+            }
+        }
+    } else {
+        let needle: Vec<char> = query
+            .chars()
+            .map(|c| c.to_lowercase().next().unwrap_or(c))
+            .collect();
+        if needle.is_empty() {
+            return results;
+        }
+        let hay_lower: Vec<char> = text
+            .chars()
+            .map(|c| c.to_lowercase().next().unwrap_or(c))
+            .collect();
+        let mut i = 0usize;
+        while i + needle.len() <= hay_lower.len() && results.len() < max_matches {
+            if hay_lower[i..i + needle.len()] == needle[..] {
+                results.push(i..i + needle.len());
+                i += needle.len();
+            } else {
+                i += 1;
+            }
+        }
+    }
+    results
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -571,6 +736,39 @@ mod tests {
         assert_eq!(doc.full_text(), "细柳公园\n移交报");
         assert!(doc.undo());
         assert_eq!(doc.full_text(), "细柳公园\n移交报告");
+    }
+
+    #[test]
+    fn test_ime_composition_single_undo_preserves_selection() {
+        let mut doc = TextDocument::from_text("hello world", TextEncoding::Utf8, LineEnding::Lf, false);
+        doc.select_char_range(0..5);
+        doc.update_ime_preedit(0..5, "ni");
+        doc.update_ime_preedit(0..2, "nihao");
+        doc.commit_ime_text(0..5, "你好");
+        assert_eq!(doc.full_text(), "你好 world");
+
+        assert!(doc.undo());
+        assert_eq!(doc.full_text(), "hello world");
+        assert!(doc.redo());
+        assert_eq!(doc.full_text(), "你好 world");
+    }
+
+    #[test]
+    fn test_replace_all_and_replace_full_text_undo_redo() {
+        let mut doc = TextDocument::from_text("foo bar foo baz foo", TextEncoding::Utf8, LineEnding::Lf, false);
+        let count = doc.replace_all_matches("foo", "quux", true);
+        assert_eq!(count, 3);
+        assert_eq!(doc.full_text(), "quux bar quux baz quux");
+
+        assert!(doc.undo());
+        assert_eq!(doc.full_text(), "foo bar foo baz foo");
+        assert!(doc.redo());
+        assert_eq!(doc.full_text(), "quux bar quux baz quux");
+
+        assert!(doc.replace_full_text("completely new"));
+        assert_eq!(doc.full_text(), "completely new");
+        assert!(doc.undo());
+        assert_eq!(doc.full_text(), "quux bar quux baz quux");
     }
 
     #[test]

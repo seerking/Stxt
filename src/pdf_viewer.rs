@@ -153,6 +153,7 @@ pub struct PdfViewer {
     in_flight: HashMap<(usize, u32), bool>,
     loading: bool,
     error: Option<String>,
+    page_errors: HashMap<(usize, u32), String>,
     wheel_accum: f32,
 }
 
@@ -177,6 +178,7 @@ impl PdfViewer {
             in_flight: HashMap::new(),
             loading: true,
             error: None,
+            page_errors: HashMap::new(),
             wheel_accum: 0.0,
         };
         viewer.open_async(cx);
@@ -248,9 +250,14 @@ impl PdfViewer {
 
     fn request_render_page(&mut self, page: usize, cx: &mut Context<Self>) {
         let key = (page, self.scale_key());
-        if self.page_cache.contains_key(&key) || self.in_flight.contains_key(&key) {
+        if self.page_cache.contains_key(&key) {
+            self.touch_cache_key(key);
             return;
         }
+        if self.in_flight.contains_key(&key) {
+            return;
+        }
+        self.page_errors.remove(&key);
         self.in_flight.insert(key, true);
         let worker_arc = self.worker.clone();
         // 按 1.5x 基础分辨率渲染保证高清清晰度
@@ -277,8 +284,14 @@ impl PdfViewer {
 
             let _ = this.update(cx, |view, cx| {
                 view.in_flight.remove(&key);
-                if let Ok((img_arc, w, h)) = res {
-                    view.insert_cache(key, img_arc, w, h);
+                match res {
+                    Ok((img_arc, w, h)) => {
+                        view.page_errors.remove(&key);
+                        view.insert_cache(key, img_arc, w, h);
+                    }
+                    Err(e) => {
+                        view.page_errors.insert(key, format!("{e}"));
+                    }
                 }
                 cx.notify();
             });
@@ -286,18 +299,30 @@ impl PdfViewer {
         .detach();
     }
 
+    fn touch_cache_key(&mut self, key: (usize, u32)) {
+        if let Some(pos) = self.cache_order.iter().position(|k| *k == key) {
+            self.cache_order.remove(pos);
+        }
+        self.cache_order.push_back(key);
+    }
+
     fn insert_cache(&mut self, key: (usize, u32), img: Arc<RenderImage>, w: u32, h: u32) {
         const MAX_CACHED_PAGES: usize = 24;
-        if !self.page_cache.contains_key(&key) {
-            self.cache_order.push_back(key);
-        }
+        self.touch_cache_key(key);
         self.page_cache.insert(key, (img, w, h));
-        while self.cache_order.len() > MAX_CACHED_PAGES {
-            if let Some(oldest) = self.cache_order.pop_front() {
-                if oldest.0 != self.current_page {
-                    self.page_cache.remove(&oldest);
-                }
+
+        let active_key = (self.current_page, self.scale_key());
+        let mut protected_skips = 0usize;
+        while self.page_cache.len() > MAX_CACHED_PAGES {
+            let Some(oldest) = self.cache_order.pop_front() else {
+                break;
+            };
+            if oldest == active_key && protected_skips < self.cache_order.len() {
+                self.cache_order.push_back(oldest);
+                protected_skips += 1;
+                continue;
             }
+            self.page_cache.remove(&oldest);
         }
     }
 
@@ -431,6 +456,23 @@ impl Render for PdfViewer {
                                 .object_fit(ObjectFit::Contain),
                         ),
                 )
+                .into_any_element()
+        } else if let Some(err) = self.page_errors.get(&key) {
+            div()
+                .id("pdf-render-error-page")
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .px_6()
+                .text_sm()
+                .text_color(rgb(0xef4444))
+                .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))
+                .child(format!(
+                    "第 {} 页渲染失败：{}",
+                    self.current_page + 1,
+                    err
+                ))
                 .into_any_element()
         } else {
             div()

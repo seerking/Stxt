@@ -1,4 +1,4 @@
-use crate::document::TextDocument;
+use crate::document::{find_all_matches_in_rope, TextDocument, MAX_FIND_MATCHES};
 use crate::editor_view::{EditorEvent, EditorView};
 use crate::encoding::{fix_mojibake_filename, TextEncoding};
 use crate::file_type::FileKind;
@@ -9,8 +9,9 @@ use crate::pdf_viewer::PdfViewer;
 use crate::preview::{PreviewHost, PreviewIpcEvent};
 use crate::rich_editor::{build_rich_editor_html, decode_base64, extract_html_body, RichEditMode};
 use crate::session::{
-    load_draft_snapshot, remove_draft_snapshot, save_config, save_session, unix_now_secs,
-    write_draft_snapshot, AppConfig, DraftSnapshot, SessionState, SplitViewMode, TabSession,
+    enqueue_remove_draft, enqueue_save_config, enqueue_save_session, enqueue_write_drafts,
+    load_draft_snapshot, save_config, save_session, unix_now_secs, write_draft_snapshot,
+    AppConfig, DraftSnapshot, PendingDraftWrite, SessionState, SplitViewMode, TabSession,
     WindowBoundsState,
 };
 use crate::theme::{ThemeMode, ThemePalette};
@@ -100,6 +101,7 @@ pub struct TabItem {
     pub recovered_from_draft: bool,
     pub last_modified: Option<SystemTime>,
     pub externally_modified: bool,
+    pub last_autosaved_revision: u64,
     _sub: Option<Subscription>,
 }
 
@@ -133,6 +135,7 @@ pub struct StxtApp {
     pub show_settings_menu: bool,
     pub settings_tab: u8,
     pub pending_close_tab_idx: Option<usize>,
+    pub pending_reload_confirm_tab_id: Option<String>,
     pub show_find_bar: bool,
     pub show_replace_row: bool,
     pub find_query: String,
@@ -141,6 +144,7 @@ pub struct StxtApp {
     pub find_active_field: u8,
     pub find_matches: Vec<Range<usize>>,
     pub find_match_idx: usize,
+    find_debounce_gen: u64,
     find_focus_handle: FocusHandle,
     pub show_goto_line: bool,
     pub goto_line_input: String,
@@ -210,6 +214,7 @@ impl StxtApp {
             show_settings_menu: false,
             settings_tab: 0,
             pending_close_tab_idx: None,
+            pending_reload_confirm_tab_id: None,
             show_find_bar: false,
             show_replace_row: false,
             find_query: String::new(),
@@ -218,6 +223,7 @@ impl StxtApp {
             find_active_field: 0,
             find_matches: Vec::new(),
             find_match_idx: 0,
+            find_debounce_gen: 0,
             find_focus_handle: cx.focus_handle(),
             show_goto_line: false,
             goto_line_input: String::new(),
@@ -350,23 +356,31 @@ impl StxtApp {
                 .timer(Duration::from_millis(80))
                 .await;
             let mut batch = Vec::new();
-            let mut got_signal = false;
-            while let Ok(paths) = rx.try_recv() {
-                got_signal = true;
-                batch.extend(paths);
-            }
-            if !got_signal {
-                continue;
-            }
-            let res = this.update_in(cx, |app, window, cx| {
-                window.activate_window();
-                cx.activate(true);
-                for p in batch {
-                    app.open_path(p, None, window, cx);
+            let mut disconnected = false;
+            loop {
+                match rx.try_recv() {
+                    Ok(paths) => batch.extend(paths),
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
                 }
-                cx.notify();
-            });
-            if res.is_err() {
+            }
+            if !batch.is_empty() {
+                let res = this.update_in(cx, |app, window, cx| {
+                    window.activate_window();
+                    cx.activate(true);
+                    for p in batch {
+                        app.open_path(p, None, window, cx);
+                    }
+                    cx.notify();
+                });
+                if res.is_err() {
+                    break;
+                }
+            }
+            if disconnected {
                 break;
             }
         })
@@ -384,10 +398,21 @@ impl StxtApp {
                 .timer(Duration::from_millis(50))
                 .await;
             let mut batch = Vec::new();
-            while let Ok(ev) = rx.try_recv() {
-                batch.push(ev);
+            let mut disconnected = false;
+            loop {
+                match rx.try_recv() {
+                    Ok(ev) => batch.push(ev),
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
             }
             if batch.is_empty() {
+                if disconnected {
+                    break;
+                }
                 continue;
             }
             let res = this.update_in(cx, |app, window, cx| {
@@ -536,12 +561,7 @@ impl StxtApp {
 
     fn set_theme_mode(&mut self, mode: ThemeMode, window: &mut Window, cx: &mut Context<Self>) {
         self.config.theme_mode = mode;
-        let cfg = self.config.clone();
-        cx.background_executor()
-            .spawn(async move {
-                save_config(&cfg);
-            })
-            .detach();
+        enqueue_save_config(self.config.clone());
         self.refresh_theme(window, cx);
         self.status_notice = Some(format!("主题已切换：{}", mode.label()));
         cx.notify();
@@ -554,12 +574,7 @@ impl StxtApp {
 
     fn set_font_family(&mut self, family: String, window: &mut Window, cx: &mut Context<Self>) {
         self.config.font_family = family.clone();
-        let cfg = self.config.clone();
-        cx.background_executor()
-            .spawn(async move {
-                save_config(&cfg);
-            })
-            .detach();
+        enqueue_save_config(self.config.clone());
         self.refresh_theme(window, cx);
         self.status_notice = Some(format!("界面与编辑字体已切换为：{family}"));
         cx.notify();
@@ -614,12 +629,7 @@ impl StxtApp {
                 if let Some(fam) = added_family {
                     app.set_font_family(fam, window, cx);
                 } else {
-                    let cfg = app.config.clone();
-                    cx.background_executor()
-                        .spawn(async move {
-                            save_config(&cfg);
-                        })
-                        .detach();
+                    enqueue_save_config(app.config.clone());
                     app.status_notice = Some(format!(
                         "已导入字体文件：{}",
                         font_path.file_name().unwrap_or_default().to_string_lossy()
@@ -636,12 +646,7 @@ impl StxtApp {
             Some(d) => (self.config.font_size + d).clamp(10.0, 36.0),
             None => 15.0,
         };
-        let cfg = self.config.clone();
-        cx.background_executor()
-            .spawn(async move {
-                save_config(&cfg);
-            })
-            .detach();
+        enqueue_save_config(self.config.clone());
         self.refresh_theme(window, cx);
     }
 
@@ -1092,6 +1097,7 @@ impl StxtApp {
             recovered_from_draft: recovered,
             last_modified,
             externally_modified: false,
+            last_autosaved_revision: 0,
             _sub: Some(sub),
         }
     }
@@ -1126,6 +1132,7 @@ impl StxtApp {
             recovered_from_draft: false,
             last_modified,
             externally_modified: false,
+            last_autosaved_revision: 0,
             _sub: None,
         }
     }
@@ -1160,6 +1167,7 @@ impl StxtApp {
             recovered_from_draft: false,
             last_modified,
             externally_modified: false,
+            last_autosaved_revision: 0,
             _sub: None,
         }
     }
@@ -1503,19 +1511,21 @@ impl StxtApp {
             return;
         };
 
-        let active_idx = self.active_tab;
+        let tab_id = tab.id.clone();
         cx.spawn_in(window, async move |this, cx| {
             let res = cx
                 .background_executor()
                 .spawn(async move {
                     let bytes = std::fs::read(&path)?;
-                    anyhow::Ok(TextDocument::from_bytes(&bytes, Some(encoding)))
+                    let mtime = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok());
+                    anyhow::Ok((TextDocument::from_bytes(&bytes, Some(encoding)), mtime))
                 })
                 .await;
 
             let _ = this.update_in(cx, |app, window, cx| match res {
-                Ok(new_doc) => {
-                    if let Some(tab) = app.tabs.get_mut(active_idx) {
+                Ok((new_doc, mtime)) => {
+                    if let Some(tab) = app.tabs.iter_mut().find(|t| t.id == tab_id) {
+                        let rev = new_doc.revision;
                         if let TabBody::Text(ed) = &tab.body {
                             ed.update(cx, |ed, cx| {
                                 ed.doc = new_doc;
@@ -1523,6 +1533,10 @@ impl StxtApp {
                                 cx.notify();
                             });
                         }
+                        tab.externally_modified = false;
+                        tab.recovered_from_draft = false;
+                        tab.last_modified = mtime;
+                        tab.last_autosaved_revision = rev;
                         app.status_notice =
                             Some(format!("已重新以 {} 编码打开", encoding.label()));
                         app.last_rendered_preview_key = None;
@@ -1580,32 +1594,58 @@ impl StxtApp {
         };
 
         let existing_path = if save_as { None } else { tab.path.clone() };
+        let old_path = tab.path.clone();
         let tab_id = tab.id.clone();
-        let active_idx = self.active_tab;
         let editor = editor.clone();
 
         if let Some(path) = existing_path {
-            let text = editor.read(cx).doc.full_text();
-            let enc = editor.read(cx).doc.encoding;
-            let eol = editor.read(cx).doc.line_ending;
+            let doc_ref = &editor.read(cx).doc;
+            let text = doc_ref.full_text();
+            let enc = doc_ref.encoding;
+            let eol = doc_ref.line_ending;
+            let saved_revision = doc_ref.revision;
             cx.spawn_in(window, async move |this, cx| {
                 let res = cx
                     .background_executor()
                     .spawn(async move {
                         let mut doc = TextDocument::from_text(&text, enc, eol, true);
                         doc.save_to_path(&path)?;
-                        remove_draft_snapshot(&tab_id, Some(&path));
                         anyhow::Ok(path)
                     })
                     .await;
                 let _ = this.update_in(cx, |app, window, cx| match res {
                     Ok(saved_path) => {
+                        let mut still_dirty = false;
+                        let mut pending_draft = None;
                         editor.update(cx, |ed, cx| {
-                            ed.doc.dirty = false;
+                            if ed.doc.revision == saved_revision {
+                                ed.doc.dirty = false;
+                            } else {
+                                still_dirty = true;
+                                pending_draft = Some(PendingDraftWrite {
+                                    tab_id: tab_id.clone(),
+                                    original_path: Some(saved_path.clone()),
+                                    rope: ed.doc.rope.clone(),
+                                    encoding: ed.doc.encoding,
+                                    line_ending: ed.doc.line_ending,
+                                    cursor_char: ed.doc.cursor_char,
+                                    updated_at_unix_secs: unix_now_secs(),
+                                });
+                            }
                             cx.notify();
                         });
-                        if let Some(t) = app.tabs.get_mut(active_idx) {
-                            t.recovered_from_draft = false;
+                        if still_dirty {
+                            if let Some(draft) = pending_draft {
+                                enqueue_write_drafts(vec![draft]);
+                            }
+                        } else {
+                            enqueue_remove_draft(tab_id.clone(), Some(saved_path.clone()));
+                        }
+                        if let Some(t) = app.tabs.iter_mut().find(|t| t.id == tab_id) {
+                            if !still_dirty {
+                                t.recovered_from_draft = false;
+                                t.last_autosaved_revision = saved_revision;
+                            }
                             t.externally_modified = false;
                             t.last_modified = std::fs::metadata(&saved_path)
                                 .ok()
@@ -1633,50 +1673,87 @@ impl StxtApp {
                 .and_then(|p| p.parent().map(Path::to_path_buf))
                 .or_else(dirs::desktop_dir)
                 .unwrap_or_else(|| PathBuf::from("."));
-            let text = editor.read(cx).doc.full_text();
-            let enc = editor.read(cx).doc.encoding;
-            let eol = editor.read(cx).doc.line_ending;
             let receiver = cx.prompt_for_new_path(&initial_dir, Some(&default_name));
             cx.spawn_in(window, async move |this, cx| {
                 let picked = receiver.await.ok().and_then(|r| r.ok()).flatten();
                 if let Some(dest) = picked {
+                    let snapshot = this.update(cx, |_app, cx| {
+                        let doc_ref = &editor.read(cx).doc;
+                        (
+                            doc_ref.full_text(),
+                            doc_ref.encoding,
+                            doc_ref.line_ending,
+                            doc_ref.revision,
+                        )
+                    });
+                    let Ok((text, enc, eol, saved_revision)) = snapshot else {
+                        return;
+                    };
                     let dest_clone = dest.clone();
                     let save_res = cx
                         .background_executor()
                         .spawn(async move {
                             let mut doc = TextDocument::from_text(&text, enc, eol, true);
                             doc.save_to_path(&dest_clone)?;
-                            remove_draft_snapshot(&tab_id, None);
-                            remove_draft_snapshot(&tab_id, Some(&dest_clone));
                             anyhow::Ok(())
                         })
                         .await;
                     let _ = this.update_in(cx, |app, window, cx| match save_res {
                         Ok(()) => {
+                            let mut still_dirty = false;
+                            let mut pending_draft = None;
                             editor.update(cx, |ed, cx| {
-                                ed.doc.dirty = false;
+                                if ed.doc.revision == saved_revision {
+                                    ed.doc.dirty = false;
+                                } else {
+                                    still_dirty = true;
+                                    pending_draft = Some(PendingDraftWrite {
+                                        tab_id: tab_id.clone(),
+                                        original_path: Some(dest.clone()),
+                                        rope: ed.doc.rope.clone(),
+                                        encoding: ed.doc.encoding,
+                                        line_ending: ed.doc.line_ending,
+                                        cursor_char: ed.doc.cursor_char,
+                                        updated_at_unix_secs: unix_now_secs(),
+                                    });
+                                }
                                 cx.notify();
                             });
-                                let saved_mtime = std::fs::metadata(&dest)
-                                    .ok()
-                                    .and_then(|m| m.modified().ok());
-                                app.record_recent_file(&dest);
-                                if let Some(t) = app.tabs.get_mut(active_idx) {
-                                    t.title = dest
-                                        .file_name()
-                                        .map(|n| n.to_string_lossy().into_owned())
-                                        .unwrap_or_else(|| "已保存.txt".to_string());
-                                    t.kind = FileKind::from_path(&dest);
-                                    if t.kind.supports_live_preview()
-                                        && t.view_mode == SplitViewMode::EditOnly
-                                    {
-                                        t.view_mode = SplitViewMode::Split;
-                                    }
-                                    t.path = Some(dest);
-                                    t.recovered_from_draft = false;
-                                    t.externally_modified = false;
-                                    t.last_modified = saved_mtime;
+                            // 清理旧路径与未命名草稿，防止另存为后旧草稿变孤儿
+                            enqueue_remove_draft(tab_id.clone(), None);
+                            if old_path.as_ref() != Some(&dest) {
+                                enqueue_remove_draft(tab_id.clone(), old_path.clone());
+                            }
+                            if still_dirty {
+                                if let Some(draft) = pending_draft {
+                                    enqueue_write_drafts(vec![draft]);
                                 }
+                            } else {
+                                enqueue_remove_draft(tab_id.clone(), Some(dest.clone()));
+                            }
+                            let saved_mtime = std::fs::metadata(&dest)
+                                .ok()
+                                .and_then(|m| m.modified().ok());
+                            app.record_recent_file(&dest);
+                            if let Some(t) = app.tabs.iter_mut().find(|t| t.id == tab_id) {
+                                t.title = dest
+                                    .file_name()
+                                    .map(|n| n.to_string_lossy().into_owned())
+                                    .unwrap_or_else(|| "已保存.txt".to_string());
+                                t.kind = FileKind::from_path(&dest);
+                                if t.kind.supports_live_preview()
+                                    && t.view_mode == SplitViewMode::EditOnly
+                                {
+                                    t.view_mode = SplitViewMode::Split;
+                                }
+                                t.path = Some(dest);
+                                if !still_dirty {
+                                    t.recovered_from_draft = false;
+                                    t.last_autosaved_revision = saved_revision;
+                                }
+                                t.externally_modified = false;
+                                t.last_modified = saved_mtime;
+                            }
                             app.status_notice = Some("已另存为新文件".to_string());
                             app.update_window_title(window, cx);
                             app.schedule_preview_refresh(0, window, cx);
@@ -1742,11 +1819,7 @@ impl StxtApp {
         let removed = self.tabs.remove(idx);
         let tab_id = removed.id;
         let tab_path = removed.path;
-        cx.background_executor()
-            .spawn(async move {
-                remove_draft_snapshot(&tab_id, tab_path.as_deref());
-            })
-            .detach();
+        enqueue_remove_draft(tab_id, tab_path);
 
         if self.tabs.is_empty() {
             self.new_untitled_tab(window, cx);
@@ -1763,17 +1836,18 @@ impl StxtApp {
         }
     }
 
-    pub fn autosave_all_drafts_async(&self, cx: &App) {
-        let mut snapshots = Vec::new();
+    pub fn autosave_all_drafts_async(&mut self, cx: &App) {
+        let mut drafts = Vec::new();
         let now = unix_now_secs();
-        for tab in &self.tabs {
+        for tab in &mut self.tabs {
             if let TabBody::Text(ed) = &tab.body {
                 let ed_ref = ed.read(cx);
-                if ed_ref.doc.dirty {
-                    snapshots.push(DraftSnapshot {
+                if ed_ref.doc.dirty && ed_ref.doc.revision != tab.last_autosaved_revision {
+                    tab.last_autosaved_revision = ed_ref.doc.revision;
+                    drafts.push(PendingDraftWrite {
                         tab_id: tab.id.clone(),
                         original_path: tab.path.clone(),
-                        text: ed_ref.doc.full_text(),
+                        rope: ed_ref.doc.rope.clone(),
                         encoding: ed_ref.doc.encoding,
                         line_ending: ed_ref.doc.line_ending,
                         cursor_char: ed_ref.doc.cursor_char,
@@ -1782,16 +1856,9 @@ impl StxtApp {
                 }
             }
         }
-        if snapshots.is_empty() {
-            return;
+        if !drafts.is_empty() {
+            enqueue_write_drafts(drafts);
         }
-        cx.background_executor()
-            .spawn(async move {
-                for snap in snapshots {
-                    write_draft_snapshot(&snap);
-                }
-            })
-            .detach();
     }
 
     pub fn build_session_state(&self, window: &Window, cx: &App) -> SessionState {
@@ -1845,12 +1912,7 @@ impl StxtApp {
     }
 
     pub fn persist_session_async(&self, window: &Window, cx: &App) {
-        let state = self.build_session_state(window, cx);
-        cx.background_executor()
-            .spawn(async move {
-                save_session(&state);
-            })
-            .detach();
+        enqueue_save_session(self.build_session_state(window, cx));
     }
 
     pub fn save_state_sync_on_exit(&self, window: &Window, cx: &App) {
@@ -1968,18 +2030,27 @@ impl StxtApp {
     }
 
     fn reload_active_from_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get_mut(self.active_tab) else {
+        let Some(tab) = self.tabs.get(self.active_tab) else {
             return;
         };
-        let Some(path) = tab.path.clone() else {
+        if tab.path.is_none() {
             return;
+        }
+        let tab_id = tab.id.clone();
+        let (enc, dirty) = match &tab.body {
+            TabBody::Text(ed) => {
+                let d = &ed.read(cx).doc;
+                (Some(d.encoding), d.dirty)
+            }
+            _ => (None, false),
         };
-        let enc = match &tab.body {
-            TabBody::Text(ed) => Some(ed.read(cx).doc.encoding),
-            _ => None,
-        };
-        tab.externally_modified = false;
-        tab.last_modified = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok());
+        if dirty && self.pending_reload_confirm_tab_id.as_deref() != Some(tab_id.as_str()) {
+            self.pending_reload_confirm_tab_id = Some(tab_id);
+            self.status_notice = Some("当前文件有未保存修改，再次点击「重新加载」将丢弃本地修改".to_string());
+            cx.notify();
+            return;
+        }
+        self.pending_reload_confirm_tab_id = None;
         if let Some(enc) = enc {
             self.reopen_active_with_encoding(enc, window, cx);
         }
@@ -2007,6 +2078,12 @@ impl StxtApp {
     }
 
     fn recompute_find_matches(&mut self, jump: bool, cx: &mut Context<Self>) {
+        self.schedule_find_matches(jump, 0, cx);
+    }
+
+    fn schedule_find_matches(&mut self, jump: bool, delay_ms: u64, cx: &mut Context<Self>) {
+        self.find_debounce_gen = self.find_debounce_gen.wrapping_add(1);
+        let gen = self.find_debounce_gen;
         self.find_matches.clear();
         self.find_match_idx = 0;
         if self.find_query.is_empty() {
@@ -2019,20 +2096,57 @@ impl StxtApp {
         let TabBody::Text(ed) = &tab.body else {
             return;
         };
-        let matches = ed
-            .read(cx)
-            .doc
-            .find_all_matches(&self.find_query, self.find_case_sensitive);
-        self.find_matches = matches;
-        if jump && !self.find_matches.is_empty() {
-            let range = self.find_matches[0].clone();
-            ed.update(cx, |ed, cx| {
-                ed.doc.select_char_range(range);
-                ed.ensure_cursor_visible();
+        let tab_id = tab.id.clone();
+        let ed = ed.clone();
+        let query = self.find_query.clone();
+        let case_sensitive = self.find_case_sensitive;
+
+        cx.spawn(async move |this, cx| {
+            if delay_ms > 0 {
+                cx.background_executor()
+                    .timer(Duration::from_millis(delay_ms))
+                    .await;
+            }
+            let snapshot = this.update(cx, |app, cx| {
+                if app.find_debounce_gen != gen || app.find_query != query {
+                    return None;
+                }
+                let doc = &ed.read(cx).doc;
+                Some((doc.rope.clone(), doc.revision))
+            });
+            let Ok(Some((rope, rev))) = snapshot else {
+                return;
+            };
+            let matches = cx
+                .background_executor()
+                .spawn(async move {
+                    find_all_matches_in_rope(&rope, &query, case_sensitive, MAX_FIND_MATCHES)
+                })
+                .await;
+
+            let _ = this.update(cx, |app, cx| {
+                if app.find_debounce_gen != gen {
+                    return;
+                }
+                if app.tabs.get(app.active_tab).map(|t| t.id.as_str()) != Some(tab_id.as_str()) {
+                    return;
+                }
+                if ed.read(cx).doc.revision != rev {
+                    return;
+                }
+                app.find_matches = matches;
+                if jump && !app.find_matches.is_empty() {
+                    let range = app.find_matches[0].clone();
+                    ed.update(cx, |ed, cx| {
+                        ed.doc.select_char_range(range);
+                        ed.ensure_cursor_visible();
+                        cx.notify();
+                    });
+                }
                 cx.notify();
             });
-        }
-        cx.notify();
+        })
+        .detach();
     }
 
     fn step_find_match(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -2137,7 +2251,7 @@ impl StxtApp {
                     let clean = text.replace(['\r', '\n'], "");
                     target.push_str(&clean);
                     if self.find_active_field == 0 {
-                        self.recompute_find_matches(true, cx);
+                        self.schedule_find_matches(true, 120, cx);
                     } else {
                         cx.notify();
                     }
@@ -2148,7 +2262,7 @@ impl StxtApp {
         if key == "backspace" {
             target.pop();
             if self.find_active_field == 0 {
-                self.recompute_find_matches(true, cx);
+                self.schedule_find_matches(true, 120, cx);
             } else {
                 cx.notify();
             }
@@ -2159,7 +2273,7 @@ impl StxtApp {
                 if !ch.chars().any(|c| c.is_control()) {
                     target.push_str(ch);
                     if self.find_active_field == 0 {
-                        self.recompute_find_matches(true, cx);
+                        self.schedule_find_matches(true, 120, cx);
                     } else {
                         cx.notify();
                     }
@@ -2221,10 +2335,13 @@ impl StxtApp {
         cx.notify();
 
         let tag = info.tag_name.clone();
+        let sha256sums_url = info.sha256sums_url.clone();
         cx.spawn_in(window, async move |this, cx| {
             let res = cx
                 .background_executor()
-                .spawn(async move { download_and_apply_update(&zip_url, &tag) })
+                .spawn(async move {
+                    download_and_apply_update(&zip_url, sha256sums_url.as_deref(), &tag)
+                })
                 .await;
             let _ = this.update_in(cx, |app, window, cx| {
                 app.update_installing = false;

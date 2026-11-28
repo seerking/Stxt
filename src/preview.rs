@@ -52,8 +52,8 @@ enum RawIpcMessage {
 /// 懒加载、全应用复用的单实例 WebView2 预览与富文本宿主。
 /// 绝不在启动时创建；仅在用户打开 MD/HTML/CSV 预览或富文本时创建一次，并在所有标签页间复用。
 pub struct PreviewHost {
-    _web_context: WebContext,
     webview: WebView,
+    _web_context: WebContext,
     parent_hwnd: Option<isize>,
     visible: bool,
     last_bounds: Option<Bounds<Pixels>>,
