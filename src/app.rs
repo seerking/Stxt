@@ -179,8 +179,7 @@ impl StxtApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let is_dark = config.theme_mode.is_dark(window.appearance());
-        let palette = ThemePalette::for_dark(is_dark);
+        let palette = ThemePalette::for_mode(config.theme_mode, window.appearance());
 
         let mut subs = Vec::new();
         subs.push(
@@ -503,8 +502,7 @@ impl StxtApp {
     }
 
     fn refresh_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let is_dark = self.config.theme_mode.is_dark(window.appearance());
-        self.palette = ThemePalette::for_dark(is_dark);
+        self.palette = ThemePalette::for_mode(self.config.theme_mode, window.appearance());
         let font = SharedString::from(self.config.font_family.clone());
         let font_size = self.config.font_size;
         let palette = self.palette;
@@ -3087,6 +3085,35 @@ impl StxtApp {
                                                                     }))
                                                                     .child(mode.label())
                                                             }),
+                                                    ))
+                                                    .child(div().flex().gap_1p5().children(
+                                                        [
+                                                            ThemeMode::MacaronStrawberry,
+                                                            ThemeMode::MacaronMatcha,
+                                                            ThemeMode::MacaronBlueberry,
+                                                            ThemeMode::MacaronTaroDark,
+                                                        ]
+                                                        .into_iter()
+                                                        .enumerate()
+                                                        .map(|(i, mode)| {
+                                                            let active = mode == current_mode;
+                                                            div()
+                                                                .id(("theme-macaron-opt", i))
+                                                                .flex_1()
+                                                                .py_1()
+                                                                .rounded_md()
+                                                                .text_xs()
+                                                                .text_center()
+                                                                .cursor_pointer()
+                                                                .bg(if active { p.accent } else { p.panel_bg })
+                                                                .text_color(if active { rgb(0xffffff) } else { p.fg })
+                                                                .border_1()
+                                                                .border_color(p.border)
+                                                                .on_click(cx.listener(move |this, _, window, cx| {
+                                                                    this.set_theme_mode(mode, window, cx);
+                                                                }))
+                                                                .child(mode.label())
+                                                        }),
                                                     )),
                                             )
                                             .child(

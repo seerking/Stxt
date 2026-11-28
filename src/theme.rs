@@ -7,6 +7,10 @@ pub enum ThemeMode {
     System,
     Light,
     Dark,
+    MacaronStrawberry,
+    MacaronMatcha,
+    MacaronBlueberry,
+    MacaronTaroDark,
 }
 
 impl ThemeMode {
@@ -15,6 +19,10 @@ impl ThemeMode {
             ThemeMode::System => "跟随系统",
             ThemeMode::Light => "浅色模式",
             ThemeMode::Dark => "深色模式",
+            ThemeMode::MacaronStrawberry => "草莓奶油",
+            ThemeMode::MacaronMatcha => "抹茶青柠",
+            ThemeMode::MacaronBlueberry => "蓝莓海盐",
+            ThemeMode::MacaronTaroDark => "芋泥暗夜",
         }
     }
 
@@ -22,14 +30,21 @@ impl ThemeMode {
         match self {
             ThemeMode::System => ThemeMode::Dark,
             ThemeMode::Dark => ThemeMode::Light,
-            ThemeMode::Light => ThemeMode::System,
+            ThemeMode::Light => ThemeMode::MacaronStrawberry,
+            ThemeMode::MacaronStrawberry => ThemeMode::MacaronMatcha,
+            ThemeMode::MacaronMatcha => ThemeMode::MacaronBlueberry,
+            ThemeMode::MacaronBlueberry => ThemeMode::MacaronTaroDark,
+            ThemeMode::MacaronTaroDark => ThemeMode::System,
         }
     }
 
     pub fn is_dark(self, appearance: WindowAppearance) -> bool {
         match self {
-            ThemeMode::Dark => true,
-            ThemeMode::Light => false,
+            ThemeMode::Dark | ThemeMode::MacaronTaroDark => true,
+            ThemeMode::Light
+            | ThemeMode::MacaronStrawberry
+            | ThemeMode::MacaronMatcha
+            | ThemeMode::MacaronBlueberry => false,
             ThemeMode::System => matches!(
                 appearance,
                 WindowAppearance::Dark | WindowAppearance::VibrantDark
@@ -63,6 +78,102 @@ pub struct ThemePalette {
 }
 
 impl ThemePalette {
+    pub fn for_mode(mode: ThemeMode, appearance: WindowAppearance) -> Self {
+        match mode {
+            ThemeMode::System => Self::for_dark(mode.is_dark(appearance)),
+            ThemeMode::Light => Self::for_dark(false),
+            ThemeMode::Dark => Self::for_dark(true),
+            ThemeMode::MacaronStrawberry => Self {
+                is_dark: false,
+                bg: rgb(0xfff8fa),
+                chrome_bg: rgb(0xfceef3),
+                tab_active_bg: rgb(0xfff8fa),
+                tab_hover_bg: rgb(0xf7dfe8),
+                panel_bg: rgb(0xfdf2f6),
+                fg: rgb(0x3d2c33),
+                muted: rgb(0x8c707a),
+                border: rgb(0xf2d5df),
+                accent: rgb(0xe87a90),
+                accent_soft: rgba(0xe87a9024),
+                active_line_bg: rgb(0xf9ecf1),
+                selection_bg: rgba(0xe87a9038),
+                gutter_bg: rgb(0xfff8fa),
+                gutter_fg: rgb(0xc4a2ae),
+                status_bg: rgb(0xfceef3),
+                warning_bg: rgb(0xfef3c7),
+                warning_fg: rgb(0x92400e),
+                danger: rgb(0xe11d48),
+                cursor: rgb(0xe87a90).into(),
+            },
+            ThemeMode::MacaronMatcha => Self {
+                is_dark: false,
+                bg: rgb(0xf7fbf8),
+                chrome_bg: rgb(0xeaf5ee),
+                tab_active_bg: rgb(0xf7fbf8),
+                tab_hover_bg: rgb(0xd8ecdf),
+                panel_bg: rgb(0xf0f8f3),
+                fg: rgb(0x243830),
+                muted: rgb(0x688276),
+                border: rgb(0xcfe4d7),
+                accent: rgb(0x56a888),
+                accent_soft: rgba(0x56a88824),
+                active_line_bg: rgb(0xecf6f0),
+                selection_bg: rgba(0x56a88838),
+                gutter_bg: rgb(0xf7fbf8),
+                gutter_fg: rgb(0x9ab5a7),
+                status_bg: rgb(0xeaf5ee),
+                warning_bg: rgb(0xfef3c7),
+                warning_fg: rgb(0x92400e),
+                danger: rgb(0xdc2626),
+                cursor: rgb(0x56a888).into(),
+            },
+            ThemeMode::MacaronBlueberry => Self {
+                is_dark: false,
+                bg: rgb(0xf7faff),
+                chrome_bg: rgb(0xebf1fc),
+                tab_active_bg: rgb(0xf7faff),
+                tab_hover_bg: rgb(0xdce6f7),
+                panel_bg: rgb(0xf1f5fd),
+                fg: rgb(0x253042),
+                muted: rgb(0x6d7d96),
+                border: rgb(0xd3dff2),
+                accent: rgb(0x6c91d8),
+                accent_soft: rgba(0x6c91d824),
+                active_line_bg: rgb(0xedf3fc),
+                selection_bg: rgba(0x6c91d838),
+                gutter_bg: rgb(0xf7faff),
+                gutter_fg: rgb(0x9aaac2),
+                status_bg: rgb(0xebf1fc),
+                warning_bg: rgb(0xfef3c7),
+                warning_fg: rgb(0x92400e),
+                danger: rgb(0xdc2626),
+                cursor: rgb(0x6c91d8).into(),
+            },
+            ThemeMode::MacaronTaroDark => Self {
+                is_dark: true,
+                bg: rgb(0x1f1d2b),
+                chrome_bg: rgb(0x262335),
+                tab_active_bg: rgb(0x1f1d2b),
+                tab_hover_bg: rgb(0x312d44),
+                panel_bg: rgb(0x2a273b),
+                fg: rgb(0xe0def4),
+                muted: rgb(0x908caa),
+                border: rgb(0x393552),
+                accent: rgb(0xea9a97),
+                accent_soft: rgba(0xea9a972b),
+                active_line_bg: rgb(0x282538),
+                selection_bg: rgba(0xea9a9740),
+                gutter_bg: rgb(0x1f1d2b),
+                gutter_fg: rgb(0x6e6a86),
+                status_bg: rgb(0x232131),
+                warning_bg: rgb(0x3b2c12),
+                warning_fg: rgb(0xf6c177),
+                danger: rgb(0xeb6f92),
+                cursor: rgb(0xf6c177).into(),
+            },
+        }
+    }
+
     pub fn for_dark(is_dark: bool) -> Self {
         if is_dark {
             Self {
