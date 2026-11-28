@@ -175,7 +175,8 @@ impl PreviewHost {
                     .replace('%', "%25")
                     .replace(' ', "%20")
                     .replace('#', "%23");
-                let nonce = crate::session::unix_now_secs();
+                static NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                let nonce = NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let url = format!("file:///{url_escaped}?v={nonce}");
                 let _ = self.webview.load_url(&url);
                 return;

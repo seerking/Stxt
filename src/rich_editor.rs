@@ -323,12 +323,13 @@ pub fn build_rich_editor_html(
 
     function scheduleSync() {{
       clearTimeout(timer);
-      timer = setTimeout(syncNow, 300);
+      timer = setTimeout(syncNow, 150);
     }}
 
     ed.addEventListener("compositionstart", () => composing = true);
     ed.addEventListener("compositionend", () => {{ composing = false; scheduleSync(); }});
     ed.addEventListener("input", scheduleSync);
+    ed.addEventListener("blur", syncNow);
 
     ed.addEventListener("paste", (e) => {{
       const items = e.clipboardData?.items;

@@ -1585,20 +1585,26 @@ impl StxtApp {
                                 ed.doc.dirty = false;
                                 cx.notify();
                             });
-                            if let Some(t) = app.tabs.get_mut(active_idx) {
-                                t.title = dest
-                                    .file_name()
-                                    .map(|n| n.to_string_lossy().into_owned())
-                                    .unwrap_or_else(|| "已保存.txt".to_string());
-                                t.kind = FileKind::from_path(&dest);
-                                if t.kind.supports_live_preview()
-                                    && t.view_mode == SplitViewMode::EditOnly
-                                {
-                                    t.view_mode = SplitViewMode::Split;
+                                let saved_mtime = std::fs::metadata(&dest)
+                                    .ok()
+                                    .and_then(|m| m.modified().ok());
+                                app.record_recent_file(&dest);
+                                if let Some(t) = app.tabs.get_mut(active_idx) {
+                                    t.title = dest
+                                        .file_name()
+                                        .map(|n| n.to_string_lossy().into_owned())
+                                        .unwrap_or_else(|| "已保存.txt".to_string());
+                                    t.kind = FileKind::from_path(&dest);
+                                    if t.kind.supports_live_preview()
+                                        && t.view_mode == SplitViewMode::EditOnly
+                                    {
+                                        t.view_mode = SplitViewMode::Split;
+                                    }
+                                    t.path = Some(dest);
+                                    t.recovered_from_draft = false;
+                                    t.externally_modified = false;
+                                    t.last_modified = saved_mtime;
                                 }
-                                t.path = Some(dest);
-                                t.recovered_from_draft = false;
-                            }
                             app.status_notice = Some("已另存为新文件".to_string());
                             app.update_window_title(window, cx);
                             app.schedule_preview_refresh(0, window, cx);
@@ -1926,6 +1932,7 @@ impl StxtApp {
             let range = self.find_matches[0].clone();
             ed.update(cx, |ed, cx| {
                 ed.doc.select_char_range(range);
+                ed.ensure_cursor_visible();
                 cx.notify();
             });
         }
@@ -1944,6 +1951,7 @@ impl StxtApp {
             if let TabBody::Text(ed) = &tab.body {
                 ed.update(cx, |ed, cx| {
                     ed.doc.select_char_range(range);
+                    ed.ensure_cursor_visible();
                     cx.notify();
                 });
             }
@@ -1966,6 +1974,7 @@ impl StxtApp {
                 ed.update(cx, |ed, cx| {
                     ed.doc.select_char_range(range);
                     ed.doc.insert_text(&replacement);
+                    ed.ensure_cursor_visible();
                     cx.notify();
                 });
             }
@@ -2221,10 +2230,15 @@ impl StxtApp {
                                 this.active_tab = idx;
                                 this.show_encoding_menu = false;
                                 this.show_settings_menu = false;
+                                this.find_matches.clear();
+                                this.find_match_idx = 0;
                                 this.last_rendered_preview_key = None;
                                 this.focus_active_editor(window, cx);
                                 this.update_window_title(window, cx);
                                 this.schedule_preview_refresh(0, window, cx);
+                                if this.show_find_bar {
+                                    this.recompute_find_matches(false, cx);
+                                }
                                 cx.notify();
                             }))
                             .when(active, |el| {
