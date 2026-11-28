@@ -2933,14 +2933,19 @@ impl StxtApp {
             div()
                 .absolute()
                 .right_3()
-                .top(px(46.0))
-                .w(px(320.0))
+                .top(px(40.0))
+                .w(px(330.0))
+                .max_h(px(540.0))
+                .overflow_y_scroll()
                 .p_3()
                 .rounded_lg()
                 .bg(p.panel_bg)
                 .border_1()
                 .border_color(p.border)
                 .shadow_lg()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                    cx.stop_propagation();
+                })
                 .flex()
                 .flex_col()
                 .gap_3()
@@ -4405,11 +4410,15 @@ impl Render for StxtApp {
                     || this.tab_context_menu.is_some()
                     || this.show_file_menu
                     || this.show_edit_menu
+                    || this.show_settings_menu
+                    || this.show_encoding_menu
                 {
                     this.editor_context_menu_pos = None;
                     this.tab_context_menu = None;
                     this.show_file_menu = false;
                     this.show_edit_menu = false;
+                    this.show_settings_menu = false;
+                    this.show_encoding_menu = false;
                     cx.notify();
                 }
             }))
