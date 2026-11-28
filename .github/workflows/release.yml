@@ -7,15 +7,16 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.2.0)'
+        description: 'Release tag (e.g. v0.4.1)'
         required: false
-        default: 'v0.2.0'
+        default: 'v0.4.1'
 
 permissions:
   contents: write
 
 env:
   CARGO_TARGET_DIR: ${{ github.workspace }}/target
+  CARGO_TERM_COLOR: always
 
 jobs:
   build-windows:
@@ -29,19 +30,14 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
-      - name: Cache cargo
-        uses: actions/cache@v4
+      - name: Rust dependency cache
+        uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ~/.cargo/bin/
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            ~/.cargo/git/db/
-            target/
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          shared-key: stxt-win-release
+          cache-on-failure: true
 
-      - name: Run unit tests
-        run: cargo test --workspace
+      - name: Run unit tests (release profile to reuse dependency cache)
+        run: cargo test --workspace --release
 
       - name: Build release binaries
         run: cargo build --release --workspace
