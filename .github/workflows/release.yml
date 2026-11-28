@@ -19,6 +19,7 @@ env:
   CARGO_TERM_COLOR: always
   # 放在 workflow 级：step 的 if 里不能直接用 secrets 上下文（会判空导致跳过上传）
   DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+  DEPLOY_MIRROR_HOST: ${{ secrets.DEPLOY_MIRROR_HOST }}
 
 jobs:
   build-windows:
@@ -103,6 +104,29 @@ jobs:
             target/release/Stxt.exe
             target/release/Stxt-pdf-worker.exe
           generate_release_notes: true
+
+      # 下载镜像 dl.0910.men（腾讯云首尔 30Mbps）：先传镜像保证大带宽直出，再传源站
+      - name: Upload ZIP to download mirror (dl.0910.men)
+        if: ${{ env.DEPLOY_MIRROR_HOST != '' }}
+        shell: pwsh
+        env:
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || 22 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $keyPath = Join-Path $env:RUNNER_TEMP 'stxt_mirror_key'
+          $key = @'
+          ${{ secrets.DEPLOY_KEY }}
+          '@
+          Set-Content -Path $keyPath -Value ($key.Trim() + "`n") -Encoding ascii -NoNewline
+          icacls $keyPath /inheritance:r /grant:r "$($env:USERNAME):R" | Out-Null
+
+          $files = @(Get-ChildItem -Path 'dist/Stxt-win64-*.zip', 'dist/SHA256SUMS.txt', 'dist/Stxt.exe', 'dist/Stxt-pdf-worker.exe' | ForEach-Object { $_.FullName })
+          if ($files.Count -eq 0) { throw 'no release files found in dist/' }
+          Write-Host ('uploading to mirror: ' + ($files -join ', '))
+
+          scp -P $env:DEPLOY_PORT -i $keyPath -o StrictHostKeyChecking=no `
+              $files "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_MIRROR_HOST }}:${{ secrets.DEPLOY_MIRROR_PATH }}/"
+          if ($LASTEXITCODE -ne 0) { throw "mirror scp failed with exit code $LASTEXITCODE" }
 
       # appleboy/scp-action 是容器 action，不能跑在 windows-latest（报 "Container action is only supported on Linux"），
       # 所以这里用 Windows 自带的 OpenSSH 客户端直接 scp。
