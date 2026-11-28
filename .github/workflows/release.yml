@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.4.1)'
+        description: 'Release tag (e.g. v0.6.1)'
         required: false
-        default: 'v0.4.1'
+        default: 'v0.6.1'
 
 permissions:
   contents: write
@@ -51,6 +51,7 @@ jobs:
           Copy-Item target/release/Stxt.exe dist/
           Copy-Item target/release/Stxt-pdf-worker.exe dist/
           Compress-Archive -Path dist/Stxt.exe, dist/Stxt-pdf-worker.exe -DestinationPath "dist/Stxt-win64-$tag.zip" -Force
+          Copy-Item "dist/Stxt-win64-$tag.zip" "dist/Stxt-win64-latest.zip" -Force
 
       - name: Release to GitHub Releases
         uses: softprops/action-gh-release@v2
@@ -61,3 +62,15 @@ jobs:
             target/release/Stxt.exe
             target/release/Stxt-pdf-worker.exe
           generate_release_notes: true
+
+      - name: Upload ZIP to seerking.com server via SCP
+        if: ${{ secrets.DEPLOY_HOST != '' }}
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_KEY }}
+          port: ${{ secrets.DEPLOY_PORT || 22 }}
+          source: "dist/Stxt-win64-*.zip"
+          target: ${{ secrets.DEPLOY_PATH }}
+          strip_components: 1
