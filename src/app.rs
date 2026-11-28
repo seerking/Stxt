@@ -131,6 +131,7 @@ pub struct StxtApp {
     pub show_edit_menu: bool,
     pub show_encoding_menu: bool,
     pub show_settings_menu: bool,
+    pub settings_tab: u8,
     pub pending_close_tab_idx: Option<usize>,
     pub show_find_bar: bool,
     pub show_replace_row: bool,
@@ -208,6 +209,7 @@ impl StxtApp {
             show_edit_menu: false,
             show_encoding_menu: false,
             show_settings_menu: false,
+            settings_tab: 0,
             pending_close_tab_idx: None,
             show_find_bar: false,
             show_replace_row: false,
@@ -2928,376 +2930,454 @@ impl StxtApp {
         let p = self.palette;
         let current_mode = self.config.theme_mode;
         let current_font = self.config.font_family.clone();
+        let active_tab = self.settings_tab;
+        let nav_items = [
+            (0u8, "外观与字体"),
+            (1u8, "系统集成"),
+            (2u8, "最近文件"),
+            (3u8, "版本与更新"),
+        ];
 
         Some(
             div()
                 .absolute()
-                .right_3()
-                .top(px(40.0))
-                .w(px(330.0))
-                .max_h(px(540.0))
-                .overflow_y_scroll()
-                .p_3()
-                .rounded_lg()
-                .bg(p.panel_bg)
-                .border_1()
-                .border_color(p.border)
-                .shadow_lg()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                    cx.stop_propagation();
-                })
+                .inset_0()
                 .flex()
-                .flex_col()
-                .gap_3()
+                .items_center()
+                .justify_center()
+                .bg(gpui::rgba(0x00000055))
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                    this.show_settings_menu = false;
+                    cx.notify();
+                }))
                 .child(
                     div()
+                        .w(px(560.0))
+                        .h(px(400.0))
+                        .rounded_xl()
+                        .bg(p.panel_bg)
+                        .border_1()
+                        .border_color(p.border)
+                        .shadow_lg()
+                        .overflow_hidden()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                            cx.stop_propagation();
+                        })
                         .flex()
-                        .items_center()
-                        .justify_between()
+                        .flex_row()
                         .child(
                             div()
-                                .text_sm()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(p.fg)
-                                .child("主题、字体与系统集成"),
+                                .w(px(148.0))
+                                .h_full()
+                                .bg(p.chrome_bg)
+                                .border_r_1()
+                                .border_color(p.border)
+                                .p_3()
+                                .flex()
+                                .flex_col()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .px_2()
+                                        .pb_2()
+                                        .text_sm()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(p.fg)
+                                        .child("设置中心"),
+                                )
+                                .children(nav_items.into_iter().map(|(idx, label)| {
+                                    let selected = idx == active_tab;
+                                    div()
+                                        .id(("settings-nav", idx as usize))
+                                        .px_2p5()
+                                        .py_1p5()
+                                        .rounded_md()
+                                        .text_xs()
+                                        .cursor_pointer()
+                                        .bg(if selected { p.accent_soft } else { p.chrome_bg })
+                                        .text_color(if selected { p.accent } else { p.muted })
+                                        .hover(move |s| {
+                                            if selected {
+                                                s
+                                            } else {
+                                                s.bg(p.tab_hover_bg).text_color(p.fg)
+                                            }
+                                        })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.settings_tab = idx;
+                                            cx.notify();
+                                        }))
+                                        .child(label)
+                                })),
                         )
                         .child(
                             div()
-                                .id("close-settings")
-                                .px_1p5()
-                                .py_0p5()
-                                .rounded_sm()
-                                .text_xs()
-                                .text_color(p.muted)
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(p.tab_hover_bg).text_color(p.fg))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.show_settings_menu = false;
-                                    cx.notify();
-                                }))
-                                .child("关闭"),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1p5()
-                        .child(div().text_xs().text_color(p.muted).child("外观主题"))
-                        .child(
-                            div().flex().gap_1p5().children(
-                                [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark]
-                                    .into_iter()
-                                    .enumerate()
-                                    .map(|(i, mode)| {
-                                        let active = mode == current_mode;
-                                        div()
-                                            .id(("theme-opt", i))
-                                            .flex_1()
-                                            .py_1()
-                                            .rounded_md()
-                                            .text_xs()
-                                            .text_center()
-                                            .cursor_pointer()
-                                            .bg(if active { p.accent } else { p.chrome_bg })
-                                            .text_color(if active {
-                                                rgb(0xffffff)
-                                            } else {
-                                                p.fg
-                                            })
-                                            .border_1()
-                                            .border_color(p.border)
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.set_theme_mode(mode, window, cx);
-                                            }))
-                                            .child(mode.label())
-                                    }),
-                            ),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1p5()
-                        .child(
-                            div()
+                                .flex_1()
+                                .h_full()
                                 .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(div().text_xs().text_color(p.muted).child("字体选择"))
+                                .flex_col()
                                 .child(
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap_1()
-                                        .child(self.toolbar_button("font-dec", "A-", cx.listener(
-                                            |this, _, window, cx| {
-                                                this.adjust_font_size(Some(-1.0), window, cx);
-                                            },
-                                        )))
-                                        .child(self.toolbar_button("font-inc", "A+", cx.listener(
-                                            |this, _, window, cx| {
-                                                this.adjust_font_size(Some(1.0), window, cx);
+                                        .justify_between()
+                                        .px_4()
+                                        .py_3()
+                                        .border_b_1()
+                                        .border_color(p.border)
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(p.fg)
+                                                .child(match active_tab {
+                                                    0 => "外观与字体",
+                                                    1 => "Windows 系统集成",
+                                                    2 => "最近打开的文件",
+                                                    _ => "版本与在线更新",
+                                                }),
+                                        )
+                                        .child(self.toolbar_button("close-settings", "×", cx.listener(
+                                            |this, _, _, cx| {
+                                                this.show_settings_menu = false;
+                                                cx.notify();
                                             },
                                         ))),
-                                ),
-                        )
-                        .child(
-                            div().flex().flex_wrap().gap_1().children(
-                                PRESET_FONTS.iter().enumerate().map(|(i, name)| {
-                                    let selected = *name == current_font;
-                                    let fam = (*name).to_string();
+                                )
+                                .child(
                                     div()
-                                        .id(("font-preset", i))
-                                        .px_2()
-                                        .py_1()
-                                        .rounded_sm()
-                                        .text_xs()
-                                        .cursor_pointer()
-                                        .bg(if selected { p.accent } else { p.chrome_bg })
-                                        .text_color(if selected {
-                                            rgb(0xffffff)
-                                        } else {
-                                            p.fg
+                                        .flex_1()
+                                        .p_4()
+                                        .overflow_y_scroll()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_3()
+                                        .when(active_tab == 0, |body| {
+                                            body.child(
+                                                div()
+                                                    .p_3()
+                                                    .rounded_lg()
+                                                    .bg(p.chrome_bg)
+                                                    .border_1()
+                                                    .border_color(p.border)
+                                                    .flex()
+                                                    .flex_col()
+                                                    .gap_2()
+                                                    .child(div().text_xs().text_color(p.muted).child("外观主题"))
+                                                    .child(div().flex().gap_1p5().children(
+                                                        [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark]
+                                                            .into_iter()
+                                                            .enumerate()
+                                                            .map(|(i, mode)| {
+                                                                let active = mode == current_mode;
+                                                                div()
+                                                                    .id(("theme-opt", i))
+                                                                    .flex_1()
+                                                                    .py_1()
+                                                                    .rounded_md()
+                                                                    .text_xs()
+                                                                    .text_center()
+                                                                    .cursor_pointer()
+                                                                    .bg(if active { p.accent } else { p.panel_bg })
+                                                                    .text_color(if active { rgb(0xffffff) } else { p.fg })
+                                                                    .border_1()
+                                                                    .border_color(p.border)
+                                                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                                                        this.set_theme_mode(mode, window, cx);
+                                                                    }))
+                                                                    .child(mode.label())
+                                                            }),
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .p_3()
+                                                    .rounded_lg()
+                                                    .bg(p.chrome_bg)
+                                                    .border_1()
+                                                    .border_color(p.border)
+                                                    .flex()
+                                                    .flex_col()
+                                                    .gap_2()
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_between()
+                                                            .child(div().text_xs().text_color(p.muted).child("字体与字号"))
+                                                            .child(
+                                                                div()
+                                                                    .flex()
+                                                                    .items_center()
+                                                                    .gap_1()
+                                                                    .child(self.toolbar_button("font-dec", "A-", cx.listener(
+                                                                        |this, _, window, cx| {
+                                                                            this.adjust_font_size(Some(-1.0), window, cx);
+                                                                        },
+                                                                    )))
+                                                                    .child(self.toolbar_button("font-inc", "A+", cx.listener(
+                                                                        |this, _, window, cx| {
+                                                                            this.adjust_font_size(Some(1.0), window, cx);
+                                                                        },
+                                                                    ))),
+                                                            ),
+                                                    )
+                                                    .child(div().flex().flex_wrap().gap_1().children(
+                                                        PRESET_FONTS.iter().enumerate().map(|(i, name)| {
+                                                            let selected = *name == current_font;
+                                                            let fam = (*name).to_string();
+                                                            div()
+                                                                .id(("font-preset", i))
+                                                                .px_2()
+                                                                .py_1()
+                                                                .rounded_sm()
+                                                                .text_xs()
+                                                                .cursor_pointer()
+                                                                .bg(if selected { p.accent } else { p.panel_bg })
+                                                                .text_color(if selected { rgb(0xffffff) } else { p.fg })
+                                                                .border_1()
+                                                                .border_color(p.border)
+                                                                .on_click(cx.listener(move |this, _, window, cx| {
+                                                                    this.set_font_family(fam.clone(), window, cx);
+                                                                }))
+                                                                .child(*name)
+                                                        }),
+                                                    ))
+                                                    .child(
+                                                        div()
+                                                            .id("import-font-btn")
+                                                            .px_3()
+                                                            .py_1p5()
+                                                            .rounded_md()
+                                                            .text_xs()
+                                                            .text_center()
+                                                            .bg(p.panel_bg)
+                                                            .text_color(p.fg)
+                                                            .border_1()
+                                                            .border_color(p.border)
+                                                            .cursor_pointer()
+                                                            .hover(move |s| s.bg(p.tab_hover_bg))
+                                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                                this.import_custom_font_dialog(window, cx);
+                                                            }))
+                                                            .child(format!(
+                                                                "导入外部字体 (.ttf/.otf/.ttc) · 已载入 {} 个",
+                                                                self.config.custom_font_paths.len()
+                                                            )),
+                                                    ),
+                                            )
                                         })
-                                        .border_1()
-                                        .border_color(p.border)
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.set_font_family(fam.clone(), window, cx);
-                                        }))
-                                        .child(*name)
-                                }),
-                            ),
-                        )
-                        .child(
-                            div()
-                                .id("import-font-btn")
-                                .px_3()
-                                .py_1p5()
-                                .rounded_md()
-                                .text_xs()
-                                .text_center()
-                                .bg(p.chrome_bg)
-                                .text_color(p.fg)
-                                .border_1()
-                                .border_color(p.border)
-                                .cursor_pointer()
-                                .hover(move |s| s.bg(p.tab_hover_bg))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.import_custom_font_dialog(window, cx);
-                                }))
-                                .child(format!(
-                                    "导入外部字体文件 (.ttf/.otf/.ttc) · 已载入 {} 个",
-                                    self.config.custom_font_paths.len()
-                                )),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1p5()
-                        .pt_2()
-                        .border_t_1()
-                        .border_color(p.border)
-                        .child(
-                            div()
-                                .text_xs()
-                                .text_color(p.muted)
-                                .child("Windows 系统集成（不接管 Word/Excel/PPT）"),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .gap_1p5()
-                                .child(
-                                    div()
-                                        .id("reg-install-btn")
-                                        .flex_1()
-                                        .px_2()
-                                        .py_1p5()
-                                        .rounded_md()
-                                        .text_xs()
-                                        .text_center()
-                                        .bg(p.accent)
-                                        .text_color(rgb(0xffffff))
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            match install_windows_integration() {
-                                                Ok(msg) => this.status_notice = Some(msg),
-                                                Err(e) => {
-                                                    this.status_notice =
-                                                        Some(format!("注册失败：{e}"))
-                                                }
-                                            }
-                                            this.show_settings_menu = false;
-                                            cx.notify();
-                                        }))
-                                        .child("安装右键菜单与关联"),
-                                )
-                                .child(
-                                    div()
-                                        .id("reg-uninstall-btn")
-                                        .px_2()
-                                        .py_1p5()
-                                        .rounded_md()
-                                        .text_xs()
-                                        .bg(p.chrome_bg)
-                                        .text_color(p.fg)
-                                        .border_1()
-                                        .border_color(p.border)
-                                        .cursor_pointer()
-                                        .hover(move |s| s.bg(p.tab_hover_bg))
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            match uninstall_windows_integration() {
-                                                Ok(msg) => this.status_notice = Some(msg),
-                                                Err(e) => {
-                                                    this.status_notice =
-                                                        Some(format!("移除失败：{e}"))
-                                                }
-                                            }
-                                            this.show_settings_menu = false;
-                                            cx.notify();
-                                        }))
-                                        .child("移除"),
-                                ),
-                        ),
-                )
-                .when(!self.recent_files.is_empty(), |panel| {
-                    let recent_items: Vec<PathBuf> =
-                        self.recent_files.iter().take(5).cloned().collect();
-                    panel.child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .pt_2()
-                            .border_t_1()
-                            .border_color(p.border)
-                            .child(div().text_xs().text_color(p.muted).child("最近打开的文件"))
-                            .children(recent_items.into_iter().enumerate().map(|(i, path)| {
-                                let name = path
-                                    .file_name()
-                                    .map(|n| n.to_string_lossy().into_owned())
-                                    .unwrap_or_else(|| path.to_string_lossy().into_owned());
-                                div()
-                                    .id(("recent-file", i))
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_sm()
-                                    .text_xs()
-                                    .text_color(p.fg)
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .cursor_pointer()
-                                    .hover(move |s| s.bg(p.tab_hover_bg))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.show_settings_menu = false;
-                                        this.open_path(path.clone(), None, window, cx);
-                                    }))
-                                    .child(name)
-                            })),
-                    )
-                })
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1p5()
-                        .pt_2()
-                        .border_t_1()
-                        .border_color(p.border)
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(p.muted)
-                                        .child(format!("版本与更新 · v{CURRENT_VERSION}")),
-                                )
-                                .child(
-                                    div()
-                                        .id("open-releases-link")
-                                        .text_xs()
-                                        .text_color(p.accent)
-                                        .cursor_pointer()
-                                        .on_click(cx.listener(|this, _, _, _| {
-                                            let url = this
-                                                .available_update
-                                                .as_ref()
-                                                .map(|u| u.html_url.as_str())
-                                                .unwrap_or(RELEASES_PAGE_URL);
-                                            open_url_in_browser(url);
-                                        }))
-                                        .child("Releases ↗"),
-                                ),
-                        )
-                        .children(self.update_status_msg.clone().map(|msg| {
-                            div()
-                                .text_xs()
-                                .text_color(p.fg)
-                                .child(msg)
-                        }))
-                        .child(
-                            div()
-                                .flex()
-                                .gap_1p5()
-                                .child(
-                                    div()
-                                        .id("check-update-btn")
-                                        .flex_1()
-                                        .px_2()
-                                        .py_1p5()
-                                        .rounded_md()
-                                        .text_xs()
-                                        .text_center()
-                                        .bg(p.chrome_bg)
-                                        .text_color(p.fg)
-                                        .border_1()
-                                        .border_color(p.border)
-                                        .cursor_pointer()
-                                        .hover(move |s| s.bg(p.tab_hover_bg))
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.trigger_check_updates(window, cx);
-                                        }))
-                                        .child(if self.update_checking {
-                                            "检查中..."
-                                        } else {
-                                            "检查新版本"
-                                        }),
-                                )
-                                .when(self.available_update.is_some(), |row| {
-                                    let tag = self
-                                        .available_update
-                                        .as_ref()
-                                        .map(|u| u.tag_name.clone())
-                                        .unwrap_or_default();
-                                    row.child(
-                                        div()
-                                            .id("install-update-btn")
-                                            .flex_1()
-                                            .px_2()
-                                            .py_1p5()
-                                            .rounded_md()
-                                            .text_xs()
-                                            .text_center()
-                                            .bg(p.accent)
-                                            .text_color(rgb(0xffffff))
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.trigger_install_update(window, cx);
-                                            }))
-                                            .child(if self.update_installing {
-                                                "正在升级...".to_string()
+                                        .when(active_tab == 1, |body| {
+                                            body.child(
+                                                div()
+                                                    .p_3()
+                                                    .rounded_lg()
+                                                    .bg(p.chrome_bg)
+                                                    .border_1()
+                                                    .border_color(p.border)
+                                                    .flex()
+                                                    .flex_col()
+                                                    .gap_2()
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(p.muted)
+                                                            .child("注册当前用户右键菜单与轻量文本/图片/PDF 关联（不接管 Word/Excel/PPT）"),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .gap_2()
+                                                            .child(
+                                                                div()
+                                                                    .id("reg-install-btn")
+                                                                    .flex_1()
+                                                                    .px_2()
+                                                                    .py_1p5()
+                                                                    .rounded_md()
+                                                                    .text_xs()
+                                                                    .text_center()
+                                                                    .bg(p.accent)
+                                                                    .text_color(rgb(0xffffff))
+                                                                    .cursor_pointer()
+                                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                                        match install_windows_integration() {
+                                                                            Ok(msg) => this.status_notice = Some(msg),
+                                                                            Err(e) => {
+                                                                                this.status_notice = Some(format!("注册失败：{e}"))
+                                                                            }
+                                                                        }
+                                                                        this.show_settings_menu = false;
+                                                                        cx.notify();
+                                                                    }))
+                                                                    .child("安装右键菜单与关联"),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .id("reg-uninstall-btn")
+                                                                    .px_3()
+                                                                    .py_1p5()
+                                                                    .rounded_md()
+                                                                    .text_xs()
+                                                                    .bg(p.panel_bg)
+                                                                    .text_color(p.fg)
+                                                                    .border_1()
+                                                                    .border_color(p.border)
+                                                                    .cursor_pointer()
+                                                                    .hover(move |s| s.bg(p.tab_hover_bg))
+                                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                                        match uninstall_windows_integration() {
+                                                                            Ok(msg) => this.status_notice = Some(msg),
+                                                                            Err(e) => {
+                                                                                this.status_notice = Some(format!("移除失败：{e}"))
+                                                                            }
+                                                                        }
+                                                                        this.show_settings_menu = false;
+                                                                        cx.notify();
+                                                                    }))
+                                                                    .child("移除并还原图标"),
+                                                            ),
+                                                    ),
+                                            )
+                                        })
+                                        .when(active_tab == 2, |body| {
+                                            if self.recent_files.is_empty() {
+                                                body.child(
+                                                    div()
+                                                        .p_4()
+                                                        .text_xs()
+                                                        .text_color(p.muted)
+                                                        .child("暂无最近打开的文件记录"),
+                                                )
                                             } else {
-                                                format!("一键升级 {tag}")
-                                            }),
-                                    )
-                                }),
+                                                let recent_items: Vec<PathBuf> =
+                                                    self.recent_files.iter().take(10).cloned().collect();
+                                                body.child(
+                                                    div()
+                                                        .flex()
+                                                        .flex_col()
+                                                        .gap_1()
+                                                        .children(recent_items.into_iter().enumerate().map(|(i, path)| {
+                                                            let name = path
+                                                                .file_name()
+                                                                .map(|n| n.to_string_lossy().into_owned())
+                                                                .unwrap_or_else(|| path.to_string_lossy().into_owned());
+                                                            div()
+                                                                .id(("recent-file", i))
+                                                                .px_3()
+                                                                .py_1p5()
+                                                                .rounded_md()
+                                                                .bg(p.chrome_bg)
+                                                                .border_1()
+                                                                .border_color(p.border)
+                                                                .text_xs()
+                                                                .text_color(p.fg)
+                                                                .overflow_hidden()
+                                                                .whitespace_nowrap()
+                                                                .cursor_pointer()
+                                                                .hover(move |s| s.bg(p.tab_hover_bg))
+                                                                .on_click(cx.listener(move |this, _, window, cx| {
+                                                                    this.show_settings_menu = false;
+                                                                    this.open_path(path.clone(), None, window, cx);
+                                                                }))
+                                                                .child(name)
+                                                        })),
+                                                )
+                                            }
+                                        })
+                                        .when(active_tab == 3, |body| {
+                                            body.child(
+                                                div()
+                                                    .p_3()
+                                                    .rounded_lg()
+                                                    .bg(p.chrome_bg)
+                                                    .border_1()
+                                                    .border_color(p.border)
+                                                    .flex()
+                                                    .flex_col()
+                                                    .gap_2()
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_between()
+                                                            .child(div().text_xs().text_color(p.muted).child(format!("当前版本：v{CURRENT_VERSION}")))
+                                                            .child(
+                                                                div()
+                                                                    .id("open-releases-link")
+                                                                    .text_xs()
+                                                                    .text_color(p.accent)
+                                                                    .cursor_pointer()
+                                                                    .on_click(cx.listener(|this, _, _, _| {
+                                                                        let url = this
+                                                                            .available_update
+                                                                            .as_ref()
+                                                                            .map(|u| u.html_url.as_str())
+                                                                            .unwrap_or(RELEASES_PAGE_URL);
+                                                                        open_url_in_browser(url);
+                                                                    }))
+                                                                    .child("Releases ↗"),
+                                                            ),
+                                                    )
+                                                    .children(self.update_status_msg.clone().map(|msg| {
+                                                        div().text_xs().text_color(p.fg).child(msg)
+                                                    }))
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .gap_2()
+                                                            .child(
+                                                                div()
+                                                                    .id("check-update-btn")
+                                                                    .flex_1()
+                                                                    .px_2()
+                                                                    .py_1p5()
+                                                                    .rounded_md()
+                                                                    .text_xs()
+                                                                    .text_center()
+                                                                    .bg(p.panel_bg)
+                                                                    .text_color(p.fg)
+                                                                    .border_1()
+                                                                    .border_color(p.border)
+                                                                    .cursor_pointer()
+                                                                    .hover(move |s| s.bg(p.tab_hover_bg))
+                                                                    .on_click(cx.listener(|this, _, window, cx| {
+                                                                        this.trigger_check_updates(window, cx);
+                                                                    }))
+                                                                    .child(if self.update_checking { "检查中..." } else { "检查新版本" }),
+                                                            )
+                                                            .when(self.available_update.is_some(), |row| {
+                                                                let tag = self
+                                                                    .available_update
+                                                                    .as_ref()
+                                                                    .map(|u| u.tag_name.clone())
+                                                                    .unwrap_or_default();
+                                                                row.child(
+                                                                    div()
+                                                                        .id("install-update-btn")
+                                                                        .flex_1()
+                                                                        .px_2()
+                                                                        .py_1p5()
+                                                                        .rounded_md()
+                                                                        .text_xs()
+                                                                        .text_center()
+                                                                        .bg(p.accent)
+                                                                        .text_color(rgb(0xffffff))
+                                                                        .cursor_pointer()
+                                                                        .on_click(cx.listener(|this, _, window, cx| {
+                                                                            this.trigger_install_update(window, cx);
+                                                                        }))
+                                                                        .child(if self.update_installing {
+                                                                            "正在升级...".to_string()
+                                                                        } else {
+                                                                            format!("一键升级 {tag}")
+                                                                        }),
+                                                                )
+                                                            }),
+                                                    ),
+                                            )
+                                        }),
+                                ),
                         ),
                 ),
         )
@@ -4136,7 +4216,7 @@ impl StxtApp {
             div()
                 .absolute()
                 .left_3()
-                .top(px(38.0))
+                .top(px(72.0))
                 .w(px(220.0))
                 .p_1()
                 .rounded_lg()
@@ -4207,7 +4287,7 @@ impl StxtApp {
             div()
                 .absolute()
                 .left(px(72.0))
-                .top(px(38.0))
+                .top(px(72.0))
                 .w(px(210.0))
                 .p_1()
                 .rounded_lg()
@@ -4422,8 +4502,8 @@ impl Render for StxtApp {
                     cx.notify();
                 }
             }))
-            .child(self.render_top_action_bar(cx))
             .child(self.render_tab_bar(cx))
+            .child(self.render_top_action_bar(cx))
             .children(self.render_external_change_banner(cx))
             .children(self.render_mojibake_banner(cx))
             .child(self.render_main_workspace(cx))
