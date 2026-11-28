@@ -128,6 +128,7 @@ pub struct StxtApp {
     pub active_tab: usize,
     pub recent_files: Vec<PathBuf>,
     pub show_file_menu: bool,
+    pub show_edit_menu: bool,
     pub show_encoding_menu: bool,
     pub show_settings_menu: bool,
     pub pending_close_tab_idx: Option<usize>,
@@ -204,6 +205,7 @@ impl StxtApp {
             active_tab: 0,
             recent_files: initial_session.recent_files.clone(),
             show_file_menu: false,
+            show_edit_menu: false,
             show_encoding_menu: false,
             show_settings_menu: false,
             pending_close_tab_idx: None,
@@ -676,6 +678,7 @@ impl StxtApp {
 
     fn active_wants_preview(&self) -> bool {
         if self.show_file_menu
+            || self.show_edit_menu
             || self.show_encoding_menu
             || self.show_settings_menu
             || self.show_find_bar
@@ -2294,11 +2297,28 @@ impl StxtApp {
                     .child(self.toolbar_button("file-menu-btn", "文件 ▾", cx.listener(
                         |this, _, _, cx| {
                             this.show_file_menu = !this.show_file_menu;
+                            this.show_edit_menu = false;
                             this.show_encoding_menu = false;
                             this.show_settings_menu = false;
                             this.show_find_bar = false;
                             this.show_goto_line = false;
                             if this.show_file_menu {
+                                if let Some(host) = &mut this.preview_host {
+                                    host.set_visible(false);
+                                }
+                            }
+                            cx.notify();
+                        },
+                    )))
+                    .child(self.toolbar_button("edit-menu-btn", "编辑 ▾", cx.listener(
+                        |this, _, _, cx| {
+                            this.show_edit_menu = !this.show_edit_menu;
+                            this.show_file_menu = false;
+                            this.show_encoding_menu = false;
+                            this.show_settings_menu = false;
+                            this.show_find_bar = false;
+                            this.show_goto_line = false;
+                            if this.show_edit_menu {
                                 if let Some(host) = &mut this.preview_host {
                                     host.set_visible(false);
                                 }
@@ -4148,6 +4168,98 @@ impl StxtApp {
         )
     }
 
+    fn render_edit_menu_popover(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if !self.show_edit_menu {
+            return None;
+        }
+        let p = self.palette;
+        let item = |id: &'static str,
+                    label: &'static str,
+                    shortcut: &'static str,
+                    handler: Box<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>| {
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .justify_between()
+                .px_3()
+                .py_1p5()
+                .rounded_sm()
+                .text_xs()
+                .text_color(p.fg)
+                .cursor_pointer()
+                .hover(move |s| s.bg(p.tab_hover_bg))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.show_edit_menu = false;
+                    handler(this, window, cx);
+                    cx.notify();
+                }))
+                .child(label)
+                .child(div().text_color(p.muted).child(shortcut))
+        };
+
+        Some(
+            div()
+                .absolute()
+                .left(px(72.0))
+                .top(px(38.0))
+                .w(px(210.0))
+                .p_1()
+                .rounded_lg()
+                .bg(p.panel_bg)
+                .border_1()
+                .border_color(p.border)
+                .shadow_lg()
+                .flex()
+                .flex_col()
+                .child(item("edit-undo", "撤销", "Ctrl+Z", Box::new(|this, _, cx| {
+                    if let Some(TabBody::Text(ed)) = this.tabs.get(this.active_tab).map(|t| &t.body) {
+                        ed.update(cx, |ed, cx| ed.action_undo(cx));
+                    }
+                })))
+                .child(item("edit-redo", "重做", "Ctrl+Y", Box::new(|this, _, cx| {
+                    if let Some(TabBody::Text(ed)) = this.tabs.get(this.active_tab).map(|t| &t.body) {
+                        ed.update(cx, |ed, cx| ed.action_redo(cx));
+                    }
+                })))
+                .child(div().h(px(1.0)).my_1().bg(p.border))
+                .child(item("edit-cut", "剪切", "Ctrl+X", Box::new(|this, _, cx| {
+                    if let Some(TabBody::Text(ed)) = this.tabs.get(this.active_tab).map(|t| &t.body) {
+                        ed.update(cx, |ed, cx| ed.action_cut(cx));
+                    }
+                })))
+                .child(item("edit-copy", "复制", "Ctrl+C", Box::new(|this, _, cx| {
+                    if let Some(TabBody::Text(ed)) = this.tabs.get(this.active_tab).map(|t| &t.body) {
+                        ed.update(cx, |ed, cx| ed.action_copy(cx));
+                    }
+                })))
+                .child(item("edit-paste", "粘贴", "Ctrl+V", Box::new(|this, _, cx| {
+                    if let Some(TabBody::Text(ed)) = this.tabs.get(this.active_tab).map(|t| &t.body) {
+                        ed.update(cx, |ed, cx| ed.action_paste(cx));
+                    }
+                })))
+                .child(div().h(px(1.0)).my_1().bg(p.border))
+                .child(item("edit-find", "查找...", "Ctrl+F", Box::new(|this, w, cx| {
+                    this.open_find_bar(false, w, cx);
+                })))
+                .child(item("edit-replace", "替换...", "Ctrl+H", Box::new(|this, w, cx| {
+                    this.open_find_bar(true, w, cx);
+                })))
+                .child(item("edit-goto", "转到...", "Ctrl+G", Box::new(|this, w, cx| {
+                    this.open_goto_line(w, cx);
+                })))
+                .child(div().h(px(1.0)).my_1().bg(p.border))
+                .child(item("edit-select-all", "全选", "Ctrl+A", Box::new(|this, _, cx| {
+                    if let Some(TabBody::Text(ed)) = this.tabs.get(this.active_tab).map(|t| &t.body) {
+                        ed.update(cx, |ed, cx| ed.action_select_all(cx));
+                    }
+                })))
+                .child(item("edit-datetime", "时间/日期", "F5", Box::new(|this, _, cx| {
+                    this.insert_datetime_at_cursor(cx);
+                }))),
+        )
+    }
+
     fn render_close_confirm_modal(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let idx = self.pending_close_tab_idx?;
         let tab = self.tabs.get(idx)?;
@@ -4292,10 +4404,12 @@ impl Render for StxtApp {
                 if this.editor_context_menu_pos.is_some()
                     || this.tab_context_menu.is_some()
                     || this.show_file_menu
+                    || this.show_edit_menu
                 {
                     this.editor_context_menu_pos = None;
                     this.tab_context_menu = None;
                     this.show_file_menu = false;
+                    this.show_edit_menu = false;
                     cx.notify();
                 }
             }))
@@ -4306,6 +4420,7 @@ impl Render for StxtApp {
             .child(self.render_main_workspace(cx))
             .child(self.render_status_bar(cx))
             .children(self.render_file_menu_popover(cx))
+            .children(self.render_edit_menu_popover(cx))
             .children(self.render_encoding_popover(cx))
             .children(self.render_settings_popover(cx))
             .children(self.render_find_replace_bar(cx))
