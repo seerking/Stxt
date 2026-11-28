@@ -64,6 +64,10 @@ impl FileKind {
     }
 
     pub fn supports_live_preview(self) -> bool {
+        matches!(self, FileKind::Markdown | FileKind::Html | FileKind::Csv)
+    }
+
+    pub fn supports_rich_edit(self) -> bool {
         matches!(self, FileKind::Markdown | FileKind::Html)
     }
 }

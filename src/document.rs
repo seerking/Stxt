@@ -106,6 +106,77 @@ impl TextDocument {
         true
     }
 
+    /// 查找全部匹配区间（返回字符偏移 Range<usize>，不区分大小写可选，支持中文）
+    pub fn find_all_matches(&self, query: &str, case_sensitive: bool) -> Vec<Range<usize>> {
+        if query.is_empty() {
+            return Vec::new();
+        }
+        let text = self.full_text();
+        let mut results = Vec::new();
+        if case_sensitive {
+            let mut byte_pos = 0usize;
+            while let Some(rel) = text[byte_pos..].find(query) {
+                let start_byte = byte_pos + rel;
+                let end_byte = start_byte + query.len();
+                let start_char = self.rope.byte_to_char(start_byte);
+                let end_char = self.rope.byte_to_char(end_byte);
+                results.push(start_char..end_char);
+                byte_pos = end_byte;
+            }
+        } else {
+            let needle: Vec<char> = query.to_lowercase().chars().collect();
+            if needle.is_empty() {
+                return results;
+            }
+            let hay: Vec<char> = text.chars().collect();
+            let hay_lower: Vec<char> = hay
+                .iter()
+                .map(|c| c.to_lowercase().next().unwrap_or(*c))
+                .collect();
+            let mut i = 0usize;
+            while i + needle.len() <= hay_lower.len() {
+                if hay_lower[i..i + needle.len()] == needle[..] {
+                    results.push(i..i + needle.len());
+                    i += needle.len();
+                } else {
+                    i += 1;
+                }
+            }
+        }
+        results
+    }
+
+    pub fn select_char_range(&mut self, range: Range<usize>) {
+        let max_char = self.len_chars();
+        self.anchor_char = range.start.min(max_char);
+        self.cursor_char = range.end.min(max_char);
+        self.marked_range = None;
+    }
+
+    pub fn replace_all_matches(
+        &mut self,
+        query: &str,
+        replacement: &str,
+        case_sensitive: bool,
+    ) -> usize {
+        let matches = self.find_all_matches(query, case_sensitive);
+        let count = matches.len();
+        if count == 0 {
+            return 0;
+        }
+        for r in matches.into_iter().rev() {
+            self.rope.remove(r.clone());
+            self.rope.insert(r.start, replacement);
+        }
+        let max_char = self.len_chars();
+        self.cursor_char = self.cursor_char.min(max_char);
+        self.anchor_char = self.cursor_char;
+        self.marked_range = None;
+        self.dirty = true;
+        self.revision = self.revision.wrapping_add(1);
+        count
+    }
+
     pub fn save_to_path(&mut self, path: &Path) -> Result<()> {
         let text = self.full_text();
         let bytes = encode_text(&text, self.encoding, self.line_ending);

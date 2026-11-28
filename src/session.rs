@@ -74,6 +74,8 @@ pub struct SessionState {
     pub window_bounds: Option<WindowBoundsState>,
     pub tabs: Vec<TabSession>,
     pub active_tab: usize,
+    #[serde(default)]
+    pub recent_files: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

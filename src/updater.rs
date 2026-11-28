@@ -1,0 +1,203 @@
+use anyhow::{anyhow, Context, Result};
+use serde::Deserialize;
+use std::process::Command;
+
+pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const RELEASES_API_URL: &str = "https://api.github.com/repos/seerking/Stxt/releases/latest";
+pub const RELEASES_PAGE_URL: &str = "https://github.com/seerking/Stxt/releases";
+
+#[derive(Debug, Clone)]
+pub struct ReleaseInfo {
+    pub tag_name: String,
+    pub html_url: String,
+    pub zip_download_url: Option<String>,
+    pub notes: String,
+}
+
+#[derive(Deserialize)]
+struct GhReleasePayload {
+    tag_name: String,
+    html_url: String,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    assets: Vec<GhAssetPayload>,
+}
+
+#[derive(Deserialize)]
+struct GhAssetPayload {
+    name: String,
+    browser_download_url: String,
+}
+
+/// 语义化版本号比较：当 latest > current 时返回 true（兼容带前缀 v 的标签）
+pub fn is_newer_version(current: &str, latest: &str) -> bool {
+    let parse = |s: &str| -> (u64, u64, u64) {
+        let cleaned = s.trim().trim_start_matches(['v', 'V']);
+        let mut parts = cleaned
+            .split('-')
+            .next()
+            .unwrap_or("")
+            .split('.')
+            .map(|p| p.parse::<u64>().unwrap_or(0));
+        (
+            parts.next().unwrap_or(0),
+            parts.next().unwrap_or(0),
+            parts.next().unwrap_or(0),
+        )
+    };
+    parse(latest) > parse(current)
+}
+
+/// 在后台线程中检查 GitHub 最新 Release（零额外 HTTP 库，复用 Windows 内置 curl.exe）
+pub fn check_latest_release() -> Result<ReleaseInfo> {
+    let mut cmd = Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
+    cmd.args([
+        "-fsSL",
+        "--max-time",
+        "12",
+        "-H",
+        "Accept: application/vnd.github+json",
+        "-H",
+        "User-Agent: Stxt-Updater",
+        RELEASES_API_URL,
+    ]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+
+    let output = cmd.output().context("无法调用系统 curl 检查更新")?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(anyhow!("网络请求失败：{}", stderr.trim()));
+    }
+
+    let payload: GhReleasePayload =
+        serde_json::from_slice(&output.stdout).context("解析 GitHub Release JSON 失败")?;
+    let zip_download_url = payload
+        .assets
+        .iter()
+        .find(|a| a.name.to_ascii_lowercase().ends_with(".zip"))
+        .map(|a| a.browser_download_url.clone());
+
+    Ok(ReleaseInfo {
+        tag_name: payload.tag_name,
+        html_url: payload.html_url,
+        zip_download_url,
+        notes: payload.body,
+    })
+}
+
+/// 下载新版便携 ZIP 并拉起独立更新脚本（等待当前进程退出 -> 覆盖替换 -> 自动重启）
+#[cfg(windows)]
+pub fn download_and_apply_update(zip_url: &str, tag: &str) -> Result<()> {
+    use std::os::windows::process::CommandExt;
+
+    let current_exe = std::env::current_exe().context("无法获取当前程序路径")?;
+    let install_dir = current_exe
+        .parent()
+        .ok_or_else(|| anyhow!("无法确定程序所在目录"))?;
+
+    let temp_root = std::env::temp_dir().join(format!("Stxt_update_{}", tag.replace('/', "_")));
+    let _ = std::fs::remove_dir_all(&temp_root);
+    std::fs::create_dir_all(&temp_root)?;
+
+    let zip_path = temp_root.join("update.zip");
+    let extract_dir = temp_root.join("extracted");
+
+    let status = Command::new("curl.exe")
+        .args([
+            "-fSL",
+            "--max-time",
+            "120",
+            "-o",
+            &zip_path.to_string_lossy(),
+            zip_url,
+        ])
+        .creation_flags(0x08000000)
+        .status()
+        .context("下载更新包失败")?;
+    if !status.success() {
+        return Err(anyhow!("下载更新包失败，请尝试手动前往 Releases 页面下载"));
+    }
+
+    let expand_cmd = format!(
+        "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+        zip_path.to_string_lossy().replace('\'', "''"),
+        extract_dir.to_string_lossy().replace('\'', "''")
+    );
+    let expand_status = Command::new("powershell.exe")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &expand_cmd])
+        .creation_flags(0x08000000)
+        .status()
+        .context("解压更新包失败")?;
+    if !expand_status.success() {
+        return Err(anyhow!("解压更新包失败"));
+    }
+
+    let script_path = temp_root.join("apply_update.cmd");
+    let pid = std::process::id();
+    let script = format!(
+        "@echo off\r\n\
+         chcp 65001 >nul\r\n\
+         :wait\r\n\
+         tasklist /FI \"PID eq {pid}\" 2>nul | find \"{pid}\" >nul\r\n\
+         if not errorlevel 1 (\r\n\
+           timeout /t 1 /nobreak >nul\r\n\
+           goto wait\r\n\
+         )\r\n\
+         copy /Y \"{src}\\Stxt.exe\" \"{dst}\\Stxt.exe\" >nul\r\n\
+         if exist \"{src}\\Stxt-pdf-worker.exe\" copy /Y \"{src}\\Stxt-pdf-worker.exe\" \"{dst}\\Stxt-pdf-worker.exe\" >nul\r\n\
+         start \"\" \"{dst}\\Stxt.exe\"\r\n\
+         rmdir /S /Q \"{tmp}\" >nul 2>&1\r\n",
+        pid = pid,
+        src = extract_dir.to_string_lossy(),
+        dst = install_dir.to_string_lossy(),
+        tmp = temp_root.to_string_lossy(),
+    );
+    std::fs::write(&script_path, script.as_bytes())?;
+
+    Command::new("cmd.exe")
+        .args(["/C", "start", "", "/B", &script_path.to_string_lossy()])
+        .creation_flags(0x08000000)
+        .spawn()
+        .context("启动更新脚本失败")?;
+
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn download_and_apply_update(_zip_url: &str, _tag: &str) -> Result<()> {
+    Err(anyhow!("在线原地替换升级仅支持 Windows 平台"))
+}
+
+pub fn open_url_in_browser(url: &str) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("cmd.exe")
+            .args(["/C", "start", "", url])
+            .creation_flags(0x08000000)
+            .spawn();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = Command::new("xdg-open").arg(url).spawn();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_is_newer_version() {
+        assert!(is_newer_version("0.2.0", "v0.4.0"));
+        assert!(is_newer_version("0.4.0", "0.4.1"));
+        assert!(is_newer_version("0.4.0", "1.0.0"));
+        assert!(!is_newer_version("0.4.0", "v0.4.0"));
+        assert!(!is_newer_version("0.4.1", "v0.4.0"));
+    }
+}

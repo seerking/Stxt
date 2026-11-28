@@ -95,7 +95,7 @@ pub fn build_rich_editor_html(
     let base_tag = base_dir.map(path_to_file_base_tag).unwrap_or_default();
 
     format!(
-        r#"<!DOCTYPE html>
+        r##"<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
@@ -366,7 +366,7 @@ pub fn build_rich_editor_html(
     }});
   </script>
 </body>
-</html>"#,
+</html>"##,
         scheme = if is_dark { "dark" } else { "light" },
     )
 }

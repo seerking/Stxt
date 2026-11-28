@@ -14,17 +14,23 @@ use crate::session::{
     WindowBoundsState,
 };
 use crate::theme::{ThemeMode, ThemePalette};
+use crate::tools::{format_json_pretty, minify_json, render_csv_to_html};
+use crate::updater::{
+    check_latest_release, download_and_apply_update, is_newer_version, open_url_in_browser,
+    ReleaseInfo, CURRENT_VERSION, RELEASES_PAGE_URL,
+};
 use gpui::{
     actions, div, prelude::*, px, relative, rgb, App, Bounds, Context, CursorStyle, Element,
     ElementId, Entity, ExternalPaths, FocusHandle, Focusable, FontWeight, GlobalElementId,
-    KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    KeyBinding, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     PathPromptOptions, Pixels, SharedString, Style, Subscription, Window,
 };
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 actions!(
     Stxt_app,
@@ -38,6 +44,8 @@ actions!(
         AppZoomOut,
         AppZoomReset,
         AppToggleTheme,
+        AppFind,
+        AppReplace,
     ]
 );
 
@@ -51,6 +59,8 @@ pub fn register_app_keybindings(cx: &mut App) {
         KeyBinding::new("ctrl-=", AppZoomIn, None),
         KeyBinding::new("ctrl--", AppZoomOut, None),
         KeyBinding::new("ctrl-0", AppZoomReset, None),
+        KeyBinding::new("ctrl-f", AppFind, None),
+        KeyBinding::new("ctrl-h", AppReplace, None),
     ]);
 }
 
@@ -80,6 +90,8 @@ pub struct TabItem {
     pub split_ratio: f32,
     pub mojibake_suggestion: Option<String>,
     pub recovered_from_draft: bool,
+    pub last_modified: Option<SystemTime>,
+    pub externally_modified: bool,
     _sub: Option<Subscription>,
 }
 
@@ -106,8 +118,21 @@ pub struct StxtApp {
     pub palette: ThemePalette,
     pub tabs: Vec<TabItem>,
     pub active_tab: usize,
+    pub recent_files: Vec<PathBuf>,
     pub show_encoding_menu: bool,
     pub show_settings_menu: bool,
+    pub show_find_bar: bool,
+    pub show_replace_row: bool,
+    pub find_query: String,
+    pub replace_query: String,
+    pub find_active_field: u8,
+    pub find_matches: Vec<Range<usize>>,
+    pub find_match_idx: usize,
+    find_focus_handle: FocusHandle,
+    pub update_checking: bool,
+    pub update_installing: bool,
+    pub available_update: Option<ReleaseInfo>,
+    pub update_status_msg: Option<String>,
     pub status_notice: Option<String>,
     /// 懒加载的 WebView2 预览实例（启动时为 None，零启动开销）
     preview_host: Option<PreviewHost>,
@@ -161,8 +186,21 @@ impl StxtApp {
             palette,
             tabs: Vec::new(),
             active_tab: 0,
+            recent_files: initial_session.recent_files.clone(),
             show_encoding_menu: false,
             show_settings_menu: false,
+            show_find_bar: false,
+            show_replace_row: false,
+            find_query: String::new(),
+            replace_query: String::new(),
+            find_active_field: 0,
+            find_matches: Vec::new(),
+            find_match_idx: 0,
+            find_focus_handle: cx.focus_handle(),
+            update_checking: false,
+            update_installing: false,
+            available_update: None,
+            update_status_msg: None,
             status_notice: None,
             preview_host: None,
             preview_ipc_tx,
@@ -215,10 +253,61 @@ impl StxtApp {
             cx.background_executor().timer(interval).await;
             let ok = this.update(cx, |app, cx| {
                 app.autosave_all_drafts_async(cx);
+                app.check_external_modifications_async(cx);
             });
             if ok.is_err() {
                 break;
             }
+        })
+        .detach();
+    }
+
+    fn check_external_modifications_async(&self, cx: &mut Context<Self>) {
+        let tracked: Vec<(String, PathBuf, Option<SystemTime>)> = self
+            .tabs
+            .iter()
+            .filter_map(|t| {
+                if t.externally_modified {
+                    return None;
+                }
+                let p = t.path.clone()?;
+                Some((t.id.clone(), p, t.last_modified))
+            })
+            .collect();
+        if tracked.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let changed_ids: Vec<String> = cx
+                .background_executor()
+                .spawn(async move {
+                    let mut out = Vec::new();
+                    for (id, path, recorded) in tracked {
+                        if let Ok(meta) = std::fs::metadata(&path) {
+                            if let Ok(mtime) = meta.modified() {
+                                if let Some(prev) = recorded {
+                                    if mtime > prev {
+                                        out.push(id);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    out
+                })
+                .await;
+
+            if changed_ids.is_empty() {
+                return;
+            }
+            let _ = this.update(cx, |app, cx| {
+                for id in changed_ids {
+                    if let Some(tab) = app.tabs.iter_mut().find(|t| t.id == id) {
+                        tab.externally_modified = true;
+                    }
+                }
+                cx.notify();
+            });
         })
         .detach();
     }
@@ -554,7 +643,7 @@ impl StxtApp {
     }
 
     fn active_wants_preview(&self) -> bool {
-        if self.show_encoding_menu || self.show_settings_menu {
+        if self.show_encoding_menu || self.show_settings_menu || self.show_find_bar {
             return false;
         }
         self.tabs
@@ -729,6 +818,19 @@ impl StxtApp {
                         (true, html)
                     }
                     FileKind::Html => (false, text),
+                    FileKind::Csv => {
+                        let is_tsv = path
+                            .as_deref()
+                            .and_then(|p| p.extension())
+                            .and_then(|e| e.to_str())
+                            .map(|e| e.eq_ignore_ascii_case("tsv"))
+                            .unwrap_or(false);
+                        let html = cx
+                            .background_executor()
+                            .spawn(async move { render_csv_to_html(&text, is_tsv, is_dark, &font) })
+                            .await;
+                        (true, html)
+                    }
                     _ => return,
                 }
             };
@@ -887,6 +989,11 @@ impl StxtApp {
             }
         });
 
+        let last_modified = path
+            .as_deref()
+            .and_then(|p| std::fs::metadata(p).ok())
+            .and_then(|m| m.modified().ok());
+
         TabItem {
             id,
             path,
@@ -897,6 +1004,8 @@ impl StxtApp {
             split_ratio: split_ratio.clamp(0.2, 0.8),
             mojibake_suggestion,
             recovered_from_draft: recovered,
+            last_modified,
+            externally_modified: false,
             _sub: Some(sub),
         }
     }
@@ -916,6 +1025,7 @@ impl StxtApp {
         let mojibake_suggestion = path
             .file_name()
             .and_then(|n| fix_mojibake_filename(&n.to_string_lossy()));
+        let last_modified = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok());
         let palette = self.palette;
         let viewer = cx.new(|cx| ImageViewer::new(path.clone(), rotation, zoom, palette, cx));
         TabItem {
@@ -928,6 +1038,8 @@ impl StxtApp {
             split_ratio: 0.5,
             mojibake_suggestion,
             recovered_from_draft: false,
+            last_modified,
+            externally_modified: false,
             _sub: None,
         }
     }
@@ -947,6 +1059,7 @@ impl StxtApp {
         let mojibake_suggestion = path
             .file_name()
             .and_then(|n| fix_mojibake_filename(&n.to_string_lossy()));
+        let last_modified = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok());
         let palette = self.palette;
         let viewer = cx.new(|cx| PdfViewer::new(path.clone(), initial_page, zoom, palette, cx));
         TabItem {
@@ -959,6 +1072,8 @@ impl StxtApp {
             split_ratio: 0.5,
             mojibake_suggestion,
             recovered_from_draft: false,
+            last_modified,
+            externally_modified: false,
             _sub: None,
         }
     }
@@ -1157,6 +1272,7 @@ impl StxtApp {
             cx.notify();
             return;
         }
+        self.record_recent_file(&path);
 
         if forced_encoding.is_none() {
             if let Some(existing_idx) = self
@@ -1404,6 +1520,10 @@ impl StxtApp {
                         });
                         if let Some(t) = app.tabs.get_mut(active_idx) {
                             t.recovered_from_draft = false;
+                            t.externally_modified = false;
+                            t.last_modified = std::fs::metadata(&saved_path)
+                                .ok()
+                                .and_then(|m| m.modified().ok());
                         }
                         app.status_notice = Some(format!(
                             "已保存：{}",
@@ -1607,6 +1727,7 @@ impl StxtApp {
             window_bounds,
             tabs,
             active_tab: self.active_tab,
+            recent_files: self.recent_files.clone(),
         }
     }
 
@@ -1693,6 +1814,313 @@ impl StxtApp {
         }
     }
 
+    fn record_recent_file(&mut self, path: &Path) {
+        self.recent_files.retain(|p| p != path);
+        self.recent_files.insert(0, path.to_path_buf());
+        if self.recent_files.len() > 15 {
+            self.recent_files.truncate(15);
+        }
+    }
+
+    fn format_active_json(&mut self, pretty: bool, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(self.active_tab) else {
+            return;
+        };
+        let TabBody::Text(ed) = &tab.body else {
+            return;
+        };
+        let raw = ed.read(cx).doc.full_text();
+        let res = if pretty {
+            format_json_pretty(&raw)
+        } else {
+            minify_json(&raw)
+        };
+        match res {
+            Ok(out) => {
+                ed.update(cx, |ed, cx| {
+                    ed.doc.replace_full_text(&out);
+                    cx.notify();
+                });
+                self.status_notice = Some(if pretty {
+                    "JSON 已美化格式化".to_string()
+                } else {
+                    "JSON 已压缩为单行".to_string()
+                });
+            }
+            Err(e) => {
+                self.status_notice = Some(format!("JSON 格式无效：{e}"));
+            }
+        }
+        cx.notify();
+    }
+
+    fn reload_active_from_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get_mut(self.active_tab) else {
+            return;
+        };
+        let Some(path) = tab.path.clone() else {
+            return;
+        };
+        let enc = match &tab.body {
+            TabBody::Text(ed) => Some(ed.read(cx).doc.encoding),
+            _ => None,
+        };
+        tab.externally_modified = false;
+        tab.last_modified = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok());
+        if let Some(enc) = enc {
+            self.reopen_active_with_encoding(enc, window, cx);
+        }
+        cx.notify();
+    }
+
+    fn open_find_bar(&mut self, with_replace: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_find_bar = true;
+        self.show_replace_row = with_replace;
+        self.show_settings_menu = false;
+        self.show_encoding_menu = false;
+        self.find_active_field = 0;
+        if let Some(host) = &mut self.preview_host {
+            host.set_visible(false);
+        }
+        window.focus(&self.find_focus_handle);
+        self.recompute_find_matches(false, cx);
+        cx.notify();
+    }
+
+    fn close_find_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_find_bar = false;
+        self.focus_active_editor(window, cx);
+        cx.notify();
+    }
+
+    fn recompute_find_matches(&mut self, jump: bool, cx: &mut Context<Self>) {
+        self.find_matches.clear();
+        self.find_match_idx = 0;
+        if self.find_query.is_empty() {
+            cx.notify();
+            return;
+        }
+        let Some(tab) = self.tabs.get(self.active_tab) else {
+            return;
+        };
+        let TabBody::Text(ed) = &tab.body else {
+            return;
+        };
+        let matches = ed.read(cx).doc.find_all_matches(&self.find_query, false);
+        self.find_matches = matches;
+        if jump && !self.find_matches.is_empty() {
+            let range = self.find_matches[0].clone();
+            ed.update(cx, |ed, cx| {
+                ed.doc.select_char_range(range);
+                cx.notify();
+            });
+        }
+        cx.notify();
+    }
+
+    fn step_find_match(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if self.find_matches.is_empty() {
+            self.recompute_find_matches(true, cx);
+            return;
+        }
+        let len = self.find_matches.len() as isize;
+        self.find_match_idx = ((self.find_match_idx as isize + delta).rem_euclid(len)) as usize;
+        let range = self.find_matches[self.find_match_idx].clone();
+        if let Some(tab) = self.tabs.get(self.active_tab) {
+            if let TabBody::Text(ed) = &tab.body {
+                ed.update(cx, |ed, cx| {
+                    ed.doc.select_char_range(range);
+                    cx.notify();
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    fn replace_current_match(&mut self, cx: &mut Context<Self>) {
+        if self.find_query.is_empty() {
+            return;
+        }
+        if self.find_matches.is_empty() {
+            self.recompute_find_matches(true, cx);
+            return;
+        }
+        let range = self.find_matches[self.find_match_idx].clone();
+        let replacement = self.replace_query.clone();
+        if let Some(tab) = self.tabs.get(self.active_tab) {
+            if let TabBody::Text(ed) = &tab.body {
+                ed.update(cx, |ed, cx| {
+                    ed.doc.select_char_range(range);
+                    ed.doc.insert_text(&replacement);
+                    cx.notify();
+                });
+            }
+        }
+        self.recompute_find_matches(true, cx);
+    }
+
+    fn replace_all_in_active(&mut self, cx: &mut Context<Self>) {
+        if self.find_query.is_empty() {
+            return;
+        }
+        let query = self.find_query.clone();
+        let replacement = self.replace_query.clone();
+        let mut count = 0usize;
+        if let Some(tab) = self.tabs.get(self.active_tab) {
+            if let TabBody::Text(ed) = &tab.body {
+                ed.update(cx, |ed, cx| {
+                    count = ed.doc.replace_all_matches(&query, &replacement, false);
+                    cx.notify();
+                });
+            }
+        }
+        self.status_notice = Some(format!("已替换 {count} 处匹配"));
+        self.recompute_find_matches(false, cx);
+    }
+
+    fn on_find_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = event.keystroke.key.as_str();
+        let ctrl = event.keystroke.modifiers.control;
+        if key == "escape" {
+            self.close_find_bar(window, cx);
+            return;
+        }
+        if key == "tab" && self.show_replace_row {
+            self.find_active_field = if self.find_active_field == 0 { 1 } else { 0 };
+            cx.notify();
+            return;
+        }
+        if key == "enter" {
+            if self.find_active_field == 0 {
+                let delta = if event.keystroke.modifiers.shift { -1 } else { 1 };
+                self.step_find_match(delta, cx);
+            } else {
+                self.replace_current_match(cx);
+            }
+            return;
+        }
+        let target = if self.find_active_field == 0 {
+            &mut self.find_query
+        } else {
+            &mut self.replace_query
+        };
+        if ctrl && key.eq_ignore_ascii_case("v") {
+            if let Some(item) = cx.read_from_clipboard() {
+                if let Some(text) = item.text() {
+                    let clean = text.replace(['\r', '\n'], "");
+                    target.push_str(&clean);
+                    if self.find_active_field == 0 {
+                        self.recompute_find_matches(true, cx);
+                    } else {
+                        cx.notify();
+                    }
+                }
+            }
+            return;
+        }
+        if key == "backspace" {
+            target.pop();
+            if self.find_active_field == 0 {
+                self.recompute_find_matches(true, cx);
+            } else {
+                cx.notify();
+            }
+            return;
+        }
+        if !ctrl && !event.keystroke.modifiers.alt {
+            if let Some(ch) = &event.keystroke.key_char {
+                if !ch.chars().any(|c| c.is_control()) {
+                    target.push_str(ch);
+                    if self.find_active_field == 0 {
+                        self.recompute_find_matches(true, cx);
+                    } else {
+                        cx.notify();
+                    }
+                }
+            }
+        }
+    }
+
+    fn trigger_check_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.update_checking {
+            return;
+        }
+        self.update_checking = true;
+        self.update_status_msg = Some("正在检查 GitHub 最新版本...".to_string());
+        cx.notify();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { check_latest_release() })
+                .await;
+            let _ = this.update(cx, |app, cx| {
+                app.update_checking = false;
+                match res {
+                    Ok(info) => {
+                        if is_newer_version(CURRENT_VERSION, &info.tag_name) {
+                            app.update_status_msg =
+                                Some(format!("发现新版本 {}（当前 v{CURRENT_VERSION}）", info.tag_name));
+                            app.available_update = Some(info);
+                        } else {
+                            app.available_update = None;
+                            app.update_status_msg =
+                                Some(format!("当前已是最新版本（v{CURRENT_VERSION}）"));
+                        }
+                    }
+                    Err(e) => {
+                        app.update_status_msg = Some(format!("检查更新失败：{e}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn trigger_install_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.update_installing {
+            return;
+        }
+        let Some(info) = self.available_update.clone() else {
+            return;
+        };
+        let Some(zip_url) = info.zip_download_url.clone() else {
+            open_url_in_browser(&info.html_url);
+            return;
+        };
+        self.update_installing = true;
+        self.update_status_msg = Some(format!("正在后台下载并准备升级到 {}...", info.tag_name));
+        cx.notify();
+
+        let tag = info.tag_name.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { download_and_apply_update(&zip_url, &tag) })
+                .await;
+            let _ = this.update_in(cx, |app, window, cx| {
+                app.update_installing = false;
+                match res {
+                    Ok(()) => {
+                        app.save_state_sync_on_exit(window, cx);
+                        cx.quit();
+                    }
+                    Err(e) => {
+                        app.update_status_msg = Some(format!("在线升级失败：{e}"));
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
     fn render_tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
         let active_supports_preview = self
@@ -1700,11 +2128,35 @@ impl StxtApp {
             .get(self.active_tab)
             .map(|t| t.kind.supports_live_preview())
             .unwrap_or(false);
+        let active_supports_rich_edit = self
+            .tabs
+            .get(self.active_tab)
+            .map(|t| t.kind.supports_rich_edit())
+            .unwrap_or(false);
+        let active_is_json = self
+            .tabs
+            .get(self.active_tab)
+            .map(|t| t.kind == FileKind::Json)
+            .unwrap_or(false);
         let active_mode = self
             .tabs
             .get(self.active_tab)
             .map(|t| t.view_mode)
             .unwrap_or(SplitViewMode::EditOnly);
+        let view_modes: &[SplitViewMode] = if active_supports_rich_edit {
+            &[
+                SplitViewMode::EditOnly,
+                SplitViewMode::Split,
+                SplitViewMode::PreviewOnly,
+                SplitViewMode::RichText,
+            ]
+        } else {
+            &[
+                SplitViewMode::EditOnly,
+                SplitViewMode::Split,
+                SplitViewMode::PreviewOnly,
+            ]
+        };
 
         div()
             .flex()
@@ -1824,45 +2276,56 @@ impl StxtApp {
                                 .border_1()
                                 .border_color(p.border)
                                 .bg(p.panel_bg)
-                                .children(
-                                    [
-                                        SplitViewMode::EditOnly,
-                                        SplitViewMode::Split,
-                                        SplitViewMode::PreviewOnly,
-                                        SplitViewMode::RichText,
-                                    ]
-                                    .into_iter()
-                                    .enumerate()
-                                    .map(|(i, mode)| {
-                                        let selected = mode == active_mode;
-                                        div()
-                                            .id(("view-mode", i))
-                                            .px_2p5()
-                                            .py_1()
-                                            .rounded_md()
-                                            .text_xs()
-                                            .cursor_pointer()
-                                            .bg(if selected { p.accent } else { p.panel_bg })
-                                            .text_color(if selected {
-                                                rgb(0xffffff)
+                                .children(view_modes.iter().copied().enumerate().map(|(i, mode)| {
+                                    let selected = mode == active_mode;
+                                    div()
+                                        .id(("view-mode", i))
+                                        .px_2p5()
+                                        .py_1()
+                                        .rounded_md()
+                                        .text_xs()
+                                        .cursor_pointer()
+                                        .bg(if selected { p.accent } else { p.panel_bg })
+                                        .text_color(if selected {
+                                            rgb(0xffffff)
+                                        } else {
+                                            p.muted
+                                        })
+                                        .hover(move |s| {
+                                            if selected {
+                                                s
                                             } else {
-                                                p.muted
-                                            })
-                                            .hover(move |s| {
-                                                if selected {
-                                                    s
-                                                } else {
-                                                    s.bg(p.tab_hover_bg).text_color(p.fg)
-                                                }
-                                            })
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.set_active_view_mode(mode, window, cx);
-                                            }))
-                                            .child(mode.label())
-                                    }),
-                                ),
+                                                s.bg(p.tab_hover_bg).text_color(p.fg)
+                                            }
+                                        })
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.set_active_view_mode(mode, window, cx);
+                                        }))
+                                        .child(mode.label())
+                                })),
                         )
                     })
+                    .when(active_is_json, |row| {
+                        row.child(self.toolbar_button("json-pretty-btn", "格式化", cx.listener(
+                            |this, _, _, cx| {
+                                this.format_active_json(true, cx);
+                            },
+                        )))
+                        .child(self.toolbar_button("json-mini-btn", "压缩", cx.listener(
+                            |this, _, _, cx| {
+                                this.format_active_json(false, cx);
+                            },
+                        )))
+                    })
+                    .child(self.toolbar_button("find-btn", "查找", cx.listener(
+                        |this, _, window, cx| {
+                            if this.show_find_bar {
+                                this.close_find_bar(window, cx);
+                            } else {
+                                this.open_find_bar(false, window, cx);
+                            }
+                        },
+                    )))
                     .child(self.toolbar_button("open-btn", "打开", cx.listener(
                         |this, _, window, cx| {
                             this.open_file_dialog(window, cx);
@@ -1884,6 +2347,7 @@ impl StxtApp {
                         |this, _, _, cx| {
                             this.show_settings_menu = !this.show_settings_menu;
                             this.show_encoding_menu = false;
+                            this.show_find_bar = false;
                             if this.show_settings_menu {
                                 if let Some(host) = &mut this.preview_host {
                                     host.set_visible(false);
@@ -1914,6 +2378,70 @@ impl StxtApp {
             .hover(move |s| s.bg(p.tab_hover_bg))
             .on_click(handler)
             .child(label.into())
+    }
+
+    fn render_external_change_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let tab = self.tabs.get(self.active_tab)?;
+        if !tab.externally_modified {
+            return None;
+        }
+        let p = self.palette;
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .px_3()
+                .py_1p5()
+                .bg(p.warning_bg)
+                .border_b_1()
+                .border_color(p.border)
+                .text_xs()
+                .text_color(p.warning_fg)
+                .child("检测到该文件已在外部被修改，是否从磁盘重新加载？")
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .id("ext-reload-btn")
+                                .px_2()
+                                .py_0p5()
+                                .rounded_sm()
+                                .bg(p.accent)
+                                .text_color(rgb(0xffffff))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.reload_active_from_disk(window, cx);
+                                }))
+                                .child("重新加载"),
+                        )
+                        .child(
+                            div()
+                                .id("ext-ignore-btn")
+                                .px_2()
+                                .py_0p5()
+                                .rounded_sm()
+                                .bg(p.panel_bg)
+                                .text_color(p.fg)
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(t) = this.tabs.get_mut(this.active_tab) {
+                                        t.externally_modified = false;
+                                        if let Some(path) = &t.path {
+                                            t.last_modified = std::fs::metadata(path)
+                                                .ok()
+                                                .and_then(|m| m.modified().ok());
+                                        }
+                                    }
+                                    cx.notify();
+                                }))
+                                .child("忽略"),
+                        ),
+                ),
+        )
     }
 
     fn render_mojibake_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -2402,7 +2930,301 @@ impl StxtApp {
                                         .child("移除"),
                                 ),
                         ),
+                )
+                .when(!self.recent_files.is_empty(), |panel| {
+                    let recent_items: Vec<PathBuf> =
+                        self.recent_files.iter().take(5).cloned().collect();
+                    panel.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .pt_2()
+                            .border_t_1()
+                            .border_color(p.border)
+                            .child(div().text_xs().text_color(p.muted).child("最近打开的文件"))
+                            .children(recent_items.into_iter().enumerate().map(|(i, path)| {
+                                let name = path
+                                    .file_name()
+                                    .map(|n| n.to_string_lossy().into_owned())
+                                    .unwrap_or_else(|| path.to_string_lossy().into_owned());
+                                div()
+                                    .id(("recent-file", i))
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_sm()
+                                    .text_xs()
+                                    .text_color(p.fg)
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(p.tab_hover_bg))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.show_settings_menu = false;
+                                        this.open_path(path.clone(), None, window, cx);
+                                    }))
+                                    .child(name)
+                            })),
+                    )
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .pt_2()
+                        .border_t_1()
+                        .border_color(p.border)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(p.muted)
+                                        .child(format!("版本与更新 · v{CURRENT_VERSION}")),
+                                )
+                                .child(
+                                    div()
+                                        .id("open-releases-link")
+                                        .text_xs()
+                                        .text_color(p.accent)
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, _, _| {
+                                            let url = this
+                                                .available_update
+                                                .as_ref()
+                                                .map(|u| u.html_url.as_str())
+                                                .unwrap_or(RELEASES_PAGE_URL);
+                                            open_url_in_browser(url);
+                                        }))
+                                        .child("Releases ↗"),
+                                ),
+                        )
+                        .children(self.update_status_msg.clone().map(|msg| {
+                            div()
+                                .text_xs()
+                                .text_color(p.fg)
+                                .child(msg)
+                        }))
+                        .child(
+                            div()
+                                .flex()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .id("check-update-btn")
+                                        .flex_1()
+                                        .px_2()
+                                        .py_1p5()
+                                        .rounded_md()
+                                        .text_xs()
+                                        .text_center()
+                                        .bg(p.chrome_bg)
+                                        .text_color(p.fg)
+                                        .border_1()
+                                        .border_color(p.border)
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(p.tab_hover_bg))
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.trigger_check_updates(window, cx);
+                                        }))
+                                        .child(if self.update_checking {
+                                            "检查中..."
+                                        } else {
+                                            "检查新版本"
+                                        }),
+                                )
+                                .when(self.available_update.is_some(), |row| {
+                                    let tag = self
+                                        .available_update
+                                        .as_ref()
+                                        .map(|u| u.tag_name.clone())
+                                        .unwrap_or_default();
+                                    row.child(
+                                        div()
+                                            .id("install-update-btn")
+                                            .flex_1()
+                                            .px_2()
+                                            .py_1p5()
+                                            .rounded_md()
+                                            .text_xs()
+                                            .text_center()
+                                            .bg(p.accent)
+                                            .text_color(rgb(0xffffff))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.trigger_install_update(window, cx);
+                                            }))
+                                            .child(if self.update_installing {
+                                                "正在升级...".to_string()
+                                            } else {
+                                                format!("一键升级 {tag}")
+                                            }),
+                                    )
+                                }),
+                        ),
                 ),
+        )
+    }
+
+    fn render_find_replace_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if !self.show_find_bar {
+            return None;
+        }
+        let p = self.palette;
+        let match_label = if self.find_query.is_empty() {
+            "输入关键词".to_string()
+        } else if self.find_matches.is_empty() {
+            "0 / 0".to_string()
+        } else {
+            format!("{} / {}", self.find_match_idx + 1, self.find_matches.len())
+        };
+        let find_display = if self.find_query.is_empty() {
+            "查找内容 (支持 Ctrl+V 粘贴中文)...".to_string()
+        } else {
+            self.find_query.clone()
+        };
+        let replace_display = if self.replace_query.is_empty() {
+            "替换为...".to_string()
+        } else {
+            self.replace_query.clone()
+        };
+
+        Some(
+            div()
+                .id("find-replace-card")
+                .track_focus(&self.find_focus_handle)
+                .on_key_down(cx.listener(Self::on_find_key_down))
+                .absolute()
+                .right_3()
+                .top(px(48.0))
+                .w(px(380.0))
+                .p(px(10.0))
+                .rounded_lg()
+                .bg(p.panel_bg)
+                .border_1()
+                .border_color(p.border)
+                .shadow_lg()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .id("find-input-box")
+                                .flex_1()
+                                .px_2()
+                                .py_1()
+                                .rounded_md()
+                                .bg(p.bg)
+                                .border_1()
+                                .border_color(if self.find_active_field == 0 {
+                                    p.accent
+                                } else {
+                                    p.border
+                                })
+                                .text_xs()
+                                .text_color(if self.find_query.is_empty() {
+                                    p.muted
+                                } else {
+                                    p.fg
+                                })
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .cursor_pointer()
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.find_active_field = 0;
+                                    window.focus(&this.find_focus_handle);
+                                    cx.notify();
+                                }))
+                                .child(find_display),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.muted)
+                                .flex_shrink_0()
+                                .child(match_label),
+                        )
+                        .child(self.toolbar_button("find-prev-btn", "↑", cx.listener(
+                            |this, _, _, cx| {
+                                this.step_find_match(-1, cx);
+                            },
+                        )))
+                        .child(self.toolbar_button("find-next-btn", "↓", cx.listener(
+                            |this, _, _, cx| {
+                                this.step_find_match(1, cx);
+                            },
+                        )))
+                        .child(self.toolbar_button(
+                            "find-toggle-replace",
+                            if self.show_replace_row { "收起" } else { "替换" },
+                            cx.listener(|this, _, _, cx| {
+                                this.show_replace_row = !this.show_replace_row;
+                                cx.notify();
+                            }),
+                        ))
+                        .child(self.toolbar_button("find-close-btn", "×", cx.listener(
+                            |this, _, window, cx| {
+                                this.close_find_bar(window, cx);
+                            },
+                        ))),
+                )
+                .when(self.show_replace_row, |card| {
+                    card.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .id("replace-input-box")
+                                    .flex_1()
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .bg(p.bg)
+                                    .border_1()
+                                    .border_color(if self.find_active_field == 1 {
+                                        p.accent
+                                    } else {
+                                        p.border
+                                    })
+                                    .text_xs()
+                                    .text_color(if self.replace_query.is_empty() {
+                                        p.muted
+                                    } else {
+                                        p.fg
+                                    })
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.find_active_field = 1;
+                                        window.focus(&this.find_focus_handle);
+                                        cx.notify();
+                                    }))
+                                    .child(replace_display),
+                            )
+                            .child(self.toolbar_button("replace-one-btn", "替换", cx.listener(
+                                |this, _, _, cx| {
+                                    this.replace_current_match(cx);
+                                },
+                            )))
+                            .child(self.toolbar_button("replace-all-btn", "全部", cx.listener(
+                                |this, _, _, cx| {
+                                    this.replace_all_in_active(cx);
+                                },
+                            ))),
+                    )
+                }),
         )
     }
 
@@ -2738,11 +3560,19 @@ impl Render for StxtApp {
             .on_action(cx.listener(|this, _: &AppToggleTheme, window, cx| {
                 this.cycle_theme(window, cx);
             }))
+            .on_action(cx.listener(|this, _: &AppFind, window, cx| {
+                this.open_find_bar(false, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &AppReplace, window, cx| {
+                this.open_find_bar(true, window, cx);
+            }))
             .child(self.render_tab_bar(cx))
+            .children(self.render_external_change_banner(cx))
             .children(self.render_mojibake_banner(cx))
             .child(self.render_main_workspace(cx))
             .child(self.render_status_bar(cx))
             .children(self.render_encoding_popover(cx))
             .children(self.render_settings_popover(cx))
+            .children(self.render_find_replace_bar(cx))
     }
 }

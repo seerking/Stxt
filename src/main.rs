@@ -13,6 +13,8 @@ mod preview;
 mod rich_editor;
 mod session;
 mod theme;
+mod tools;
+mod updater;
 
 use app::{register_app_keybindings, StxtApp};
 use editor_view::register_editor_keybindings;
