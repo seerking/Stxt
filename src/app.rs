@@ -3413,7 +3413,7 @@ impl StxtApp {
                 .on_key_down(cx.listener(Self::on_find_key_down))
                 .absolute()
                 .right_3()
-                .top(px(48.0))
+                .top(px(76.0))
                 .w(px(380.0))
                 .p(px(10.0))
                 .rounded_lg()
@@ -4155,6 +4155,9 @@ impl StxtApp {
                 .border_1()
                 .border_color(p.border)
                 .shadow_lg()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                    cx.stop_propagation();
+                })
                 .flex()
                 .flex_col()
                 .child(item("tab-ctx-close", "关闭当前标签", Box::new(move |this, w, cx| {
@@ -4224,6 +4227,9 @@ impl StxtApp {
                 .border_1()
                 .border_color(p.border)
                 .shadow_lg()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                    cx.stop_propagation();
+                })
                 .flex()
                 .flex_col()
                 .child(item("file-new", "新建标签页", "Ctrl+N", Box::new(|this, w, cx| {
@@ -4295,6 +4301,9 @@ impl StxtApp {
                 .border_1()
                 .border_color(p.border)
                 .shadow_lg()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                    cx.stop_propagation();
+                })
                 .flex()
                 .flex_col()
                 .child(item("edit-undo", "撤销", "Ctrl+Z", Box::new(|this, _, cx| {
