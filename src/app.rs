@@ -127,6 +127,7 @@ pub struct StxtApp {
     pub tabs: Vec<TabItem>,
     pub active_tab: usize,
     pub recent_files: Vec<PathBuf>,
+    pub show_file_menu: bool,
     pub show_encoding_menu: bool,
     pub show_settings_menu: bool,
     pub pending_close_tab_idx: Option<usize>,
@@ -202,6 +203,7 @@ impl StxtApp {
             tabs: Vec::new(),
             active_tab: 0,
             recent_files: initial_session.recent_files.clone(),
+            show_file_menu: false,
             show_encoding_menu: false,
             show_settings_menu: false,
             pending_close_tab_idx: None,
@@ -673,7 +675,8 @@ impl StxtApp {
     }
 
     fn active_wants_preview(&self) -> bool {
-        if self.show_encoding_menu
+        if self.show_file_menu
+            || self.show_encoding_menu
             || self.show_settings_menu
             || self.show_find_bar
             || self.show_goto_line
@@ -2288,19 +2291,19 @@ impl StxtApp {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .child(self.toolbar_button("new-file-btn", "新建", cx.listener(
-                        |this, _, window, cx| {
-                            this.new_untitled_tab(window, cx);
-                        },
-                    )))
-                    .child(self.toolbar_button("open-btn", "打开", cx.listener(
-                        |this, _, window, cx| {
-                            this.open_file_dialog(window, cx);
-                        },
-                    )))
-                    .child(self.toolbar_button("save-btn", "保存", cx.listener(
-                        |this, _, window, cx| {
-                            this.save_active_tab(false, window, cx);
+                    .child(self.toolbar_button("file-menu-btn", "文件 ▾", cx.listener(
+                        |this, _, _, cx| {
+                            this.show_file_menu = !this.show_file_menu;
+                            this.show_encoding_menu = false;
+                            this.show_settings_menu = false;
+                            this.show_find_bar = false;
+                            this.show_goto_line = false;
+                            if this.show_file_menu {
+                                if let Some(host) = &mut this.preview_host {
+                                    host.set_visible(false);
+                                }
+                            }
+                            cx.notify();
                         },
                     )))
                     .child(self.toolbar_button("find-btn", "查找", cx.listener(
@@ -4074,6 +4077,77 @@ impl StxtApp {
         )
     }
 
+    fn render_file_menu_popover(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if !self.show_file_menu {
+            return None;
+        }
+        let p = self.palette;
+        let item = |id: &'static str,
+                    label: &'static str,
+                    shortcut: &'static str,
+                    handler: Box<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>| {
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .justify_between()
+                .px_3()
+                .py_1p5()
+                .rounded_sm()
+                .text_xs()
+                .text_color(p.fg)
+                .cursor_pointer()
+                .hover(move |s| s.bg(p.tab_hover_bg))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.show_file_menu = false;
+                    handler(this, window, cx);
+                    cx.notify();
+                }))
+                .child(label)
+                .child(div().text_color(p.muted).child(shortcut))
+        };
+
+        Some(
+            div()
+                .absolute()
+                .left_3()
+                .top(px(38.0))
+                .w(px(220.0))
+                .p_1()
+                .rounded_lg()
+                .bg(p.panel_bg)
+                .border_1()
+                .border_color(p.border)
+                .shadow_lg()
+                .flex()
+                .flex_col()
+                .child(item("file-new", "新建标签页", "Ctrl+N", Box::new(|this, w, cx| {
+                    this.new_untitled_tab(w, cx);
+                })))
+                .child(item("file-open", "打开...", "Ctrl+O", Box::new(|this, w, cx| {
+                    this.open_file_dialog(w, cx);
+                })))
+                .child(item("file-save", "保存", "Ctrl+S", Box::new(|this, w, cx| {
+                    this.save_active_tab(false, w, cx);
+                })))
+                .child(item("file-save-as", "另存为...", "Ctrl+Shift+S", Box::new(|this, w, cx| {
+                    this.save_active_tab(true, w, cx);
+                })))
+                .child(div().h(px(1.0)).my_1().bg(p.border))
+                .child(item("file-print", "打印 / 导出 PDF...", "Ctrl+P", Box::new(|this, _, cx| {
+                    this.trigger_print_active(cx);
+                })))
+                .child(item("file-close-tab", "关闭标签页", "Ctrl+W", Box::new(|this, w, cx| {
+                    let idx = this.active_tab;
+                    this.close_tab(idx, w, cx);
+                })))
+                .child(item("file-exit", "退出", "Alt+F4", Box::new(|this, w, cx| {
+                    this.save_state_sync_on_exit(w, cx);
+                    cx.quit();
+                }))),
+        )
+    }
+
     fn render_close_confirm_modal(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let idx = self.pending_close_tab_idx?;
         let tab = self.tabs.get(idx)?;
@@ -4215,9 +4289,13 @@ impl Render for StxtApp {
                 this.trigger_print_active(cx);
             }))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                if this.editor_context_menu_pos.is_some() || this.tab_context_menu.is_some() {
+                if this.editor_context_menu_pos.is_some()
+                    || this.tab_context_menu.is_some()
+                    || this.show_file_menu
+                {
                     this.editor_context_menu_pos = None;
                     this.tab_context_menu = None;
+                    this.show_file_menu = false;
                     cx.notify();
                 }
             }))
@@ -4227,6 +4305,7 @@ impl Render for StxtApp {
             .children(self.render_mojibake_banner(cx))
             .child(self.render_main_workspace(cx))
             .child(self.render_status_bar(cx))
+            .children(self.render_file_menu_popover(cx))
             .children(self.render_encoding_popover(cx))
             .children(self.render_settings_popover(cx))
             .children(self.render_find_replace_bar(cx))
