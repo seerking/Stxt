@@ -44,6 +44,37 @@ jobs:
       - name: Build release binaries
         run: cargo build --release --workspace
 
+      - name: Sign Windows binaries (if certificate secret is configured)
+        shell: pwsh
+        env:
+          CERT_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:CERT_BASE64)) {
+            Write-Host "::notice::WINDOWS_CERT_PFX_BASE64 is not set; skipping code signing."
+            exit 0
+          }
+          $signtool = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $signtool) {
+            throw "signtool.exe not found on runner"
+          }
+          $pfxPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:CERT_BASE64))
+          try {
+            $binaries = @("target/release/Stxt.exe", "target/release/Stxt-pdf-worker.exe")
+            foreach ($bin in $binaries) {
+              if ($env:CERT_PASSWORD) {
+                & $signtool sign /f $pfxPath /p $env:CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $bin
+              } else {
+                & $signtool sign /f $pfxPath /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $bin
+              }
+              if ($LASTEXITCODE -ne 0) { throw "signtool failed for $bin with exit code $LASTEXITCODE" }
+            }
+          } finally {
+            Remove-Item -Path $pfxPath -Force -ErrorAction SilentlyContinue
+          }
+
       - name: Package portable ZIP
         shell: pwsh
         run: |
