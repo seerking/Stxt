@@ -113,8 +113,8 @@ jobs:
           # Windows 下私钥必须收权，否则 scp 报 UNPROTECTED PRIVATE KEY
           icacls $keyPath /inheritance:r /grant:r "$($env:USERNAME):R" | Out-Null
 
-          $files = @(Get-ChildItem -Path 'dist/Stxt-win64-*.zip' | ForEach-Object { $_.FullName })
-          if ($files.Count -eq 0) { throw 'no zip found in dist/' }
+          $files = @(Get-ChildItem -Path 'dist/Stxt-win64-*.zip', 'dist/Stxt.exe', 'dist/Stxt-pdf-worker.exe' | ForEach-Object { $_.FullName })
+          if ($files.Count -eq 0) { throw 'no release files found in dist/' }
           Write-Host ('uploading: ' + ($files -join ', '))
 
           scp -P $env:DEPLOY_PORT -i $keyPath -o StrictHostKeyChecking=no `
