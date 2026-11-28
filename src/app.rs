@@ -3048,7 +3048,7 @@ impl StxtApp {
                                     div()
                                         .flex_1()
                                         .p_4()
-                                        .overflow_y_scroll()
+                                        .overflow_hidden()
                                         .flex()
                                         .flex_col()
                                         .gap_3()
