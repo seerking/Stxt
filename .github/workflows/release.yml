@@ -17,6 +17,8 @@ permissions:
 env:
   CARGO_TARGET_DIR: ${{ github.workspace }}/target
   CARGO_TERM_COLOR: always
+  # 放在 workflow 级：step 的 if 里不能直接用 secrets 上下文（会判空导致跳过上传）
+  DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
 
 jobs:
   build-windows:
@@ -64,7 +66,7 @@ jobs:
           generate_release_notes: true
 
       - name: Upload ZIP to seerking.com server via SCP
-        if: ${{ secrets.DEPLOY_HOST != '' }}
+        if: ${{ env.DEPLOY_HOST != '' }}
         uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.DEPLOY_HOST }}
