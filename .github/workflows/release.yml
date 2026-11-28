@@ -89,4 +89,5 @@ jobs:
           scp -P $env:DEPLOY_PORT -i $keyPath -o StrictHostKeyChecking=no `
               $files "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}:${{ secrets.DEPLOY_PATH }}/"
           if ($LASTEXITCODE -ne 0) { throw "scp failed with exit code $LASTEXITCODE" }
-          Remove-Item -Force $keyPath
+          # 不要在这里 Remove-Item 私钥：icacls 只给了 R 权限，删除会报 Access denied 把整步搞成失败
+          # （runner 是一次性环境，私钥随机器销毁）
