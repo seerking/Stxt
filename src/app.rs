@@ -1,0 +1,2534 @@
+use crate::document::TextDocument;
+use crate::editor_view::{EditorEvent, EditorView};
+use crate::encoding::{fix_mojibake_filename, TextEncoding};
+use crate::file_type::FileKind;
+use crate::image_viewer::ImageViewer;
+use crate::markdown::render_markdown_to_html;
+use crate::os_integration::{install_windows_integration, uninstall_windows_integration};
+use crate::pdf_viewer::PdfViewer;
+use crate::preview::PreviewHost;
+use crate::session::{
+    load_draft_snapshot, remove_draft_snapshot, save_config, save_session, unix_now_secs,
+    write_draft_snapshot, AppConfig, DraftSnapshot, SessionState, SplitViewMode, TabSession,
+    WindowBoundsState,
+};
+use crate::theme::{ThemeMode, ThemePalette};
+use gpui::{
+    actions, div, prelude::*, px, relative, rgb, App, Bounds, Context, CursorStyle, Element,
+    ElementId, Entity, ExternalPaths, FocusHandle, Focusable, FontWeight, GlobalElementId,
+    KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    PathPromptOptions, Pixels, SharedString, Style, Subscription, Window,
+};
+use std::borrow::Cow;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::Duration;
+
+actions!(
+    Stxt_app,
+    [
+        AppNewTab,
+        AppOpenFile,
+        AppSaveFile,
+        AppSaveFileAs,
+        AppCloseTab,
+        AppZoomIn,
+        AppZoomOut,
+        AppZoomReset,
+        AppToggleTheme,
+    ]
+);
+
+pub fn register_app_keybindings(cx: &mut App) {
+    cx.bind_keys([
+        KeyBinding::new("ctrl-n", AppNewTab, None),
+        KeyBinding::new("ctrl-o", AppOpenFile, None),
+        KeyBinding::new("ctrl-s", AppSaveFile, None),
+        KeyBinding::new("ctrl-shift-s", AppSaveFileAs, None),
+        KeyBinding::new("ctrl-w", AppCloseTab, None),
+        KeyBinding::new("ctrl-=", AppZoomIn, None),
+        KeyBinding::new("ctrl--", AppZoomOut, None),
+        KeyBinding::new("ctrl-0", AppZoomReset, None),
+    ]);
+}
+
+const PRESET_FONTS: &[&str] = &[
+    "Microsoft YaHei",
+    "SimHei",
+    "SimSun",
+    "KaiTi",
+    "FangSong",
+    "Cascadia Code",
+    "Consolas",
+];
+
+pub enum TabBody {
+    Text(Entity<EditorView>),
+    Image(Entity<ImageViewer>),
+    Pdf(Entity<PdfViewer>),
+}
+
+pub struct TabItem {
+    pub id: String,
+    pub path: Option<PathBuf>,
+    pub title: String,
+    pub kind: FileKind,
+    pub body: TabBody,
+    pub view_mode: SplitViewMode,
+    pub split_ratio: f32,
+    pub mojibake_suggestion: Option<String>,
+    pub recovered_from_draft: bool,
+    _sub: Option<Subscription>,
+}
+
+impl TabItem {
+    pub fn display_title(&self, cx: &App) -> String {
+        let dirty = match &self.body {
+            TabBody::Text(ed) => ed.read(cx).doc.dirty,
+            TabBody::Image(_) | TabBody::Pdf(_) => false,
+        };
+        if dirty {
+            format!("● {}", self.title)
+        } else {
+            self.title.clone()
+        }
+    }
+
+    pub fn should_show_preview(&self) -> bool {
+        self.kind.supports_live_preview() && self.view_mode != SplitViewMode::EditOnly
+    }
+}
+
+pub struct StxtApp {
+    pub config: AppConfig,
+    pub palette: ThemePalette,
+    pub tabs: Vec<TabItem>,
+    pub active_tab: usize,
+    pub show_encoding_menu: bool,
+    pub show_settings_menu: bool,
+    pub status_notice: Option<String>,
+    /// 懒加载的 WebView2 预览实例（启动时为 None，零启动开销）
+    preview_host: Option<PreviewHost>,
+    preview_debounce_gen: u64,
+    last_rendered_preview_key: Option<(String, u64, bool, String)>,
+    is_dragging_divider: bool,
+    last_workspace_bounds: Option<Bounds<Pixels>>,
+    next_tab_seq: u64,
+    focus_handle: FocusHandle,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Focusable for StxtApp {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl StxtApp {
+    pub fn new(
+        config: AppConfig,
+        initial_session: SessionState,
+        cli_files: Vec<PathBuf>,
+        single_instance_rx: Option<mpsc::Receiver<Vec<PathBuf>>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let is_dark = config.theme_mode.is_dark(window.appearance());
+        let palette = ThemePalette::for_dark(is_dark);
+
+        let mut subs = Vec::new();
+        subs.push(
+            cx.observe_window_appearance(window, |this, window, cx| {
+                this.refresh_theme(window, cx);
+            }),
+        );
+        subs.push(
+            cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() {
+                    this.autosave_all_drafts_async(cx);
+                    this.persist_session_async(window, cx);
+                }
+            }),
+        );
+
+        let mut app = Self {
+            config,
+            palette,
+            tabs: Vec::new(),
+            active_tab: 0,
+            show_encoding_menu: false,
+            show_settings_menu: false,
+            status_notice: None,
+            preview_host: None,
+            preview_debounce_gen: 0,
+            last_rendered_preview_key: None,
+            is_dragging_divider: false,
+            last_workspace_bounds: None,
+            next_tab_seq: 1,
+            focus_handle: cx.focus_handle(),
+            _subscriptions: subs,
+        };
+
+        // 恢复上次会话中的全部标签页
+        for tab_sess in &initial_session.tabs {
+            app.restore_tab_from_session(tab_sess, cx);
+        }
+        if !app.tabs.is_empty() {
+            app.active_tab = initial_session.active_tab.min(app.tabs.len() - 1);
+        }
+
+        // 启动参数传入的文件优先打开并设为活动标签（小文本同步快速加载，大文件/图片/PDF 异步加载）
+        for path in cli_files {
+            app.open_cli_path_on_startup(path, window, cx);
+        }
+
+        if app.tabs.is_empty() {
+            app.new_untitled_tab(window, cx);
+        } else {
+            app.focus_active_editor(window, cx);
+        }
+
+        app.start_autosave_loop(cx);
+        if let Some(rx) = single_instance_rx {
+            app.start_single_instance_pump(rx, window, cx);
+        }
+        app.update_window_title(window, cx);
+        app
+    }
+
+    fn alloc_tab_id(&mut self) -> String {
+        let id = format!("tab_{}_{}", unix_now_secs(), self.next_tab_seq);
+        self.next_tab_seq += 1;
+        id
+    }
+
+    fn start_autosave_loop(&self, cx: &mut Context<Self>) {
+        let interval = Duration::from_secs(self.config.auto_save_secs.max(3));
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(interval).await;
+            let ok = this.update(cx, |app, cx| {
+                app.autosave_all_drafts_async(cx);
+            });
+            if ok.is_err() {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    fn start_single_instance_pump(
+        &self,
+        rx: mpsc::Receiver<Vec<PathBuf>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(80))
+                .await;
+            let mut batch = Vec::new();
+            let mut got_signal = false;
+            while let Ok(paths) = rx.try_recv() {
+                got_signal = true;
+                batch.extend(paths);
+            }
+            if !got_signal {
+                continue;
+            }
+            let res = this.update_in(cx, |app, window, cx| {
+                window.activate_window();
+                cx.activate(true);
+                for p in batch {
+                    app.open_path(p, None, window, cx);
+                }
+                cx.notify();
+            });
+            if res.is_err() {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    fn refresh_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let is_dark = self.config.theme_mode.is_dark(window.appearance());
+        self.palette = ThemePalette::for_dark(is_dark);
+        let font = SharedString::from(self.config.font_family.clone());
+        let font_size = self.config.font_size;
+        let palette = self.palette;
+        for tab in &self.tabs {
+            match &tab.body {
+                TabBody::Text(ed) => {
+                    ed.update(cx, |ed, cx| {
+                        ed.set_appearance(font.clone(), font_size, palette);
+                        cx.notify();
+                    });
+                }
+                TabBody::Image(iv) => {
+                    iv.update(cx, |iv, cx| {
+                        iv.set_palette(palette);
+                        cx.notify();
+                    });
+                }
+                TabBody::Pdf(pv) => {
+                    pv.update(cx, |pv, cx| {
+                        pv.set_palette(palette);
+                        cx.notify();
+                    });
+                }
+            }
+        }
+        // 明暗或字体切换后立即联动刷新预览区背景与排版
+        self.last_rendered_preview_key = None;
+        self.schedule_preview_refresh(0, window, cx);
+        cx.notify();
+    }
+
+    fn set_theme_mode(&mut self, mode: ThemeMode, window: &mut Window, cx: &mut Context<Self>) {
+        self.config.theme_mode = mode;
+        let cfg = self.config.clone();
+        cx.background_executor()
+            .spawn(async move {
+                save_config(&cfg);
+            })
+            .detach();
+        self.refresh_theme(window, cx);
+        self.status_notice = Some(format!("主题已切换：{}", mode.label()));
+        cx.notify();
+    }
+
+    fn cycle_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let next = self.config.theme_mode.next();
+        self.set_theme_mode(next, window, cx);
+    }
+
+    fn set_font_family(&mut self, family: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.config.font_family = family.clone();
+        let cfg = self.config.clone();
+        cx.background_executor()
+            .spawn(async move {
+                save_config(&cfg);
+            })
+            .detach();
+        self.refresh_theme(window, cx);
+        self.status_notice = Some(format!("界面与编辑字体已切换为：{family}"));
+        cx.notify();
+    }
+
+    fn import_custom_font_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("选择要导入的字体文件 (.ttf / .otf / .ttc)".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(paths) = receiver.await.ok().and_then(|r| r.ok()).flatten() else {
+                return;
+            };
+            let Some(font_path) = paths.into_iter().next() else {
+                return;
+            };
+            let bytes = match cx
+                .background_executor()
+                .spawn({
+                    let p = font_path.clone();
+                    async move { std::fs::read(&p) }
+                })
+                .await
+            {
+                Ok(b) => b,
+                Err(e) => {
+                    let _ = this.update(cx, |app, cx| {
+                        app.status_notice = Some(format!("读取字体文件失败：{e}"));
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+
+            let _ = this.update_in(cx, |app, window, cx| {
+                let before: HashSet<String> =
+                    cx.text_system().all_font_names().into_iter().collect();
+                if let Err(e) = cx.text_system().add_fonts(vec![Cow::Owned(bytes)]) {
+                    app.status_notice = Some(format!("加载字体失败：{e}"));
+                    cx.notify();
+                    return;
+                }
+                let after = cx.text_system().all_font_names();
+                let added_family = after.into_iter().find(|name| !before.contains(name));
+
+                if !app.config.custom_font_paths.contains(&font_path) {
+                    app.config.custom_font_paths.push(font_path.clone());
+                }
+                if let Some(fam) = added_family {
+                    app.set_font_family(fam, window, cx);
+                } else {
+                    let cfg = app.config.clone();
+                    cx.background_executor()
+                        .spawn(async move {
+                            save_config(&cfg);
+                        })
+                        .detach();
+                    app.status_notice = Some(format!(
+                        "已导入字体文件：{}",
+                        font_path.file_name().unwrap_or_default().to_string_lossy()
+                    ));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn adjust_font_size(&mut self, delta: Option<f32>, window: &mut Window, cx: &mut Context<Self>) {
+        self.config.font_size = match delta {
+            Some(d) => (self.config.font_size + d).clamp(10.0, 36.0),
+            None => 15.0,
+        };
+        let cfg = self.config.clone();
+        cx.background_executor()
+            .spawn(async move {
+                save_config(&cfg);
+            })
+            .detach();
+        self.refresh_theme(window, cx);
+    }
+
+    pub fn update_window_title(&self, window: &mut Window, cx: &App) {
+        if let Some(tab) = self.tabs.get(self.active_tab) {
+            window.set_window_title(&format!("{} — Stxt", tab.display_title(cx)));
+        } else {
+            window.set_window_title("Stxt");
+        }
+    }
+
+    pub fn focus_active_editor(&self, window: &mut Window, cx: &App) {
+        if let Some(tab) = self.tabs.get(self.active_tab) {
+            if let TabBody::Text(ed) = &tab.body {
+                if tab.view_mode != SplitViewMode::PreviewOnly {
+                    window.focus(&ed.read(cx).focus_handle);
+                    return;
+                }
+            }
+        }
+        window.focus(&self.focus_handle);
+    }
+
+    fn active_wants_preview(&self) -> bool {
+        if self.show_encoding_menu || self.show_settings_menu {
+            return false;
+        }
+        self.tabs
+            .get(self.active_tab)
+            .map(|t| t.should_show_preview())
+            .unwrap_or(false)
+    }
+
+    pub fn sync_preview_slot(
+        &mut self,
+        slot_bounds: Option<Bounds<Pixels>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let should_show = self.active_wants_preview();
+        match (should_show, slot_bounds) {
+            (true, Some(bounds))
+                if f32::from(bounds.size.width) >= 16.0 && f32::from(bounds.size.height) >= 16.0 =>
+            {
+                let mut just_created = false;
+                if self.preview_host.is_none() {
+                    match PreviewHost::new(window, bounds) {
+                        Ok(host) => {
+                            self.preview_host = Some(host);
+                            just_created = true;
+                        }
+                        Err(e) => {
+                            self.status_notice = Some(format!("WebView2 初始化失败：{e}"));
+                            return;
+                        }
+                    }
+                }
+                if let Some(host) = &mut self.preview_host {
+                    host.set_bounds(bounds);
+                    host.set_visible(true);
+                }
+                if just_created || self.needs_preview_update(cx) {
+                    self.schedule_preview_refresh(0, window, cx);
+                }
+            }
+            _ => {
+                if let Some(host) = &mut self.preview_host {
+                    host.set_visible(false);
+                }
+            }
+        }
+    }
+
+    fn current_preview_key(&self, cx: &App) -> Option<(String, u64, bool, String)> {
+        let tab = self.tabs.get(self.active_tab)?;
+        if !tab.should_show_preview() {
+            return None;
+        }
+        let rev = match &tab.body {
+            TabBody::Text(ed) => ed.read(cx).doc.revision,
+            _ => return None,
+        };
+        Some((
+            tab.id.clone(),
+            rev,
+            self.palette.is_dark,
+            self.config.font_family.clone(),
+        ))
+    }
+
+    fn needs_preview_update(&self, cx: &App) -> bool {
+        let cur = self.current_preview_key(cx);
+        cur.is_some() && cur != self.last_rendered_preview_key
+    }
+
+    fn schedule_preview_refresh(
+        &mut self,
+        debounce_ms: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.active_wants_preview() {
+            return;
+        }
+        self.preview_debounce_gen = self.preview_debounce_gen.wrapping_add(1);
+        let gen = self.preview_debounce_gen;
+
+        cx.spawn_in(window, async move |this, cx| {
+            if debounce_ms > 0 {
+                cx.background_executor()
+                    .timer(Duration::from_millis(debounce_ms))
+                    .await;
+            }
+
+            let payload = this.update(cx, |app, cx| {
+                if app.preview_debounce_gen != gen || !app.active_wants_preview() {
+                    return None;
+                }
+                let key = app.current_preview_key(cx)?;
+                if app.last_rendered_preview_key.as_ref() == Some(&key) {
+                    return None;
+                }
+                let tab = app.tabs.get(app.active_tab)?;
+                let TabBody::Text(ed) = &tab.body else {
+                    return None;
+                };
+                Some((
+                    key,
+                    tab.kind,
+                    ed.read(cx).doc.full_text(),
+                    tab.path.clone(),
+                    app.palette.is_dark,
+                    app.config.font_family.clone(),
+                ))
+            });
+
+            let Ok(Some((key, kind, text, path, is_dark, font))) = payload else {
+                return;
+            };
+
+            let rendered_payload = match kind {
+                FileKind::Markdown => {
+                    let base_dir = path.as_deref().and_then(|p| p.parent()).map(Path::to_path_buf);
+                    let html = cx
+                        .background_executor()
+                        .spawn(async move {
+                            render_markdown_to_html(&text, is_dark, &font, base_dir.as_deref())
+                        })
+                        .await;
+                    (true, html)
+                }
+                FileKind::Html => (false, text),
+                _ => return,
+            };
+
+            let _ = this.update(cx, |app, _cx| {
+                if app.preview_debounce_gen != gen {
+                    return;
+                }
+                if let Some(host) = &app.preview_host {
+                    let (is_md, html_or_raw) = rendered_payload;
+                    if is_md {
+                        host.load_html(&html_or_raw);
+                    } else {
+                        host.load_local_html(&html_or_raw, path.as_deref());
+                    }
+                    app.last_rendered_preview_key = Some(key);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn set_active_view_mode(
+        &mut self,
+        mode: SplitViewMode,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+            tab.view_mode = mode;
+        }
+        if mode == SplitViewMode::EditOnly {
+            if let Some(host) = &mut self.preview_host {
+                host.set_visible(false);
+            }
+            self.focus_active_editor(window, cx);
+        } else {
+            self.last_rendered_preview_key = None;
+            self.schedule_preview_refresh(0, window, cx);
+        }
+        self.persist_session_async(window, cx);
+        cx.notify();
+    }
+
+    fn create_text_tab(
+        &mut self,
+        id: String,
+        path: Option<PathBuf>,
+        doc: TextDocument,
+        scroll_line: usize,
+        view_mode: SplitViewMode,
+        split_ratio: f32,
+        recovered: bool,
+        cx: &mut Context<Self>,
+    ) -> TabItem {
+        let title = path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "未命名.txt".to_string());
+        let kind = path
+            .as_deref()
+            .map(FileKind::from_path)
+            .unwrap_or(FileKind::PlainText);
+        let mojibake_suggestion = path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .and_then(|n| fix_mojibake_filename(&n.to_string_lossy()));
+
+        let font = SharedString::from(self.config.font_family.clone());
+        let font_size = self.config.font_size;
+        let palette = self.palette;
+
+        let editor = cx.new(|cx| {
+            let mut view = EditorView::new(doc, font, font_size, palette, cx);
+            view.scroll_line = scroll_line;
+            view
+        });
+        let sub = cx.subscribe(&editor, |this, _ed, ev: &EditorEvent, cx| match ev {
+            EditorEvent::ContentChanged => {
+                this.status_notice = None;
+                if this.active_wants_preview() {
+                    this.preview_debounce_gen = this.preview_debounce_gen.wrapping_add(1);
+                    let gen = this.preview_debounce_gen;
+                    cx.spawn(async move |weak, cx| {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(300))
+                            .await;
+                        let payload = weak.update(cx, |app, cx| {
+                            if app.preview_debounce_gen != gen || !app.active_wants_preview() {
+                                return None;
+                            }
+                            let key = app.current_preview_key(cx)?;
+                            if app.last_rendered_preview_key.as_ref() == Some(&key) {
+                                return None;
+                            }
+                            let tab = app.tabs.get(app.active_tab)?;
+                            let TabBody::Text(ed) = &tab.body else {
+                                return None;
+                            };
+                            Some((
+                                key,
+                                tab.kind,
+                                ed.read(cx).doc.full_text(),
+                                tab.path.clone(),
+                                app.palette.is_dark,
+                                app.config.font_family.clone(),
+                            ))
+                        });
+                        let Ok(Some((key, kind, text, path, is_dark, font))) = payload else {
+                            return;
+                        };
+                        let rendered_payload = match kind {
+                            FileKind::Markdown => {
+                                let base_dir = path
+                                    .as_deref()
+                                    .and_then(|p| p.parent())
+                                    .map(Path::to_path_buf);
+                                let html = cx
+                                    .background_executor()
+                                    .spawn(async move {
+                                        render_markdown_to_html(
+                                            &text,
+                                            is_dark,
+                                            &font,
+                                            base_dir.as_deref(),
+                                        )
+                                    })
+                                    .await;
+                                (true, html)
+                            }
+                            FileKind::Html => (false, text),
+                            _ => return,
+                        };
+                        let _ = weak.update(cx, |app, _| {
+                            if app.preview_debounce_gen != gen {
+                                return;
+                            }
+                            if let Some(host) = &app.preview_host {
+                                let (is_md, html_or_raw) = rendered_payload;
+                                if is_md {
+                                    host.load_html(&html_or_raw);
+                                } else {
+                                    host.load_local_html(&html_or_raw, path.as_deref());
+                                }
+                                app.last_rendered_preview_key = Some(key);
+                            }
+                        });
+                    })
+                    .detach();
+                }
+                cx.notify();
+            }
+            EditorEvent::CursorChanged => {
+                cx.notify();
+            }
+        });
+
+        TabItem {
+            id,
+            path,
+            title,
+            kind,
+            body: TabBody::Text(editor),
+            view_mode,
+            split_ratio: split_ratio.clamp(0.2, 0.8),
+            mojibake_suggestion,
+            recovered_from_draft: recovered,
+            _sub: Some(sub),
+        }
+    }
+
+    fn create_image_tab(
+        &mut self,
+        id: String,
+        path: PathBuf,
+        rotation: u16,
+        zoom: f32,
+        cx: &mut Context<Self>,
+    ) -> TabItem {
+        let title = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "图片".to_string());
+        let mojibake_suggestion = path
+            .file_name()
+            .and_then(|n| fix_mojibake_filename(&n.to_string_lossy()));
+        let palette = self.palette;
+        let viewer = cx.new(|cx| ImageViewer::new(path.clone(), rotation, zoom, palette, cx));
+        TabItem {
+            id,
+            path: Some(path),
+            title,
+            kind: FileKind::Image,
+            body: TabBody::Image(viewer),
+            view_mode: SplitViewMode::PreviewOnly,
+            split_ratio: 0.5,
+            mojibake_suggestion,
+            recovered_from_draft: false,
+            _sub: None,
+        }
+    }
+
+    fn create_pdf_tab(
+        &mut self,
+        id: String,
+        path: PathBuf,
+        initial_page: usize,
+        zoom: f32,
+        cx: &mut Context<Self>,
+    ) -> TabItem {
+        let title = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "文档.pdf".to_string());
+        let mojibake_suggestion = path
+            .file_name()
+            .and_then(|n| fix_mojibake_filename(&n.to_string_lossy()));
+        let palette = self.palette;
+        let viewer = cx.new(|cx| PdfViewer::new(path.clone(), initial_page, zoom, palette, cx));
+        TabItem {
+            id,
+            path: Some(path),
+            title,
+            kind: FileKind::Pdf,
+            body: TabBody::Pdf(viewer),
+            view_mode: SplitViewMode::PreviewOnly,
+            split_ratio: 0.5,
+            mojibake_suggestion,
+            recovered_from_draft: false,
+            _sub: None,
+        }
+    }
+
+    pub fn new_untitled_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self.alloc_tab_id();
+        let tab = self.create_text_tab(
+            id,
+            None,
+            TextDocument::new_empty(),
+            0,
+            SplitViewMode::EditOnly,
+            0.5,
+            false,
+            cx,
+        );
+        self.tabs.push(tab);
+        self.active_tab = self.tabs.len() - 1;
+        if let Some(host) = &mut self.preview_host {
+            host.set_visible(false);
+        }
+        self.focus_active_editor(window, cx);
+        self.update_window_title(window, cx);
+        cx.notify();
+    }
+
+    fn restore_tab_from_session(&mut self, sess: &TabSession, cx: &mut Context<Self>) {
+        let draft = load_draft_snapshot(&sess.id, sess.path.as_deref());
+
+        if let Some(path) = &sess.path {
+            if !path.exists() && draft.is_none() {
+                return;
+            }
+            let kind = FileKind::from_path(path);
+            match kind {
+                FileKind::OfficeUnsupported => return,
+                FileKind::Image => {
+                    let tab = self.create_image_tab(
+                        sess.id.clone(),
+                        path.clone(),
+                        sess.image_rotation,
+                        sess.zoom,
+                        cx,
+                    );
+                    self.tabs.push(tab);
+                    return;
+                }
+                FileKind::Pdf => {
+                    let tab = self.create_pdf_tab(
+                        sess.id.clone(),
+                        path.clone(),
+                        sess.pdf_page,
+                        sess.zoom,
+                        cx,
+                    );
+                    self.tabs.push(tab);
+                    return;
+                }
+                _ => {}
+            }
+
+            let (mut doc, recovered) = if let Some(d) = draft {
+                let disk_mtime = std::fs::metadata(path)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                if d.updated_at_unix_secs >= disk_mtime {
+                    let mut doc = TextDocument::from_text(&d.text, d.encoding, d.line_ending, true);
+                    doc.set_cursor(d.cursor_char, false);
+                    (doc, true)
+                } else {
+                    match std::fs::read(path) {
+                        Ok(bytes) => {
+                            let mut doc = TextDocument::from_bytes(&bytes, sess.encoding);
+                            doc.set_cursor(sess.cursor_char, false);
+                            (doc, false)
+                        }
+                        Err(_) => return,
+                    }
+                }
+            } else {
+                match std::fs::read(path) {
+                    Ok(bytes) => {
+                        let mut doc = TextDocument::from_bytes(&bytes, sess.encoding);
+                        doc.set_cursor(sess.cursor_char, false);
+                        (doc, false)
+                    }
+                    Err(_) => return,
+                }
+            };
+            if !recovered {
+                doc.set_cursor(sess.cursor_char, false);
+            }
+            let tab = self.create_text_tab(
+                sess.id.clone(),
+                Some(path.clone()),
+                doc,
+                sess.scroll_line,
+                sess.view_mode,
+                sess.split_ratio,
+                recovered,
+                cx,
+            );
+            self.tabs.push(tab);
+        } else if let Some(d) = draft {
+            let mut doc = TextDocument::from_text(&d.text, d.encoding, d.line_ending, true);
+            doc.set_cursor(d.cursor_char, false);
+            let tab = self.create_text_tab(
+                sess.id.clone(),
+                None,
+                doc,
+                sess.scroll_line,
+                sess.view_mode,
+                sess.split_ratio,
+                true,
+                cx,
+            );
+            self.tabs.push(tab);
+        }
+    }
+
+    /// 启动时通过命令行传入的文件：若已存在则切换；图片/PDF 直接建后台异步标签；小文本立即载入确保首帧直达目标文件
+    fn open_cli_path_on_startup(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let kind = FileKind::from_path(&path);
+        if kind == FileKind::OfficeUnsupported {
+            self.status_notice = Some(format!(
+                "Office 文档（{}）交由 WPS 处理，Stxt不接管",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ));
+            return;
+        }
+        if let Some(idx) = self
+            .tabs
+            .iter()
+            .position(|t| t.path.as_deref() == Some(path.as_path()))
+        {
+            self.active_tab = idx;
+            return;
+        }
+        match kind {
+            FileKind::Image => {
+                let id = self.alloc_tab_id();
+                let tab = self.create_image_tab(id, path, 0, 1.0, cx);
+                self.tabs.push(tab);
+                self.active_tab = self.tabs.len() - 1;
+            }
+            FileKind::Pdf => {
+                let id = self.alloc_tab_id();
+                let tab = self.create_pdf_tab(id, path, 0, 1.0, cx);
+                self.tabs.push(tab);
+                self.active_tab = self.tabs.len() - 1;
+            }
+            _ => {
+                let meta_len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(u64::MAX);
+                if meta_len <= 2 * 1024 * 1024 {
+                    if let Ok(bytes) = std::fs::read(&path) {
+                        let id = self.alloc_tab_id();
+                        let doc = TextDocument::from_bytes(&bytes, None);
+                        let view_mode = if kind.supports_live_preview() {
+                            SplitViewMode::Split
+                        } else {
+                            SplitViewMode::EditOnly
+                        };
+                        let tab =
+                            self.create_text_tab(id, Some(path), doc, 0, view_mode, 0.5, false, cx);
+                        self.tabs.push(tab);
+                        self.active_tab = self.tabs.len() - 1;
+                        return;
+                    }
+                }
+                self.open_path(path, None, window, cx);
+            }
+        }
+    }
+
+    pub fn open_path(
+        &mut self,
+        path: PathBuf,
+        forced_encoding: Option<TextEncoding>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let kind = FileKind::from_path(&path);
+        if kind == FileKind::OfficeUnsupported {
+            self.status_notice = Some(format!(
+                "Office 文档（{}）交由 WPS 处理，Stxt不接管",
+                path.file_name().unwrap_or_default().to_string_lossy()
+            ));
+            cx.notify();
+            return;
+        }
+
+        if forced_encoding.is_none() {
+            if let Some(existing_idx) = self
+                .tabs
+                .iter()
+                .position(|t| t.path.as_deref() == Some(path.as_path()))
+            {
+                self.active_tab = existing_idx;
+                self.last_rendered_preview_key = None;
+                self.focus_active_editor(window, cx);
+                self.update_window_title(window, cx);
+                self.schedule_preview_refresh(0, window, cx);
+                cx.notify();
+                return;
+            }
+        }
+
+        if kind == FileKind::Image {
+            let id = self.alloc_tab_id();
+            let tab = self.create_image_tab(id, path, 0, 1.0, cx);
+            self.push_or_replace_empty_tab(tab, window, cx);
+            return;
+        }
+
+        if kind == FileKind::Pdf {
+            let id = self.alloc_tab_id();
+            let tab = self.create_pdf_tab(id, path, 0, 1.0, cx);
+            self.push_or_replace_empty_tab(tab, window, cx);
+            return;
+        }
+
+        let id = self.alloc_tab_id();
+        let path_clone = path.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let bytes = std::fs::read(&path_clone)?;
+                    let draft = if forced_encoding.is_none() {
+                        load_draft_snapshot("", Some(&path_clone))
+                    } else {
+                        None
+                    };
+                    let disk_mtime = std::fs::metadata(&path_clone)
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    let (doc, recovered) = match draft {
+                        Some(d) if d.updated_at_unix_secs >= disk_mtime => {
+                            let mut doc =
+                                TextDocument::from_text(&d.text, d.encoding, d.line_ending, true);
+                            doc.set_cursor(d.cursor_char, false);
+                            (doc, true)
+                        }
+                        _ => (TextDocument::from_bytes(&bytes, forced_encoding), false),
+                    };
+                    anyhow::Ok((doc, recovered))
+                })
+                .await;
+
+            let _ = this.update_in(cx, |app, window, cx| match result {
+                Ok((doc, recovered)) => {
+                    let view_mode = if kind.supports_live_preview() {
+                        SplitViewMode::Split
+                    } else {
+                        SplitViewMode::EditOnly
+                    };
+                    let tab = app.create_text_tab(
+                        id,
+                        Some(path.clone()),
+                        doc,
+                        0,
+                        view_mode,
+                        0.5,
+                        recovered,
+                        cx,
+                    );
+                    if recovered {
+                        app.status_notice = Some("已自动恢复上次未保存的崩溃草稿".to_string());
+                    }
+                    app.push_or_replace_empty_tab(tab, window, cx);
+                }
+                Err(e) => {
+                    app.status_notice = Some(format!("打开失败：{e}"));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn push_or_replace_empty_tab(
+        &mut self,
+        tab: TabItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let replace_empty = self.tabs.len() == 1
+            && self.tabs[0].path.is_none()
+            && matches!(&self.tabs[0].body, TabBody::Text(ed) if !ed.read(cx).doc.dirty && ed.read(cx).doc.len_chars() == 0);
+        if replace_empty {
+            self.tabs[0] = tab;
+            self.active_tab = 0;
+        } else {
+            self.tabs.push(tab);
+            self.active_tab = self.tabs.len() - 1;
+        }
+        self.last_rendered_preview_key = None;
+        if !self.active_wants_preview() {
+            if let Some(host) = &mut self.preview_host {
+                host.set_visible(false);
+            }
+        }
+        self.focus_active_editor(window, cx);
+        self.update_window_title(window, cx);
+        self.schedule_preview_refresh(0, window, cx);
+        self.persist_session_async(window, cx);
+        cx.notify();
+    }
+
+    fn reopen_active_with_encoding(
+        &mut self,
+        encoding: TextEncoding,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_encoding_menu = false;
+        let Some(tab) = self.tabs.get(self.active_tab) else {
+            return;
+        };
+        let Some(path) = tab.path.clone() else {
+            if let TabBody::Text(ed) = &tab.body {
+                ed.update(cx, |ed, cx| {
+                    ed.doc.encoding = encoding;
+                    cx.notify();
+                });
+            }
+            self.status_notice = Some(format!("已将当前未命名文件编码设为 {}", encoding.label()));
+            cx.notify();
+            return;
+        };
+
+        let active_idx = self.active_tab;
+        cx.spawn_in(window, async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    let bytes = std::fs::read(&path)?;
+                    anyhow::Ok(TextDocument::from_bytes(&bytes, Some(encoding)))
+                })
+                .await;
+
+            let _ = this.update_in(cx, |app, window, cx| match res {
+                Ok(new_doc) => {
+                    if let Some(tab) = app.tabs.get_mut(active_idx) {
+                        if let TabBody::Text(ed) = &tab.body {
+                            ed.update(cx, |ed, cx| {
+                                ed.doc = new_doc;
+                                ed.scroll_line = 0;
+                                cx.notify();
+                            });
+                        }
+                        app.status_notice =
+                            Some(format!("已重新以 {} 编码打开", encoding.label()));
+                        app.last_rendered_preview_key = None;
+                        app.schedule_preview_refresh(0, window, cx);
+                        app.update_window_title(window, cx);
+                    }
+                    cx.notify();
+                }
+                Err(e) => {
+                    app.status_notice = Some(format!("重新编码打开失败：{e}"));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn apply_mojibake_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get_mut(self.active_tab) else {
+            return;
+        };
+        let (Some(old_path), Some(new_name)) = (tab.path.clone(), tab.mojibake_suggestion.clone())
+        else {
+            return;
+        };
+        let new_path = old_path.with_file_name(&new_name);
+        if new_path.exists() {
+            self.status_notice = Some(format!("重命名跳过：目标文件已存在 ({new_name})"));
+            cx.notify();
+            return;
+        }
+        match std::fs::rename(&old_path, &new_path) {
+            Ok(()) => {
+                tab.path = Some(new_path);
+                tab.title = new_name.clone();
+                tab.mojibake_suggestion = None;
+                self.status_notice = Some(format!("文件名乱码已修复为：{new_name}"));
+                self.update_window_title(window, cx);
+                self.persist_session_async(window, cx);
+                cx.notify();
+            }
+            Err(e) => {
+                self.status_notice = Some(format!("重命名失败：{e}"));
+                cx.notify();
+            }
+        }
+    }
+
+    fn save_active_tab(&mut self, save_as: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.get(self.active_tab) else {
+            return;
+        };
+        let TabBody::Text(editor) = &tab.body else {
+            return;
+        };
+
+        let existing_path = if save_as { None } else { tab.path.clone() };
+        let tab_id = tab.id.clone();
+        let active_idx = self.active_tab;
+        let editor = editor.clone();
+
+        if let Some(path) = existing_path {
+            let text = editor.read(cx).doc.full_text();
+            let enc = editor.read(cx).doc.encoding;
+            let eol = editor.read(cx).doc.line_ending;
+            cx.spawn_in(window, async move |this, cx| {
+                let res = cx
+                    .background_executor()
+                    .spawn(async move {
+                        let mut doc = TextDocument::from_text(&text, enc, eol, true);
+                        doc.save_to_path(&path)?;
+                        remove_draft_snapshot(&tab_id, Some(&path));
+                        anyhow::Ok(path)
+                    })
+                    .await;
+                let _ = this.update_in(cx, |app, window, cx| match res {
+                    Ok(saved_path) => {
+                        editor.update(cx, |ed, cx| {
+                            ed.doc.dirty = false;
+                            cx.notify();
+                        });
+                        if let Some(t) = app.tabs.get_mut(active_idx) {
+                            t.recovered_from_draft = false;
+                        }
+                        app.status_notice = Some(format!(
+                            "已保存：{}",
+                            saved_path.file_name().unwrap_or_default().to_string_lossy()
+                        ));
+                        app.update_window_title(window, cx);
+                        cx.notify();
+                    }
+                    Err(e) => {
+                        app.status_notice = Some(format!("保存失败：{e}"));
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        } else {
+            let default_name = tab.title.clone();
+            let initial_dir = tab
+                .path
+                .as_ref()
+                .and_then(|p| p.parent().map(Path::to_path_buf))
+                .or_else(dirs::desktop_dir)
+                .unwrap_or_else(|| PathBuf::from("."));
+            let text = editor.read(cx).doc.full_text();
+            let enc = editor.read(cx).doc.encoding;
+            let eol = editor.read(cx).doc.line_ending;
+            let receiver = cx.prompt_for_new_path(&initial_dir, Some(&default_name));
+            cx.spawn_in(window, async move |this, cx| {
+                let picked = receiver.await.ok().and_then(|r| r.ok()).flatten();
+                if let Some(dest) = picked {
+                    let dest_clone = dest.clone();
+                    let save_res = cx
+                        .background_executor()
+                        .spawn(async move {
+                            let mut doc = TextDocument::from_text(&text, enc, eol, true);
+                            doc.save_to_path(&dest_clone)?;
+                            remove_draft_snapshot(&tab_id, None);
+                            remove_draft_snapshot(&tab_id, Some(&dest_clone));
+                            anyhow::Ok(())
+                        })
+                        .await;
+                    let _ = this.update_in(cx, |app, window, cx| match save_res {
+                        Ok(()) => {
+                            editor.update(cx, |ed, cx| {
+                                ed.doc.dirty = false;
+                                cx.notify();
+                            });
+                            if let Some(t) = app.tabs.get_mut(active_idx) {
+                                t.title = dest
+                                    .file_name()
+                                    .map(|n| n.to_string_lossy().into_owned())
+                                    .unwrap_or_else(|| "已保存.txt".to_string());
+                                t.kind = FileKind::from_path(&dest);
+                                if t.kind.supports_live_preview()
+                                    && t.view_mode == SplitViewMode::EditOnly
+                                {
+                                    t.view_mode = SplitViewMode::Split;
+                                }
+                                t.path = Some(dest);
+                                t.recovered_from_draft = false;
+                            }
+                            app.status_notice = Some("已另存为新文件".to_string());
+                            app.update_window_title(window, cx);
+                            app.schedule_preview_refresh(0, window, cx);
+                            app.persist_session_async(window, cx);
+                            cx.notify();
+                        }
+                        Err(e) => {
+                            app.status_notice = Some(format!("另存为失败：{e}"));
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .detach();
+        }
+    }
+
+    fn open_file_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("选择要打开的文件".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let files = receiver.await.ok().and_then(|r| r.ok()).flatten();
+            if let Some(paths) = files {
+                let _ = this.update_in(cx, |app, window, cx| {
+                    for p in paths {
+                        app.open_path(p, None, window, cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn close_tab(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if idx >= self.tabs.len() {
+            return;
+        }
+        let removed = self.tabs.remove(idx);
+        let tab_id = removed.id;
+        let tab_path = removed.path;
+        cx.background_executor()
+            .spawn(async move {
+                remove_draft_snapshot(&tab_id, tab_path.as_deref());
+            })
+            .detach();
+
+        if self.tabs.is_empty() {
+            self.new_untitled_tab(window, cx);
+        } else {
+            if self.active_tab >= self.tabs.len() {
+                self.active_tab = self.tabs.len() - 1;
+            }
+            self.last_rendered_preview_key = None;
+            self.focus_active_editor(window, cx);
+            self.update_window_title(window, cx);
+            self.schedule_preview_refresh(0, window, cx);
+            self.persist_session_async(window, cx);
+            cx.notify();
+        }
+    }
+
+    pub fn autosave_all_drafts_async(&self, cx: &App) {
+        let mut snapshots = Vec::new();
+        let now = unix_now_secs();
+        for tab in &self.tabs {
+            if let TabBody::Text(ed) = &tab.body {
+                let ed_ref = ed.read(cx);
+                if ed_ref.doc.dirty {
+                    snapshots.push(DraftSnapshot {
+                        tab_id: tab.id.clone(),
+                        original_path: tab.path.clone(),
+                        text: ed_ref.doc.full_text(),
+                        encoding: ed_ref.doc.encoding,
+                        line_ending: ed_ref.doc.line_ending,
+                        cursor_char: ed_ref.doc.cursor_char,
+                        updated_at_unix_secs: now,
+                    });
+                }
+            }
+        }
+        if snapshots.is_empty() {
+            return;
+        }
+        cx.background_executor()
+            .spawn(async move {
+                for snap in snapshots {
+                    write_draft_snapshot(&snap);
+                }
+            })
+            .detach();
+    }
+
+    pub fn build_session_state(&self, window: &Window, cx: &App) -> SessionState {
+        let b = window.bounds();
+        let window_bounds = Some(WindowBoundsState {
+            x: f32::from(b.origin.x),
+            y: f32::from(b.origin.y),
+            width: f32::from(b.size.width),
+            height: f32::from(b.size.height),
+        });
+        let tabs = self
+            .tabs
+            .iter()
+            .map(|t| {
+                let (cursor_char, scroll_line, zoom, pdf_page, image_rotation, encoding) =
+                    match &t.body {
+                        TabBody::Text(ed) => {
+                            let e = ed.read(cx);
+                            (e.doc.cursor_char, e.scroll_line, 1.0, 0, 0, Some(e.doc.encoding))
+                        }
+                        TabBody::Image(iv) => {
+                            let v = iv.read(cx);
+                            (0, 0, v.zoom, 0, v.rotation_deg, None)
+                        }
+                        TabBody::Pdf(pv) => {
+                            let v = pv.read(cx);
+                            (0, 0, v.zoom, v.current_page, 0, None)
+                        }
+                    };
+                TabSession {
+                    id: t.id.clone(),
+                    path: t.path.clone(),
+                    cursor_char,
+                    scroll_line,
+                    zoom,
+                    view_mode: t.view_mode,
+                    split_ratio: t.split_ratio,
+                    pdf_page,
+                    image_rotation,
+                    encoding,
+                }
+            })
+            .collect();
+
+        SessionState {
+            window_bounds,
+            tabs,
+            active_tab: self.active_tab,
+        }
+    }
+
+    pub fn persist_session_async(&self, window: &Window, cx: &App) {
+        let state = self.build_session_state(window, cx);
+        cx.background_executor()
+            .spawn(async move {
+                save_session(&state);
+            })
+            .detach();
+    }
+
+    pub fn save_state_sync_on_exit(&self, window: &Window, cx: &App) {
+        let now = unix_now_secs();
+        for tab in &self.tabs {
+            if let TabBody::Text(ed) = &tab.body {
+                let ed_ref = ed.read(cx);
+                if ed_ref.doc.dirty {
+                    write_draft_snapshot(&DraftSnapshot {
+                        tab_id: tab.id.clone(),
+                        original_path: tab.path.clone(),
+                        text: ed_ref.doc.full_text(),
+                        encoding: ed_ref.doc.encoding,
+                        line_ending: ed_ref.doc.line_ending,
+                        cursor_char: ed_ref.doc.cursor_char,
+                        updated_at_unix_secs: now,
+                    });
+                }
+            }
+        }
+        save_session(&self.build_session_state(window, cx));
+        save_config(&self.config);
+    }
+
+    fn on_drop_files(
+        &mut self,
+        paths: &ExternalPaths,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for p in paths.paths() {
+            self.open_path(p.clone(), None, window, cx);
+        }
+    }
+
+    fn on_divider_mouse_down(
+        &mut self,
+        _: &MouseDownEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.is_dragging_divider = true;
+        cx.notify();
+    }
+
+    fn on_root_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_dragging_divider {
+            return;
+        }
+        let Some(bounds) = self.last_workspace_bounds else {
+            return;
+        };
+        let total_w = f32::from(bounds.size.width);
+        if total_w > 100.0 {
+            let rel_x = f32::from(event.position.x - bounds.origin.x);
+            let ratio = (rel_x / total_w).clamp(0.2, 0.8);
+            if let Some(tab) = self.tabs.get_mut(self.active_tab) {
+                tab.split_ratio = ratio;
+                cx.notify();
+            }
+        }
+    }
+
+    fn on_root_mouse_up(&mut self, _: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_dragging_divider {
+            self.is_dragging_divider = false;
+            self.persist_session_async(window, cx);
+            cx.notify();
+        }
+    }
+
+    fn render_tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette;
+        let active_supports_preview = self
+            .tabs
+            .get(self.active_tab)
+            .map(|t| t.kind.supports_live_preview())
+            .unwrap_or(false);
+        let active_mode = self
+            .tabs
+            .get(self.active_tab)
+            .map(|t| t.view_mode)
+            .unwrap_or(SplitViewMode::EditOnly);
+
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .h(px(40.0))
+            .px_2()
+            .bg(p.chrome_bg)
+            .border_b_1()
+            .border_color(p.border)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .flex_1()
+                    .overflow_hidden()
+                    .children(self.tabs.iter().enumerate().map(|(idx, tab)| {
+                        let active = idx == self.active_tab;
+                        let title = tab.display_title(cx);
+                        div()
+                            .id(("tab", idx))
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .h(px(30.0))
+                            .px_3()
+                            .rounded_t_md()
+                            .text_sm()
+                            .cursor_pointer()
+                            .bg(if active {
+                                p.tab_active_bg
+                            } else {
+                                p.chrome_bg
+                            })
+                            .text_color(if active { p.fg } else { p.muted })
+                            .border_t_1()
+                            .border_l_1()
+                            .border_r_1()
+                            .border_color(if active { p.border } else { p.chrome_bg })
+                            .hover(move |s| {
+                                if active {
+                                    s
+                                } else {
+                                    s.bg(p.tab_hover_bg)
+                                }
+                            })
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.active_tab = idx;
+                                this.show_encoding_menu = false;
+                                this.show_settings_menu = false;
+                                this.last_rendered_preview_key = None;
+                                this.focus_active_editor(window, cx);
+                                this.update_window_title(window, cx);
+                                this.schedule_preview_refresh(0, window, cx);
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .max_w(px(150.0))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .child(title),
+                            )
+                            .child(
+                                div()
+                                    .id(("tab-close", idx))
+                                    .px_1()
+                                    .rounded_sm()
+                                    .text_xs()
+                                    .text_color(p.muted)
+                                    .hover(move |s| s.bg(p.tab_hover_bg).text_color(p.fg))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.close_tab(idx, window, cx);
+                                    }))
+                                    .child("×"),
+                            )
+                    }))
+                    .child(
+                        div()
+                            .id("new-tab-btn")
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .text_sm()
+                            .text_color(p.muted)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(p.tab_hover_bg).text_color(p.fg))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.new_untitled_tab(window, cx);
+                            }))
+                            .child("+"),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .when(active_supports_preview, |row| {
+                        row.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .rounded_md()
+                                .border_1()
+                                .border_color(p.border)
+                                .bg(p.panel_bg)
+                                .overflow_hidden()
+                                .children(
+                                    [
+                                        SplitViewMode::EditOnly,
+                                        SplitViewMode::Split,
+                                        SplitViewMode::PreviewOnly,
+                                    ]
+                                    .into_iter()
+                                    .enumerate()
+                                    .map(|(i, mode)| {
+                                        let selected = mode == active_mode;
+                                        div()
+                                            .id(("view-mode", i))
+                                            .px_2()
+                                            .py_1()
+                                            .text_xs()
+                                            .cursor_pointer()
+                                            .bg(if selected { p.accent } else { p.panel_bg })
+                                            .text_color(if selected {
+                                                rgb(0xffffff)
+                                            } else {
+                                                p.muted
+                                            })
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.set_active_view_mode(mode, window, cx);
+                                            }))
+                                            .child(mode.label())
+                                    }),
+                                ),
+                        )
+                    })
+                    .child(self.toolbar_button("open-btn", "打开", cx.listener(
+                        |this, _, window, cx| {
+                            this.open_file_dialog(window, cx);
+                        },
+                    )))
+                    .child(self.toolbar_button("save-btn", "保存", cx.listener(
+                        |this, _, window, cx| {
+                            this.save_active_tab(false, window, cx);
+                        },
+                    )))
+                    .child(self.toolbar_button(
+                        "theme-btn",
+                        self.config.theme_mode.label(),
+                        cx.listener(|this, _, window, cx| {
+                            this.cycle_theme(window, cx);
+                        }),
+                    ))
+                    .child(self.toolbar_button("settings-btn", "字体与设置", cx.listener(
+                        |this, _, _, cx| {
+                            this.show_settings_menu = !this.show_settings_menu;
+                            this.show_encoding_menu = false;
+                            if this.show_settings_menu {
+                                if let Some(host) = &mut this.preview_host {
+                                    host.set_visible(false);
+                                }
+                            }
+                            cx.notify();
+                        },
+                    ))),
+            )
+    }
+
+    fn toolbar_button(
+        &self,
+        id: &'static str,
+        label: impl Into<SharedString>,
+        handler: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> impl IntoElement {
+        let p = self.palette;
+        div()
+            .id(id)
+            .px_2p5()
+            .py_1()
+            .rounded_md()
+            .text_xs()
+            .text_color(p.fg)
+            .bg(p.panel_bg)
+            .border_1()
+            .border_color(p.border)
+            .cursor_pointer()
+            .hover(move |s| s.bg(p.tab_hover_bg))
+            .on_click(handler)
+            .child(label.into())
+    }
+
+    fn render_mojibake_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let tab = self.tabs.get(self.active_tab)?;
+        let suggestion = tab.mojibake_suggestion.as_ref()?;
+        let p = self.palette;
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .px_4()
+                .py_1p5()
+                .bg(p.warning_bg)
+                .border_b_1()
+                .border_color(p.border)
+                .text_xs()
+                .text_color(p.warning_fg)
+                .child(format!(
+                    "检测到文件名可能存在编码乱码，建议修复为：「{suggestion}」"
+                ))
+                .child(
+                    div()
+                        .id("fix-mojibake-btn")
+                        .px_3()
+                        .py_1()
+                        .rounded_md()
+                        .bg(p.accent)
+                        .text_color(rgb(0xffffff))
+                        .font_weight(FontWeight::MEDIUM)
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.apply_mojibake_rename(window, cx);
+                        }))
+                        .child("一键修复文件名"),
+                ),
+        )
+    }
+
+    fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette;
+        let tab = self.tabs.get(self.active_tab);
+        let (kind_label, pos_label, enc_label, eol_label, can_toggle_eol) = match tab {
+            Some(t) => match &t.body {
+                TabBody::Text(ed) => {
+                    let doc = &ed.read(cx).doc;
+                    let (ln, col) = doc.cursor_line_col();
+                    (
+                        t.kind.label().to_string(),
+                        format!("行 {ln}, 列 {col}  (共 {} 行)", doc.len_lines()),
+                        doc.encoding.label().to_string(),
+                        doc.line_ending.label().to_string(),
+                        true,
+                    )
+                }
+                TabBody::Image(iv) => {
+                    let v = iv.read(cx);
+                    (
+                        "图片".to_string(),
+                        format!(
+                            "缩放 {}% · 旋转 {}°",
+                            (v.zoom * 100.0).round() as i32,
+                            v.rotation_deg
+                        ),
+                        "二进制".to_string(),
+                        "-".to_string(),
+                        false,
+                    )
+                }
+                TabBody::Pdf(pv) => {
+                    let v = pv.read(cx);
+                    (
+                        "PDF 文档".to_string(),
+                        format!(
+                            "第 {} / {} 页 · {}%",
+                            if v.total_pages == 0 {
+                                0
+                            } else {
+                                v.current_page + 1
+                            },
+                            v.total_pages,
+                            (v.zoom * 100.0).round() as i32
+                        ),
+                        v.engine_name.clone(),
+                        "-".to_string(),
+                        false,
+                    )
+                }
+            },
+            None => (
+                "-".to_string(),
+                "-".to_string(),
+                "-".to_string(),
+                "-".to_string(),
+                false,
+            ),
+        };
+
+        let notice = self.status_notice.clone().unwrap_or_else(|| {
+            tab.and_then(|t| t.path.as_ref())
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "自动草稿保护已开启（断电不丢失）".to_string())
+        });
+
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .h(px(28.0))
+            .px_3()
+            .bg(p.status_bg)
+            .border_t_1()
+            .border_color(p.border)
+            .text_xs()
+            .text_color(p.muted)
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap_3()
+                    .pr_3()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(div().text_color(p.fg).flex_shrink_0().child(kind_label))
+                    .child(div().overflow_hidden().whitespace_nowrap().child(notice)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(pos_label)
+                    .child(
+                        div()
+                            .id("status-eol")
+                            .px_1p5()
+                            .py_0p5()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(p.tab_hover_bg).text_color(p.fg))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if !can_toggle_eol {
+                                    return;
+                                }
+                                if let Some(tab) = this.tabs.get(this.active_tab) {
+                                    if let TabBody::Text(ed) = &tab.body {
+                                        ed.update(cx, |ed, cx| {
+                                            ed.doc.line_ending = ed.doc.line_ending.toggle();
+                                            ed.doc.dirty = true;
+                                            cx.notify();
+                                        });
+                                    }
+                                }
+                                cx.notify();
+                            }))
+                            .child(eol_label),
+                    )
+                    .child(
+                        div()
+                            .id("status-encoding")
+                            .px_1p5()
+                            .py_0p5()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .text_color(p.fg)
+                            .bg(if self.show_encoding_menu {
+                                p.accent_soft
+                            } else {
+                                p.status_bg
+                            })
+                            .hover(move |s| s.bg(p.tab_hover_bg))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.show_encoding_menu = !this.show_encoding_menu;
+                                this.show_settings_menu = false;
+                                if this.show_encoding_menu {
+                                    if let Some(host) = &mut this.preview_host {
+                                        host.set_visible(false);
+                                    }
+                                }
+                                cx.notify();
+                            }))
+                            .child(format!("编码: {enc_label} ▾")),
+                    )
+                    .child(format!(
+                        "{} · {}px",
+                        self.config.font_family, self.config.font_size as i32
+                    )),
+            )
+    }
+
+    fn render_encoding_popover(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if !self.show_encoding_menu {
+            return None;
+        }
+        let p = self.palette;
+        Some(
+            div()
+                .absolute()
+                .right_3()
+                .bottom(px(34.0))
+                .w(px(190.0))
+                .p_1p5()
+                .rounded_md()
+                .bg(p.panel_bg)
+                .border_1()
+                .border_color(p.border)
+                .shadow_md()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .child(
+                    div()
+                        .px_2()
+                        .py_1()
+                        .text_xs()
+                        .text_color(p.muted)
+                        .child("重新以编码打开"),
+                )
+                .children(TextEncoding::ALL.iter().copied().enumerate().map(|(i, enc)| {
+                    div()
+                        .id(("enc-opt", i))
+                        .px_2()
+                        .py_1()
+                        .rounded_sm()
+                        .text_xs()
+                        .text_color(p.fg)
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(p.tab_hover_bg))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.reopen_active_with_encoding(enc, window, cx);
+                        }))
+                        .child(enc.label())
+                })),
+        )
+    }
+
+    fn render_settings_popover(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if !self.show_settings_menu {
+            return None;
+        }
+        let p = self.palette;
+        let current_mode = self.config.theme_mode;
+        let current_font = self.config.font_family.clone();
+
+        Some(
+            div()
+                .absolute()
+                .right_3()
+                .top(px(46.0))
+                .w(px(320.0))
+                .p_3()
+                .rounded_lg()
+                .bg(p.panel_bg)
+                .border_1()
+                .border_color(p.border)
+                .shadow_lg()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(p.fg)
+                                .child("主题、字体与系统集成"),
+                        )
+                        .child(
+                            div()
+                                .id("close-settings")
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded_sm()
+                                .text_xs()
+                                .text_color(p.muted)
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(p.tab_hover_bg).text_color(p.fg))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.show_settings_menu = false;
+                                    cx.notify();
+                                }))
+                                .child("关闭"),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .child(div().text_xs().text_color(p.muted).child("外观主题"))
+                        .child(
+                            div().flex().gap_1p5().children(
+                                [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark]
+                                    .into_iter()
+                                    .enumerate()
+                                    .map(|(i, mode)| {
+                                        let active = mode == current_mode;
+                                        div()
+                                            .id(("theme-opt", i))
+                                            .flex_1()
+                                            .py_1()
+                                            .rounded_md()
+                                            .text_xs()
+                                            .text_center()
+                                            .cursor_pointer()
+                                            .bg(if active { p.accent } else { p.chrome_bg })
+                                            .text_color(if active {
+                                                rgb(0xffffff)
+                                            } else {
+                                                p.fg
+                                            })
+                                            .border_1()
+                                            .border_color(p.border)
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.set_theme_mode(mode, window, cx);
+                                            }))
+                                            .child(mode.label())
+                                    }),
+                            ),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(div().text_xs().text_color(p.muted).child("字体选择"))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .child(self.toolbar_button("font-dec", "A-", cx.listener(
+                                            |this, _, window, cx| {
+                                                this.adjust_font_size(Some(-1.0), window, cx);
+                                            },
+                                        )))
+                                        .child(self.toolbar_button("font-inc", "A+", cx.listener(
+                                            |this, _, window, cx| {
+                                                this.adjust_font_size(Some(1.0), window, cx);
+                                            },
+                                        ))),
+                                ),
+                        )
+                        .child(
+                            div().flex().flex_wrap().gap_1().children(
+                                PRESET_FONTS.iter().enumerate().map(|(i, name)| {
+                                    let selected = *name == current_font;
+                                    let fam = (*name).to_string();
+                                    div()
+                                        .id(("font-preset", i))
+                                        .px_2()
+                                        .py_1()
+                                        .rounded_sm()
+                                        .text_xs()
+                                        .cursor_pointer()
+                                        .bg(if selected { p.accent } else { p.chrome_bg })
+                                        .text_color(if selected {
+                                            rgb(0xffffff)
+                                        } else {
+                                            p.fg
+                                        })
+                                        .border_1()
+                                        .border_color(p.border)
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.set_font_family(fam.clone(), window, cx);
+                                        }))
+                                        .child(*name)
+                                }),
+                            ),
+                        )
+                        .child(
+                            div()
+                                .id("import-font-btn")
+                                .px_3()
+                                .py_1p5()
+                                .rounded_md()
+                                .text_xs()
+                                .text_center()
+                                .bg(p.chrome_bg)
+                                .text_color(p.fg)
+                                .border_1()
+                                .border_color(p.border)
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(p.tab_hover_bg))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.import_custom_font_dialog(window, cx);
+                                }))
+                                .child(format!(
+                                    "导入外部字体文件 (.ttf/.otf/.ttc) · 已载入 {} 个",
+                                    self.config.custom_font_paths.len()
+                                )),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .pt_2()
+                        .border_t_1()
+                        .border_color(p.border)
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.muted)
+                                .child("Windows 系统集成（不接管 Word/Excel/PPT）"),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap_1p5()
+                                .child(
+                                    div()
+                                        .id("reg-install-btn")
+                                        .flex_1()
+                                        .px_2()
+                                        .py_1p5()
+                                        .rounded_md()
+                                        .text_xs()
+                                        .text_center()
+                                        .bg(p.accent)
+                                        .text_color(rgb(0xffffff))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            match install_windows_integration() {
+                                                Ok(msg) => this.status_notice = Some(msg),
+                                                Err(e) => {
+                                                    this.status_notice =
+                                                        Some(format!("注册失败：{e}"))
+                                                }
+                                            }
+                                            this.show_settings_menu = false;
+                                            cx.notify();
+                                        }))
+                                        .child("安装右键菜单与关联"),
+                                )
+                                .child(
+                                    div()
+                                        .id("reg-uninstall-btn")
+                                        .px_2()
+                                        .py_1p5()
+                                        .rounded_md()
+                                        .text_xs()
+                                        .bg(p.chrome_bg)
+                                        .text_color(p.fg)
+                                        .border_1()
+                                        .border_color(p.border)
+                                        .cursor_pointer()
+                                        .hover(move |s| s.bg(p.tab_hover_bg))
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            match uninstall_windows_integration() {
+                                                Ok(msg) => this.status_notice = Some(msg),
+                                                Err(e) => {
+                                                    this.status_notice =
+                                                        Some(format!("移除失败：{e}"))
+                                                }
+                                            }
+                                            this.show_settings_menu = false;
+                                            cx.notify();
+                                        }))
+                                        .child("移除"),
+                                ),
+                        ),
+                ),
+        )
+    }
+
+    fn render_main_workspace(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette;
+        let app_entity = cx.entity();
+
+        let content = match self.tabs.get(self.active_tab) {
+            Some(tab) => match &tab.body {
+                TabBody::Text(ed) => {
+                    if tab.kind.supports_live_preview() {
+                        match tab.view_mode {
+                            SplitViewMode::EditOnly => div()
+                                .size_full()
+                                .child(ed.clone())
+                                .child(PreviewHideTrigger { app: app_entity })
+                                .into_any_element(),
+                            SplitViewMode::PreviewOnly => div()
+                                .size_full()
+                                .child(PreviewSlotElement { app: app_entity })
+                                .into_any_element(),
+                            SplitViewMode::Split => {
+                                let ratio = tab.split_ratio.clamp(0.2, 0.8);
+                                div()
+                                    .relative()
+                                    .flex()
+                                    .flex_row()
+                                    .size_full()
+                                    .child(WorkspaceBoundsTracker {
+                                        app: app_entity.clone(),
+                                    })
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .w(relative(ratio))
+                                            .min_w(px(160.0))
+                                            .child(ed.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("split-divider")
+                                            .w(px(6.0))
+                                            .h_full()
+                                            .bg(p.chrome_bg)
+                                            .border_l_1()
+                                            .border_r_1()
+                                            .border_color(p.border)
+                                            .cursor(CursorStyle::ResizeLeftRight)
+                                            .hover(move |s| s.bg(p.accent_soft))
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(Self::on_divider_mouse_down),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .h_full()
+                                            .min_w(px(160.0))
+                                            .child(PreviewSlotElement { app: app_entity }),
+                                    )
+                                    .into_any_element()
+                            }
+                        }
+                    } else {
+                        div()
+                            .size_full()
+                            .child(ed.clone())
+                            .child(PreviewHideTrigger { app: app_entity })
+                            .into_any_element()
+                    }
+                }
+                TabBody::Image(iv) => div()
+                    .size_full()
+                    .child(iv.clone())
+                    .child(PreviewHideTrigger { app: app_entity })
+                    .into_any_element(),
+                TabBody::Pdf(pv) => div()
+                    .size_full()
+                    .child(pv.clone())
+                    .child(PreviewHideTrigger { app: app_entity })
+                    .into_any_element(),
+            },
+            None => div()
+                .size_full()
+                .child(PreviewHideTrigger { app: app_entity })
+                .into_any_element(),
+        };
+
+        div().flex_1().min_h_0().w_full().child(content)
+    }
+}
+
+struct PreviewSlotElement {
+    app: Entity<StxtApp>,
+}
+
+impl IntoElement for PreviewSlotElement {
+    type Element = Self;
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Element for PreviewSlotElement {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut style = Style::default();
+        style.size.width = relative(1.0).into();
+        style.size.height = relative(1.0).into();
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        _: &mut Window,
+        _: &mut App,
+    ) {
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        _: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let app = self.app.downgrade();
+        window.defer(cx, move |window, cx| {
+            let _ = app.update(cx, |app, cx| {
+                app.sync_preview_slot(Some(bounds), window, cx);
+            });
+        });
+    }
+}
+
+struct PreviewHideTrigger {
+    app: Entity<StxtApp>,
+}
+
+impl IntoElement for PreviewHideTrigger {
+    type Element = Self;
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Element for PreviewHideTrigger {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut style = Style::default();
+        style.size.width = px(0.0).into();
+        style.size.height = px(0.0).into();
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        _: &mut Window,
+        _: &mut App,
+    ) {
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        _: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let app = self.app.downgrade();
+        window.defer(cx, move |window, cx| {
+            let _ = app.update(cx, |app, cx| {
+                app.sync_preview_slot(None, window, cx);
+            });
+        });
+    }
+}
+
+struct WorkspaceBoundsTracker {
+    app: Entity<StxtApp>,
+}
+
+impl IntoElement for WorkspaceBoundsTracker {
+    type Element = Self;
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Element for WorkspaceBoundsTracker {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        let mut style = Style::default();
+        style.position = gpui::Position::Absolute;
+        style.size.width = relative(1.0).into();
+        style.size.height = relative(1.0).into();
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        _: &mut Window,
+        _: &mut App,
+    ) {
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&gpui::InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        _: &mut Self::PrepaintState,
+        _: &mut Window,
+        cx: &mut App,
+    ) {
+        self.app.update(cx, |app, _| {
+            app.last_workspace_bounds = Some(bounds);
+        });
+    }
+}
+
+impl Render for StxtApp {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette;
+        let font_family = SharedString::from(self.config.font_family.clone());
+
+        div()
+            .id("Stxt-root")
+            .relative()
+            .flex()
+            .flex_col()
+            .size_full()
+            .bg(p.bg)
+            .text_color(p.fg)
+            .font_family(font_family)
+            .on_drop(cx.listener(Self::on_drop_files))
+            .on_mouse_move(cx.listener(Self::on_root_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_root_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_root_mouse_up))
+            .on_action(cx.listener(|this, _: &AppNewTab, window, cx| {
+                this.new_untitled_tab(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &AppOpenFile, window, cx| {
+                this.open_file_dialog(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &AppSaveFile, window, cx| {
+                this.save_active_tab(false, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &AppSaveFileAs, window, cx| {
+                this.save_active_tab(true, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &AppCloseTab, window, cx| {
+                let idx = this.active_tab;
+                this.close_tab(idx, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &AppZoomIn, window, cx| {
+                this.adjust_font_size(Some(1.5), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &AppZoomOut, window, cx| {
+                this.adjust_font_size(Some(-1.5), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &AppZoomReset, window, cx| {
+                this.adjust_font_size(None, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &AppToggleTheme, window, cx| {
+                this.cycle_theme(window, cx);
+            }))
+            .child(self.render_tab_bar(cx))
+            .children(self.render_mojibake_banner(cx))
+            .child(self.render_main_workspace(cx))
+            .child(self.render_status_bar(cx))
+            .children(self.render_encoding_popover(cx))
+            .children(self.render_settings_popover(cx))
+    }
+}

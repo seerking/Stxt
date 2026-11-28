@@ -1,0 +1,7 @@
+/target/
+/pdf-worker/target/
+**/*.rs.bk
+*.exe
+*.pdb
+.DS_Store
+Thumbs.db
