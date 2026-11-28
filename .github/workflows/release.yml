@@ -126,7 +126,7 @@ jobs:
 
           scp -P $env:DEPLOY_PORT -i $keyPath -o StrictHostKeyChecking=no `
               $files "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_MIRROR_HOST }}:${{ secrets.DEPLOY_MIRROR_PATH }}/"
-          if ($LASTEXITCODE -ne 0) { throw "mirror scp failed with exit code $LASTEXITCODE" }
+          if ($LASTEXITCODE -ne 0) { Write-Host "::warning::mirror scp failed ($LASTEXITCODE); aliyun->seoul rsync cron will catch up" }
 
       # appleboy/scp-action 是容器 action，不能跑在 windows-latest（报 "Container action is only supported on Linux"），
       # 所以这里用 Windows 自带的 OpenSSH 客户端直接 scp。
