@@ -3929,13 +3929,48 @@ impl StxtApp {
     }
 
     fn trigger_print_active(&mut self, cx: &mut Context<Self>) {
-        if self.active_wants_preview() {
-            if let Some(host) = &self.preview_host {
-                host.eval_js("window.print();");
-                return;
+        if let Some(tab) = self.tabs.get(self.active_tab) {
+            if tab.should_show_preview() {
+                if let Some(host) = &self.preview_host {
+                    host.eval_js("window.print();");
+                    return;
+                }
+            }
+            if let TabBody::Text(ed) = &tab.body {
+                let text = ed.read(cx).doc.full_text();
+                let font = self.config.font_family.clone();
+                let title = tab.title.clone();
+                let kind = tab.kind;
+                let print_dir = crate::session::app_data_dir().join("preview");
+                let _ = std::fs::create_dir_all(&print_dir);
+                let print_file = print_dir.join("print_preview.html");
+                let body_html = if kind == FileKind::Markdown {
+                    crate::markdown::render_markdown_body(&text)
+                } else if kind == FileKind::Html {
+                    crate::rich_editor::extract_html_body(&text).to_string()
+                } else {
+                    let escaped = text
+                        .replace('&', "&amp;")
+                        .replace('<', "&lt;")
+                        .replace('>', "&gt;");
+                    format!("<pre style=\"white-space:pre-wrap;word-wrap:break-word;font-family:inherit;line-height:1.6;\">{escaped}</pre>")
+                };
+                let html = format!(
+                    r#"<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8" /><title>{title}</title>
+<style>body{{margin:28px 36px;font-family:"{font}","Microsoft YaHei",sans-serif;color:#111;background:#fff;line-height:1.7;}}@media print{{body{{margin:0;}}}}</style>
+</head><body>{body_html}<script>window.onload=function(){{setTimeout(function(){{window.print();}},150);}};</script></body></html>"#
+                );
+                if std::fs::write(&print_file, html.as_bytes()).is_ok() {
+                    let url_path = print_file.to_string_lossy().replace('\\', "/");
+                    let url = format!("file:///{}", url_path.trim_start_matches("//?/"));
+                    open_url_in_browser(&url);
+                    self.status_notice = Some("已在浏览器中打开打印 / 导出 PDF 视图".to_string());
+                    cx.notify();
+                    return;
+                }
             }
         }
-        self.status_notice = Some("提示：请先切换到「预览」或「富文本」模式后按 Ctrl+P 打印/导出 PDF".to_string());
+        self.status_notice = Some("当前标签页不支持打印".to_string());
         cx.notify();
     }
 
