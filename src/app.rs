@@ -1061,7 +1061,7 @@ impl StxtApp {
                 this.tab_context_menu = None;
                 this.show_encoding_menu = false;
                 this.show_settings_menu = false;
-                this.editor_context_menu_pos = Some(pos);
+                this.editor_context_menu_pos = Some(*pos);
                 if let Some(host) = &mut this.preview_host {
                     host.set_visible(false);
                 }
