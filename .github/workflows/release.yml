@@ -65,14 +65,28 @@ jobs:
             target/release/Stxt-pdf-worker.exe
           generate_release_notes: true
 
+      # appleboy/scp-action 是容器 action，不能跑在 windows-latest（报 "Container action is only supported on Linux"），
+      # 所以这里用 Windows 自带的 OpenSSH 客户端直接 scp。
       - name: Upload ZIP to seerking.com server via SCP
         if: ${{ env.DEPLOY_HOST != '' }}
-        uses: appleboy/scp-action@v0.1.7
-        with:
-          host: ${{ secrets.DEPLOY_HOST }}
-          username: ${{ secrets.DEPLOY_USER }}
-          key: ${{ secrets.DEPLOY_KEY }}
-          port: ${{ secrets.DEPLOY_PORT || 22 }}
-          source: "dist/Stxt-win64-*.zip"
-          target: ${{ secrets.DEPLOY_PATH }}
-          strip_components: 1
+        shell: pwsh
+        env:
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || 22 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $keyPath = Join-Path $env:RUNNER_TEMP 'stxt_deploy_key'
+          $key = @'
+          ${{ secrets.DEPLOY_KEY }}
+          '@
+          Set-Content -Path $keyPath -Value ($key.Trim() + "`n") -Encoding ascii -NoNewline
+          # Windows 下私钥必须收权，否则 scp 报 UNPROTECTED PRIVATE KEY
+          icacls $keyPath /inheritance:r /grant:r "$($env:USERNAME):R" | Out-Null
+
+          $files = @(Get-ChildItem -Path 'dist/Stxt-win64-*.zip' | ForEach-Object { $_.FullName })
+          if ($files.Count -eq 0) { throw 'no zip found in dist/' }
+          Write-Host ('uploading: ' + ($files -join ', '))
+
+          scp -P $env:DEPLOY_PORT -i $keyPath -o StrictHostKeyChecking=no `
+              $files "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}:${{ secrets.DEPLOY_PATH }}/"
+          if ($LASTEXITCODE -ne 0) { throw "scp failed with exit code $LASTEXITCODE" }
+          Remove-Item -Force $keyPath
