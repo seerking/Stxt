@@ -121,6 +121,7 @@ pub struct StxtApp {
     pub recent_files: Vec<PathBuf>,
     pub show_encoding_menu: bool,
     pub show_settings_menu: bool,
+    pub pending_close_tab_idx: Option<usize>,
     pub show_find_bar: bool,
     pub show_replace_row: bool,
     pub find_query: String,
@@ -189,6 +190,7 @@ impl StxtApp {
             recent_files: initial_session.recent_files.clone(),
             show_encoding_menu: false,
             show_settings_menu: false,
+            pending_close_tab_idx: None,
             show_find_bar: false,
             show_replace_row: false,
             find_query: String::new(),
@@ -651,7 +653,11 @@ impl StxtApp {
     }
 
     fn active_wants_preview(&self) -> bool {
-        if self.show_encoding_menu || self.show_settings_menu || self.show_find_bar {
+        if self.show_encoding_menu
+            || self.show_settings_menu
+            || self.show_find_bar
+            || self.pending_close_tab_idx.is_some()
+        {
             return false;
         }
         self.tabs
@@ -856,12 +862,38 @@ impl StxtApp {
                     }
                     if view_mode == SplitViewMode::Split {
                         host.restore_parent_focus();
+                        app.sync_split_preview_scroll(_cx);
                     }
                     app.last_rendered_preview_key = Some(key);
                 }
             });
         })
         .detach();
+    }
+
+    fn sync_split_preview_scroll(&self, cx: &App) {
+        let Some(tab) = self.tabs.get(self.active_tab) else {
+            return;
+        };
+        if tab.view_mode != SplitViewMode::Split || !tab.kind.supports_live_preview() {
+            return;
+        }
+        let TabBody::Text(ed) = &tab.body else {
+            return;
+        };
+        let doc = &ed.read(cx).doc;
+        let (ln, _) = doc.cursor_line_col();
+        let total = doc.len_lines().max(1);
+        let ratio = if total <= 1 {
+            0.0
+        } else {
+            ((ln.saturating_sub(1)) as f32 / (total - 1) as f32).clamp(0.0, 1.0)
+        };
+        if let Some(host) = &self.preview_host {
+            host.eval_js(&format!(
+                "window.scrollTo({{top: Math.max(0, (document.documentElement.scrollHeight - window.innerHeight) * {ratio:.4}), behavior: 'auto'}});"
+            ));
+        }
     }
 
     fn set_active_view_mode(
@@ -999,6 +1031,7 @@ impl StxtApp {
                 if let Some(host) = &this.preview_host {
                     host.restore_parent_focus();
                 }
+                this.sync_split_preview_scroll(cx);
                 cx.notify();
             }
         });
@@ -1646,6 +1679,27 @@ impl StxtApp {
         if idx >= self.tabs.len() {
             return;
         }
+        let is_dirty = match &self.tabs[idx].body {
+            TabBody::Text(ed) => ed.read(cx).doc.dirty,
+            _ => false,
+        };
+        if is_dirty {
+            self.active_tab = idx;
+            self.pending_close_tab_idx = Some(idx);
+            if let Some(host) = &mut self.preview_host {
+                host.set_visible(false);
+            }
+            cx.notify();
+            return;
+        }
+        self.force_close_tab(idx, window, cx);
+    }
+
+    fn force_close_tab(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if idx >= self.tabs.len() {
+            return;
+        }
+        self.pending_close_tab_idx = None;
         let removed = self.tabs.remove(idx);
         let tab_id = removed.id;
         let tab_path = removed.path;
@@ -2144,7 +2198,7 @@ impl StxtApp {
         .detach();
     }
 
-    fn render_tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_top_action_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
         let active_supports_preview = self
             .tabs
@@ -2185,7 +2239,129 @@ impl StxtApp {
             .flex()
             .items_center()
             .justify_between()
-            .h(px(42.0))
+            .h(px(36.0))
+            .px_3()
+            .bg(p.chrome_bg)
+            .border_b_1()
+            .border_color(p.border)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(self.toolbar_button("new-file-btn", "新建", cx.listener(
+                        |this, _, window, cx| {
+                            this.new_untitled_tab(window, cx);
+                        },
+                    )))
+                    .child(self.toolbar_button("open-btn", "打开", cx.listener(
+                        |this, _, window, cx| {
+                            this.open_file_dialog(window, cx);
+                        },
+                    )))
+                    .child(self.toolbar_button("save-btn", "保存", cx.listener(
+                        |this, _, window, cx| {
+                            this.save_active_tab(false, window, cx);
+                        },
+                    )))
+                    .child(self.toolbar_button("find-btn", "查找", cx.listener(
+                        |this, _, window, cx| {
+                            if this.show_find_bar {
+                                this.close_find_bar(window, cx);
+                            } else {
+                                this.open_find_bar(false, window, cx);
+                            }
+                        },
+                    )))
+                    .when(active_is_json, |row| {
+                        row.child(self.toolbar_button("json-pretty-btn", "格式化", cx.listener(
+                            |this, _, _, cx| {
+                                this.format_active_json(true, cx);
+                            },
+                        )))
+                        .child(self.toolbar_button("json-mini-btn", "压缩", cx.listener(
+                            |this, _, _, cx| {
+                                this.format_active_json(false, cx);
+                            },
+                        )))
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_shrink_0()
+                    .gap_1p5()
+                    .when(active_supports_preview, |row| {
+                        row.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_0p5()
+                                .p(px(2.0))
+                                .rounded_lg()
+                                .border_1()
+                                .border_color(p.border)
+                                .bg(p.panel_bg)
+                                .children(view_modes.iter().copied().enumerate().map(|(i, mode)| {
+                                    let selected = mode == active_mode;
+                                    div()
+                                        .id(("view-mode", i))
+                                        .px_2p5()
+                                        .py_1()
+                                        .rounded_md()
+                                        .text_xs()
+                                        .cursor_pointer()
+                                        .bg(if selected { p.accent } else { p.panel_bg })
+                                        .text_color(if selected {
+                                            rgb(0xffffff)
+                                        } else {
+                                            p.muted
+                                        })
+                                        .hover(move |s| {
+                                            if selected {
+                                                s
+                                            } else {
+                                                s.bg(p.tab_hover_bg).text_color(p.fg)
+                                            }
+                                        })
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.set_active_view_mode(mode, window, cx);
+                                        }))
+                                        .child(mode.label())
+                                })),
+                        )
+                    })
+                    .child(self.toolbar_button(
+                        "theme-btn",
+                        self.config.theme_mode.label(),
+                        cx.listener(|this, _, window, cx| {
+                            this.cycle_theme(window, cx);
+                        }),
+                    ))
+                    .child(self.toolbar_button("settings-btn", "⚙ 设置", cx.listener(
+                        |this, _, _, cx| {
+                            this.show_settings_menu = !this.show_settings_menu;
+                            this.show_encoding_menu = false;
+                            this.show_find_bar = false;
+                            if this.show_settings_menu {
+                                if let Some(host) = &mut this.preview_host {
+                                    host.set_visible(false);
+                                }
+                            }
+                            cx.notify();
+                        },
+                    ))),
+            )
+    }
+
+    fn render_tab_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette;
+
+        div()
+            .flex()
+            .items_center()
+            .h(px(36.0))
             .px_3()
             .bg(p.chrome_bg)
             .border_b_1()
@@ -2206,7 +2382,7 @@ impl StxtApp {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .h(px(30.0))
+                            .h(px(28.0))
                             .px_3()
                             .rounded_md()
                             .text_sm()
@@ -2288,104 +2464,6 @@ impl StxtApp {
                             }))
                             .child("+"),
                     ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .flex_shrink_0()
-                    .gap_1p5()
-                    .when(active_supports_preview, |row| {
-                        row.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_0p5()
-                                .p(px(2.0))
-                                .rounded_lg()
-                                .border_1()
-                                .border_color(p.border)
-                                .bg(p.panel_bg)
-                                .children(view_modes.iter().copied().enumerate().map(|(i, mode)| {
-                                    let selected = mode == active_mode;
-                                    div()
-                                        .id(("view-mode", i))
-                                        .px_2p5()
-                                        .py_1()
-                                        .rounded_md()
-                                        .text_xs()
-                                        .cursor_pointer()
-                                        .bg(if selected { p.accent } else { p.panel_bg })
-                                        .text_color(if selected {
-                                            rgb(0xffffff)
-                                        } else {
-                                            p.muted
-                                        })
-                                        .hover(move |s| {
-                                            if selected {
-                                                s
-                                            } else {
-                                                s.bg(p.tab_hover_bg).text_color(p.fg)
-                                            }
-                                        })
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.set_active_view_mode(mode, window, cx);
-                                        }))
-                                        .child(mode.label())
-                                })),
-                        )
-                    })
-                    .when(active_is_json, |row| {
-                        row.child(self.toolbar_button("json-pretty-btn", "格式化", cx.listener(
-                            |this, _, _, cx| {
-                                this.format_active_json(true, cx);
-                            },
-                        )))
-                        .child(self.toolbar_button("json-mini-btn", "压缩", cx.listener(
-                            |this, _, _, cx| {
-                                this.format_active_json(false, cx);
-                            },
-                        )))
-                    })
-                    .child(self.toolbar_button("find-btn", "查找", cx.listener(
-                        |this, _, window, cx| {
-                            if this.show_find_bar {
-                                this.close_find_bar(window, cx);
-                            } else {
-                                this.open_find_bar(false, window, cx);
-                            }
-                        },
-                    )))
-                    .child(self.toolbar_button("open-btn", "打开", cx.listener(
-                        |this, _, window, cx| {
-                            this.open_file_dialog(window, cx);
-                        },
-                    )))
-                    .child(self.toolbar_button("save-btn", "保存", cx.listener(
-                        |this, _, window, cx| {
-                            this.save_active_tab(false, window, cx);
-                        },
-                    )))
-                    .child(self.toolbar_button(
-                        "theme-btn",
-                        self.config.theme_mode.label(),
-                        cx.listener(|this, _, window, cx| {
-                            this.cycle_theme(window, cx);
-                        }),
-                    ))
-                    .child(self.toolbar_button("settings-btn", "⚙ 设置", cx.listener(
-                        |this, _, _, cx| {
-                            this.show_settings_menu = !this.show_settings_menu;
-                            this.show_encoding_menu = false;
-                            this.show_find_bar = false;
-                            if this.show_settings_menu {
-                                if let Some(host) = &mut this.preview_host {
-                                    host.set_visible(false);
-                                }
-                            }
-                            cx.notify();
-                        },
-                    ))),
             )
     }
 
@@ -3576,6 +3654,86 @@ impl Element for WorkspaceBoundsTracker {
     }
 }
 
+impl StxtApp {
+    fn render_close_confirm_modal(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let idx = self.pending_close_tab_idx?;
+        let tab = self.tabs.get(idx)?;
+        let p = self.palette;
+        let title = tab.title.clone();
+
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(gpui::rgba(0x00000066))
+                .child(
+                    div()
+                        .w(px(360.0))
+                        .p_4()
+                        .rounded_lg()
+                        .bg(p.panel_bg)
+                        .border_1()
+                        .border_color(p.border)
+                        .shadow_lg()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(p.fg)
+                                .child("保存更改？"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.muted)
+                                .child(format!("文件“{title}”有未保存的修改，关闭前是否保存？")),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_end()
+                                .gap_2()
+                                .child(self.toolbar_button("close-cancel-btn", "取消", cx.listener(
+                                    |this, _, _, cx| {
+                                        this.pending_close_tab_idx = None;
+                                        cx.notify();
+                                    },
+                                )))
+                                .child(self.toolbar_button("close-discard-btn", "放弃更改", cx.listener(
+                                    move |this, _, window, cx| {
+                                        this.force_close_tab(idx, window, cx);
+                                    },
+                                )))
+                                .child(
+                                    div()
+                                        .id("close-save-btn")
+                                        .px_3()
+                                        .py_1()
+                                        .rounded_md()
+                                        .text_xs()
+                                        .bg(p.accent)
+                                        .text_color(rgb(0xffffff))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.active_tab = idx;
+                                            this.save_active_tab(false, window, cx);
+                                            this.force_close_tab(idx, window, cx);
+                                        }))
+                                        .child("保存并关闭"),
+                                ),
+                        ),
+                ),
+        )
+    }
+}
+
 impl Render for StxtApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
@@ -3628,6 +3786,7 @@ impl Render for StxtApp {
             .on_action(cx.listener(|this, _: &AppReplace, window, cx| {
                 this.open_find_bar(true, window, cx);
             }))
+            .child(self.render_top_action_bar(cx))
             .child(self.render_tab_bar(cx))
             .children(self.render_external_change_banner(cx))
             .children(self.render_mojibake_banner(cx))
@@ -3636,5 +3795,6 @@ impl Render for StxtApp {
             .children(self.render_encoding_popover(cx))
             .children(self.render_settings_popover(cx))
             .children(self.render_find_replace_bar(cx))
+            .children(self.render_close_confirm_modal(cx))
     }
 }

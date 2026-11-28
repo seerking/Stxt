@@ -103,6 +103,8 @@ pub fn install_windows_integration() -> Result<String> {
             .output();
     }
 
+    notify_shell_assoc_changed();
+
     Ok(format!(
         "已注册右键菜单与 {} 种轻量格式关联（已跳过 Office 文档，保留给 WPS）",
         ASSOCIATED_EXTENSIONS.len()
@@ -124,7 +126,20 @@ pub fn uninstall_windows_integration() -> Result<String> {
             .args(["delete", &key, "/v", "Stxt.Document", "/f"])
             .output();
     }
-    Ok("已移除Stxt右键菜单与文件关联".to_string())
+    notify_shell_assoc_changed();
+    Ok("已移除Stxt右键菜单与文件关联，并已通知系统刷新还原原文件图标".to_string())
+}
+
+#[cfg(target_os = "windows")]
+fn notify_shell_assoc_changed() {
+    extern "system" {
+        fn SHChangeNotify(wEventId: i32, uFlags: u32, dwItem1: usize, dwItem2: usize);
+    }
+    const SHCNE_ASSOCCHANGED: i32 = 0x08000000;
+    const SHCNF_IDLIST: u32 = 0x0000;
+    unsafe {
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, 0, 0);
+    }
 }
 
 #[cfg(target_os = "windows")]
