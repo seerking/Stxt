@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "Stxt"
-version = "0.6.1"
+version = "0.6.2"
 edition = "2021"
 description = "Stxt - 极速轻量的 Windows 文本编辑器与文档查看器 (Rust + GPUI)"
 

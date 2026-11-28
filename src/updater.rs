@@ -107,19 +107,26 @@ pub fn download_and_apply_update(zip_url: &str, tag: &str) -> Result<()> {
     let zip_path = temp_root.join("update.zip");
     let extract_dir = temp_root.join("extracted");
 
-    let status = Command::new("curl.exe")
-        .args([
-            "-fSL",
-            "--max-time",
-            "120",
-            "-o",
-            &zip_path.to_string_lossy(),
-            zip_url,
-        ])
-        .creation_flags(0x08000000)
-        .status()
-        .context("下载更新包失败")?;
-    if !status.success() {
+    let mirror_url = "https://seerking.com/downloads/stxt/Stxt-win64-latest.zip";
+    let mut downloaded = false;
+    for candidate_url in [mirror_url, zip_url] {
+        let status = Command::new("curl.exe")
+            .args([
+                "-fSL",
+                "--max-time",
+                "60",
+                "-o",
+                &zip_path.to_string_lossy(),
+                candidate_url,
+            ])
+            .creation_flags(0x08000000)
+            .status();
+        if matches!(status, Ok(s) if s.success()) {
+            downloaded = true;
+            break;
+        }
+    }
+    if !downloaded {
         return Err(anyhow!("下载更新包失败，请尝试手动前往 Releases 页面下载"));
     }
 
