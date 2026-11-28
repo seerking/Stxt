@@ -2673,7 +2673,39 @@ impl StxtApp {
                     .child(format!(
                         "{} · {}px",
                         self.config.font_family, self.config.font_size as i32
-                    )),
+                    ))
+                    .child(
+                        div()
+                            .id("status-version-btn")
+                            .px_1p5()
+                            .py_0p5()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .bg(if self.available_update.is_some() {
+                                p.accent
+                            } else {
+                                p.status_bg
+                            })
+                            .text_color(if self.available_update.is_some() {
+                                rgb(0xffffff)
+                            } else {
+                                p.muted
+                            })
+                            .hover(move |s| s.bg(p.tab_hover_bg).text_color(p.fg))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.show_settings_menu = true;
+                                this.show_encoding_menu = false;
+                                this.show_find_bar = false;
+                                if let Some(host) = &mut this.preview_host {
+                                    host.set_visible(false);
+                                }
+                                cx.notify();
+                            }))
+                            .child(match &self.available_update {
+                                Some(u) => format!("v{CURRENT_VERSION} → {} 可升级", u.tag_name),
+                                None => format!("v{CURRENT_VERSION}"),
+                            }),
+                    ),
             )
     }
 
