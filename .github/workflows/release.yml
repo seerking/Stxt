@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.1.1)'
+        description: 'Release tag (e.g. v0.2.0)'
         required: false
-        default: 'v0.1.1'
+        default: 'v0.2.0'
 
 permissions:
   contents: write
@@ -46,11 +46,22 @@ jobs:
       - name: Build release binaries
         run: cargo build --release --workspace
 
+      - name: Package portable ZIP
+        shell: pwsh
+        run: |
+          $tag = "${{ github.event.inputs.tag }}"
+          if (-not $tag) { $tag = "${{ github.ref_name }}" }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/release/Stxt.exe dist/
+          Copy-Item target/release/Stxt-pdf-worker.exe dist/
+          Compress-Archive -Path dist/Stxt.exe, dist/Stxt-pdf-worker.exe -DestinationPath "dist/Stxt-win64-$tag.zip" -Force
+
       - name: Release to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
           files: |
+            dist/Stxt-win64-*.zip
             target/release/Stxt.exe
             target/release/Stxt-pdf-worker.exe
           generate_release_notes: true

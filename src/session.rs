@@ -12,14 +12,16 @@ pub enum SplitViewMode {
     #[default]
     Split,
     PreviewOnly,
+    RichText,
 }
 
 impl SplitViewMode {
     pub fn label(self) -> &'static str {
         match self {
-            SplitViewMode::EditOnly => "仅编辑",
-            SplitViewMode::Split => "双栏预览",
-            SplitViewMode::PreviewOnly => "仅预览",
+            SplitViewMode::EditOnly => "源码",
+            SplitViewMode::Split => "双栏",
+            SplitViewMode::PreviewOnly => "预览",
+            SplitViewMode::RichText => "富文本",
         }
     }
 }

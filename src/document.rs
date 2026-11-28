@@ -91,6 +91,21 @@ impl TextDocument {
         self.rope.to_string()
     }
 
+    /// 由外部编辑器（如富文本视图）整体同步正文，内容无变化时返回 false。
+    pub fn replace_full_text(&mut self, new_text: &str) -> bool {
+        if self.full_text() == new_text {
+            return false;
+        }
+        self.rope = Rope::from_str(new_text);
+        let max_char = self.rope.len_chars();
+        self.cursor_char = self.cursor_char.min(max_char);
+        self.anchor_char = self.anchor_char.min(max_char);
+        self.marked_range = None;
+        self.dirty = true;
+        self.revision = self.revision.wrapping_add(1);
+        true
+    }
+
     pub fn save_to_path(&mut self, path: &Path) -> Result<()> {
         let text = self.full_text();
         let bytes = encode_text(&text, self.encoding, self.line_ending);

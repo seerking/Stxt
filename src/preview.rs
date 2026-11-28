@@ -2,12 +2,48 @@ use crate::markdown::prepare_html_preview;
 use crate::session::app_data_dir;
 use anyhow::Result;
 use gpui::{Bounds, Pixels, Window};
+use serde::Deserialize;
 use std::path::Path;
+use std::sync::mpsc;
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{Rect, WebContext, WebView, WebViewBuilder};
 
-/// 懒加载、全应用复用的单实例 WebView2 预览宿主。
-/// 绝不在启动时创建；仅在用户打开 MD/HTML 预览时创建一次，并在所有标签页间复用。
+/// WebView2 富文本编辑器通过 `window.ipc.postMessage` 发回主应用的事件
+#[derive(Debug, Clone)]
+pub enum PreviewIpcEvent {
+    ContentChanged {
+        tab_id: String,
+        content: String,
+    },
+    SaveRequested {
+        tab_id: String,
+    },
+    PasteImage {
+        tab_id: String,
+        mime: String,
+        base64_data: String,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum RawIpcMessage {
+    Change {
+        tab_id: String,
+        content: String,
+    },
+    Save {
+        tab_id: String,
+    },
+    PasteImage {
+        tab_id: String,
+        mime: String,
+        base64_data: String,
+    },
+}
+
+/// 懒加载、全应用复用的单实例 WebView2 预览与富文本宿主。
+/// 绝不在启动时创建；仅在用户打开 MD/HTML 预览或富文本时创建一次，并在所有标签页间复用。
 pub struct PreviewHost {
     _web_context: WebContext,
     webview: WebView,
@@ -16,7 +52,11 @@ pub struct PreviewHost {
 }
 
 impl PreviewHost {
-    pub fn new(window: &Window, initial_bounds: Bounds<Pixels>) -> Result<Self> {
+    pub fn new(
+        window: &Window,
+        initial_bounds: Bounds<Pixels>,
+        ipc_tx: mpsc::Sender<PreviewIpcEvent>,
+    ) -> Result<Self> {
         let data_dir = app_data_dir().join("webview2_data");
         let _ = std::fs::create_dir_all(&data_dir);
         let mut web_context = WebContext::new(Some(data_dir));
@@ -26,7 +66,29 @@ impl PreviewHost {
             .with_bounds(rect)
             .with_visible(true)
             .with_focused(false)
-            .with_html("<!DOCTYPE html><html><body style='margin:0;background:transparent;'></body></html>")
+            .with_ipc_handler(move |req| {
+                if let Ok(msg) = serde_json::from_str::<RawIpcMessage>(req.body()) {
+                    let ev = match msg {
+                        RawIpcMessage::Change { tab_id, content } => {
+                            PreviewIpcEvent::ContentChanged { tab_id, content }
+                        }
+                        RawIpcMessage::Save { tab_id } => PreviewIpcEvent::SaveRequested { tab_id },
+                        RawIpcMessage::PasteImage {
+                            tab_id,
+                            mime,
+                            base64_data,
+                        } => PreviewIpcEvent::PasteImage {
+                            tab_id,
+                            mime,
+                            base64_data,
+                        },
+                    };
+                    let _ = ipc_tx.send(ev);
+                }
+            })
+            .with_html(
+                "<!DOCTYPE html><html><body style='margin:0;background:transparent;'></body></html>",
+            )
             .build_as_child(window)?;
 
         Ok(Self {
@@ -56,6 +118,10 @@ impl PreviewHost {
 
     pub fn load_html(&self, html: &str) {
         let _ = self.webview.load_html(html);
+    }
+
+    pub fn eval_js(&self, script: &str) {
+        let _ = self.webview.evaluate_script(script);
     }
 
     /// 加载 HTML 文档：若关联了本地文件，写入带 <base href="file:///.../"> 的预览文件并以 file:/// 加载，

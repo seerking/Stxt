@@ -3,10 +3,11 @@ use crate::editor_view::{EditorEvent, EditorView};
 use crate::encoding::{fix_mojibake_filename, TextEncoding};
 use crate::file_type::FileKind;
 use crate::image_viewer::ImageViewer;
-use crate::markdown::render_markdown_to_html;
+use crate::markdown::{render_markdown_body, render_markdown_to_html};
 use crate::os_integration::{install_windows_integration, uninstall_windows_integration};
 use crate::pdf_viewer::PdfViewer;
-use crate::preview::PreviewHost;
+use crate::preview::{PreviewHost, PreviewIpcEvent};
+use crate::rich_editor::{build_rich_editor_html, decode_base64, extract_html_body, RichEditMode};
 use crate::session::{
     load_draft_snapshot, remove_draft_snapshot, save_config, save_session, unix_now_secs,
     write_draft_snapshot, AppConfig, DraftSnapshot, SessionState, SplitViewMode, TabSession,
@@ -110,8 +111,9 @@ pub struct StxtApp {
     pub status_notice: Option<String>,
     /// 懒加载的 WebView2 预览实例（启动时为 None，零启动开销）
     preview_host: Option<PreviewHost>,
+    preview_ipc_tx: mpsc::Sender<PreviewIpcEvent>,
     preview_debounce_gen: u64,
-    last_rendered_preview_key: Option<(String, u64, bool, String)>,
+    last_rendered_preview_key: Option<(String, u64, bool, String, SplitViewMode)>,
     is_dragging_divider: bool,
     last_workspace_bounds: Option<Bounds<Pixels>>,
     next_tab_seq: u64,
@@ -152,6 +154,8 @@ impl StxtApp {
             }),
         );
 
+        let (preview_ipc_tx, preview_ipc_rx) = mpsc::channel();
+
         let mut app = Self {
             config,
             palette,
@@ -161,6 +165,7 @@ impl StxtApp {
             show_settings_menu: false,
             status_notice: None,
             preview_host: None,
+            preview_ipc_tx,
             preview_debounce_gen: 0,
             last_rendered_preview_key: None,
             is_dragging_divider: false,
@@ -190,6 +195,7 @@ impl StxtApp {
         }
 
         app.start_autosave_loop(cx);
+        app.start_preview_ipc_pump(preview_ipc_rx, window, cx);
         if let Some(rx) = single_instance_rx {
             app.start_single_instance_pump(rx, window, cx);
         }
@@ -247,6 +253,134 @@ impl StxtApp {
             if res.is_err() {
                 break;
             }
+        })
+        .detach();
+    }
+
+    fn start_preview_ipc_pump(
+        &self,
+        rx: mpsc::Receiver<PreviewIpcEvent>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(50))
+                .await;
+            let mut batch = Vec::new();
+            while let Ok(ev) = rx.try_recv() {
+                batch.push(ev);
+            }
+            if batch.is_empty() {
+                continue;
+            }
+            let res = this.update_in(cx, |app, window, cx| {
+                for ev in batch {
+                    match ev {
+                        PreviewIpcEvent::ContentChanged { tab_id, content } => {
+                            let mut changed = false;
+                            if let Some(tab) = app.tabs.iter().find(|t| t.id == tab_id) {
+                                if let TabBody::Text(ed) = &tab.body {
+                                    ed.update(cx, |ed, cx| {
+                                        if ed.doc.replace_full_text(&content) {
+                                            changed = true;
+                                            cx.notify();
+                                        }
+                                    });
+                                }
+                            }
+                            if changed {
+                                // 若当前处于富文本模式，同步刷新 key 避免反向重载 WebView 导致光标丢失
+                                if let Some(active) = app.tabs.get(app.active_tab) {
+                                    if active.id == tab_id
+                                        && active.view_mode == SplitViewMode::RichText
+                                    {
+                                        app.last_rendered_preview_key =
+                                            app.current_preview_key(cx);
+                                    }
+                                }
+                                app.update_window_title(window, cx);
+                                cx.notify();
+                            }
+                        }
+                        PreviewIpcEvent::SaveRequested { tab_id } => {
+                            if let Some(active) = app.tabs.get(app.active_tab) {
+                                if active.id == tab_id {
+                                    app.save_active_tab(false, window, cx);
+                                }
+                            }
+                        }
+                        PreviewIpcEvent::PasteImage {
+                            tab_id,
+                            mime,
+                            base64_data,
+                        } => {
+                            app.handle_rich_paste_image(tab_id, mime, base64_data, window, cx);
+                        }
+                    }
+                }
+            });
+            if res.is_err() {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    fn handle_rich_paste_image(
+        &mut self,
+        tab_id: String,
+        mime: String,
+        base64_data: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target_dir = self
+            .tabs
+            .iter()
+            .find(|t| t.id == tab_id)
+            .and_then(|t| t.path.as_deref())
+            .and_then(|p| p.parent())
+            .map(Path::to_path_buf);
+
+        let ext = match mime.as_str() {
+            "image/jpeg" | "image/jpg" => "jpg",
+            "image/gif" => "gif",
+            "image/webp" => "webp",
+            _ => "png",
+        }
+        .to_string();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let img_src = cx
+                .background_executor()
+                .spawn(async move {
+                    if let (Some(parent), Some(bytes)) = (target_dir, decode_base64(&base64_data))
+                    {
+                        let assets_dir = parent.join("assets");
+                        if std::fs::create_dir_all(&assets_dir).is_ok() {
+                            let filename = format!("img_{}.{}", unix_now_secs(), ext);
+                            let full_path = assets_dir.join(&filename);
+                            if std::fs::write(&full_path, &bytes).is_ok() {
+                                return format!("assets/{filename}");
+                            }
+                        }
+                    }
+                    format!("data:{mime};base64,{base64_data}")
+                })
+                .await;
+
+            let _ = this.update(cx, |app, _cx| {
+                if let Some(active) = app.tabs.get(app.active_tab) {
+                    if active.id == tab_id && active.view_mode == SplitViewMode::RichText {
+                        if let Some(host) = &app.preview_host {
+                            if let Ok(json_src) = serde_json::to_string(&img_src) {
+                                host.eval_js(&format!("window.__stxtInsertImage({json_src});"));
+                            }
+                        }
+                    }
+                }
+            });
         })
         .detach();
     }
@@ -407,7 +541,10 @@ impl StxtApp {
     pub fn focus_active_editor(&self, window: &mut Window, cx: &App) {
         if let Some(tab) = self.tabs.get(self.active_tab) {
             if let TabBody::Text(ed) = &tab.body {
-                if tab.view_mode != SplitViewMode::PreviewOnly {
+                if !matches!(
+                    tab.view_mode,
+                    SplitViewMode::PreviewOnly | SplitViewMode::RichText
+                ) {
                     window.focus(&ed.read(cx).focus_handle);
                     return;
                 }
@@ -439,7 +576,7 @@ impl StxtApp {
             {
                 let mut just_created = false;
                 if self.preview_host.is_none() {
-                    match PreviewHost::new(window, bounds) {
+                    match PreviewHost::new(window, bounds, self.preview_ipc_tx.clone()) {
                         Ok(host) => {
                             self.preview_host = Some(host);
                             just_created = true;
@@ -466,7 +603,7 @@ impl StxtApp {
         }
     }
 
-    fn current_preview_key(&self, cx: &App) -> Option<(String, u64, bool, String)> {
+    fn current_preview_key(&self, cx: &App) -> Option<(String, u64, bool, String, SplitViewMode)> {
         let tab = self.tabs.get(self.active_tab)?;
         if !tab.should_show_preview() {
             return None;
@@ -480,6 +617,7 @@ impl StxtApp {
             rev,
             self.palette.is_dark,
             self.config.font_family.clone(),
+            tab.view_mode,
         ))
     }
 
@@ -521,7 +659,9 @@ impl StxtApp {
                 };
                 Some((
                     key,
+                    tab.id.clone(),
                     tab.kind,
+                    tab.view_mode,
                     ed.read(cx).doc.full_text(),
                     tab.path.clone(),
                     app.palette.is_dark,
@@ -529,23 +669,68 @@ impl StxtApp {
                 ))
             });
 
-            let Ok(Some((key, kind, text, path, is_dark, font))) = payload else {
+            let Ok(Some((key, tab_id, kind, view_mode, text, path, is_dark, font))) = payload
+            else {
                 return;
             };
 
-            let rendered_payload = match kind {
-                FileKind::Markdown => {
-                    let base_dir = path.as_deref().and_then(|p| p.parent()).map(Path::to_path_buf);
-                    let html = cx
-                        .background_executor()
-                        .spawn(async move {
-                            render_markdown_to_html(&text, is_dark, &font, base_dir.as_deref())
-                        })
-                        .await;
-                    (true, html)
+            let rendered_payload = if view_mode == SplitViewMode::RichText {
+                let base_dir = path
+                    .as_deref()
+                    .and_then(|p| p.parent())
+                    .map(Path::to_path_buf);
+                let rich_html = cx
+                    .background_executor()
+                    .spawn(async move {
+                        match kind {
+                            FileKind::Markdown => {
+                                let body = render_markdown_body(&text);
+                                build_rich_editor_html(
+                                    &tab_id,
+                                    &body,
+                                    is_dark,
+                                    &font,
+                                    RichEditMode::Markdown,
+                                    base_dir.as_deref(),
+                                )
+                            }
+                            FileKind::Html => {
+                                let body = extract_html_body(&text);
+                                build_rich_editor_html(
+                                    &tab_id,
+                                    body,
+                                    is_dark,
+                                    &font,
+                                    RichEditMode::Html,
+                                    base_dir.as_deref(),
+                                )
+                            }
+                            _ => String::new(),
+                        }
+                    })
+                    .await;
+                if rich_html.is_empty() {
+                    return;
                 }
-                FileKind::Html => (false, text),
-                _ => return,
+                (false, rich_html)
+            } else {
+                match kind {
+                    FileKind::Markdown => {
+                        let base_dir = path
+                            .as_deref()
+                            .and_then(|p| p.parent())
+                            .map(Path::to_path_buf);
+                        let html = cx
+                            .background_executor()
+                            .spawn(async move {
+                                render_markdown_to_html(&text, is_dark, &font, base_dir.as_deref())
+                            })
+                            .await;
+                        (true, html)
+                    }
+                    FileKind::Html => (false, text),
+                    _ => return,
+                }
             };
 
             let _ = this.update(cx, |app, _cx| {
@@ -553,8 +738,8 @@ impl StxtApp {
                     return;
                 }
                 if let Some(host) = &app.preview_host {
-                    let (is_md, html_or_raw) = rendered_payload;
-                    if is_md {
+                    let (use_direct_html, html_or_raw) = rendered_payload;
+                    if use_direct_html {
                         host.load_html(&html_or_raw);
                     } else {
                         host.load_local_html(&html_or_raw, path.as_deref());
@@ -1525,8 +1710,8 @@ impl StxtApp {
             .flex()
             .items_center()
             .justify_between()
-            .h(px(40.0))
-            .px_2()
+            .h(px(42.0))
+            .px_3()
             .bg(p.chrome_bg)
             .border_b_1()
             .border_color(p.border)
@@ -1547,7 +1732,7 @@ impl StxtApp {
                             .gap_2()
                             .h(px(30.0))
                             .px_3()
-                            .rounded_t_md()
+                            .rounded_md()
                             .text_sm()
                             .cursor_pointer()
                             .bg(if active {
@@ -1556,15 +1741,13 @@ impl StxtApp {
                                 p.chrome_bg
                             })
                             .text_color(if active { p.fg } else { p.muted })
-                            .border_t_1()
-                            .border_l_1()
-                            .border_r_1()
+                            .border_1()
                             .border_color(if active { p.border } else { p.chrome_bg })
                             .hover(move |s| {
                                 if active {
                                     s
                                 } else {
-                                    s.bg(p.tab_hover_bg)
+                                    s.bg(p.tab_hover_bg).text_color(p.fg)
                                 }
                             })
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -1577,6 +1760,16 @@ impl StxtApp {
                                 this.schedule_preview_refresh(0, window, cx);
                                 cx.notify();
                             }))
+                            .when(active, |el| {
+                                el.child(
+                                    div()
+                                        .w(px(6.0))
+                                        .h(px(6.0))
+                                        .rounded(px(3.0))
+                                        .bg(p.accent)
+                                        .flex_shrink_0(),
+                                )
+                            })
                             .child(
                                 div()
                                     .max_w(px(150.0))
@@ -1625,16 +1818,18 @@ impl StxtApp {
                             div()
                                 .flex()
                                 .items_center()
-                                .rounded_md()
+                                .gap_0p5()
+                                .p(px(2.0))
+                                .rounded_lg()
                                 .border_1()
                                 .border_color(p.border)
                                 .bg(p.panel_bg)
-                                .overflow_hidden()
                                 .children(
                                     [
                                         SplitViewMode::EditOnly,
                                         SplitViewMode::Split,
                                         SplitViewMode::PreviewOnly,
+                                        SplitViewMode::RichText,
                                     ]
                                     .into_iter()
                                     .enumerate()
@@ -1642,8 +1837,9 @@ impl StxtApp {
                                         let selected = mode == active_mode;
                                         div()
                                             .id(("view-mode", i))
-                                            .px_2()
+                                            .px_2p5()
                                             .py_1()
+                                            .rounded_md()
                                             .text_xs()
                                             .cursor_pointer()
                                             .bg(if selected { p.accent } else { p.panel_bg })
@@ -1651,6 +1847,13 @@ impl StxtApp {
                                                 rgb(0xffffff)
                                             } else {
                                                 p.muted
+                                            })
+                                            .hover(move |s| {
+                                                if selected {
+                                                    s
+                                                } else {
+                                                    s.bg(p.tab_hover_bg).text_color(p.fg)
+                                                }
                                             })
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 this.set_active_view_mode(mode, window, cx);
@@ -1677,7 +1880,7 @@ impl StxtApp {
                             this.cycle_theme(window, cx);
                         }),
                     ))
-                    .child(self.toolbar_button("settings-btn", "字体与设置", cx.listener(
+                    .child(self.toolbar_button("settings-btn", "⚙ 设置", cx.listener(
                         |this, _, _, cx| {
                             this.show_settings_menu = !this.show_settings_menu;
                             this.show_encoding_menu = false;
@@ -1706,9 +1909,7 @@ impl StxtApp {
             .rounded_md()
             .text_xs()
             .text_color(p.fg)
-            .bg(p.panel_bg)
-            .border_1()
-            .border_color(p.border)
+            .bg(p.chrome_bg)
             .cursor_pointer()
             .hover(move |s| s.bg(p.tab_hover_bg))
             .on_click(handler)
@@ -1762,7 +1963,11 @@ impl StxtApp {
                     let (ln, col) = doc.cursor_line_col();
                     (
                         t.kind.label().to_string(),
-                        format!("行 {ln}, 列 {col}  (共 {} 行)", doc.len_lines()),
+                        format!(
+                            "行 {ln}, 列 {col} · {} 行 · {} 字",
+                            doc.len_lines(),
+                            doc.len_chars()
+                        ),
                         doc.encoding.label().to_string(),
                         doc.line_ending.label().to_string(),
                         true,
@@ -1838,7 +2043,16 @@ impl StxtApp {
                     .pr_3()
                     .overflow_hidden()
                     .whitespace_nowrap()
-                    .child(div().text_color(p.fg).flex_shrink_0().child(kind_label))
+                    .child(
+                        div()
+                            .px_1p5()
+                            .py_0p5()
+                            .rounded_sm()
+                            .bg(p.accent_soft)
+                            .text_color(p.accent)
+                            .flex_shrink_0()
+                            .child(kind_label),
+                    )
                     .child(div().overflow_hidden().whitespace_nowrap().child(notice)),
             )
             .child(
@@ -2206,7 +2420,7 @@ impl StxtApp {
                                 .child(ed.clone())
                                 .child(PreviewHideTrigger { app: app_entity })
                                 .into_any_element(),
-                            SplitViewMode::PreviewOnly => div()
+                            SplitViewMode::PreviewOnly | SplitViewMode::RichText => div()
                                 .size_full()
                                 .child(PreviewSlotElement { app: app_entity })
                                 .into_any_element(),

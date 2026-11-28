@@ -1,13 +1,8 @@
 use pulldown_cmark::{html, Options, Parser};
 use std::path::Path;
 
-/// 将 Markdown 源码渲染为完整 HTML 文档（跟随明暗主题与自定义字体，支持 GFM 表格/任务列表/删除线）
-pub fn render_markdown_to_html(
-    markdown: &str,
-    is_dark: bool,
-    font_family: &str,
-    base_dir: Option<&Path>,
-) -> String {
+/// 仅将 Markdown 源码渲染为 HTML 正文片段（供富文本编辑器与完整预览复用）
+pub fn render_markdown_body(markdown: &str) -> String {
     let mut opts = Options::empty();
     opts.insert(Options::ENABLE_TABLES);
     opts.insert(Options::ENABLE_FOOTNOTES);
@@ -18,6 +13,17 @@ pub fn render_markdown_to_html(
     let parser = Parser::new_ext(markdown, opts);
     let mut body = String::with_capacity(markdown.len() * 2);
     html::push_html(&mut body, parser);
+    body
+}
+
+/// 将 Markdown 源码渲染为完整 HTML 文档（跟随明暗主题与自定义字体，支持 GFM 表格/任务列表/删除线）
+pub fn render_markdown_to_html(
+    markdown: &str,
+    is_dark: bool,
+    font_family: &str,
+    base_dir: Option<&Path>,
+) -> String {
+    let body = render_markdown_body(markdown);
 
     let base_tag = base_dir
         .map(path_to_file_base_tag)
@@ -25,11 +31,11 @@ pub fn render_markdown_to_html(
 
     let (bg, fg, muted, border, code_bg, link, quote_border) = if is_dark {
         (
-            "#141417", "#f4f4f5", "#a1a1aa", "#2e2e36", "#1e1e26", "#818cf8", "#6366f1",
+            "#141417", "#edeff5", "#8e95a5", "#2a2d37", "#1b1d24", "#818cf8", "#6366f1",
         )
     } else {
         (
-            "#fdfdfd", "#18181b", "#52525b", "#e4e4e7", "#f4f4f5", "#b45309", "#d97706",
+            "#faf9f6", "#1f2328", "#6e7681", "#e3e1d9", "#f1f0eb", "#4f46e5", "#6366f1",
         )
     };
 
@@ -166,7 +172,7 @@ pub fn prepare_html_preview(raw_html: &str, base_dir: Option<&Path>) -> String {
     }
 }
 
-fn path_to_file_base_tag(dir: &Path) -> String {
+pub(crate) fn path_to_file_base_tag(dir: &Path) -> String {
     let mut s = dir.to_string_lossy().replace('\\', "/");
     if let Some(stripped) = s.strip_prefix("//?/") {
         s = stripped.to_string();
