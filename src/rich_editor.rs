@@ -357,6 +357,15 @@ pub fn build_rich_editor_html(
       }}
     }});
 
+    ed.addEventListener("click", (e) => {{
+      const anchor = e.target && e.target.closest ? e.target.closest("a") : null;
+      if (anchor) {{
+        e.preventDefault();
+      }}
+    }});
+    window.addEventListener("dragover", (e) => e.preventDefault());
+    window.addEventListener("drop", (e) => e.preventDefault());
+
     window.addEventListener("keydown", (e) => {{
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {{
         e.preventDefault();

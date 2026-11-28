@@ -2,11 +2,18 @@ use crate::markdown::prepare_html_preview;
 use crate::session::app_data_dir;
 use anyhow::Result;
 use gpui::{Bounds, Pixels, Window};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde::Deserialize;
 use std::path::Path;
 use std::sync::mpsc;
 use wry::dpi::{LogicalPosition, LogicalSize};
 use wry::{Rect, WebContext, WebView, WebViewBuilder};
+
+#[cfg(windows)]
+extern "system" {
+    fn GetFocus() -> isize;
+    fn SetFocus(hwnd: isize) -> isize;
+}
 
 /// WebView2 富文本编辑器通过 `window.ipc.postMessage` 发回主应用的事件
 #[derive(Debug, Clone)]
@@ -43,10 +50,11 @@ enum RawIpcMessage {
 }
 
 /// 懒加载、全应用复用的单实例 WebView2 预览与富文本宿主。
-/// 绝不在启动时创建；仅在用户打开 MD/HTML 预览或富文本时创建一次，并在所有标签页间复用。
+/// 绝不在启动时创建；仅在用户打开 MD/HTML/CSV 预览或富文本时创建一次，并在所有标签页间复用。
 pub struct PreviewHost {
     _web_context: WebContext,
     webview: WebView,
+    parent_hwnd: Option<isize>,
     visible: bool,
     last_bounds: Option<Bounds<Pixels>>,
 }
@@ -57,6 +65,7 @@ impl PreviewHost {
         initial_bounds: Bounds<Pixels>,
         ipc_tx: mpsc::Sender<PreviewIpcEvent>,
     ) -> Result<Self> {
+        let parent_hwnd = extract_win32_hwnd(window);
         let data_dir = app_data_dir().join("webview2_data");
         let _ = std::fs::create_dir_all(&data_dir);
         let mut web_context = WebContext::new(Some(data_dir));
@@ -91,12 +100,28 @@ impl PreviewHost {
             )
             .build_as_child(window)?;
 
-        Ok(Self {
+        let host = Self {
             _web_context: web_context,
             webview,
+            parent_hwnd,
             visible: true,
             last_bounds: Some(initial_bounds),
-        })
+        };
+        // 防止 WebView2 创建瞬间抢占父窗口 Win32 键盘焦点
+        host.restore_parent_focus();
+        Ok(host)
+    }
+
+    /// 将 Win32 原生键盘与中文 IME 焦点归还给 GPUI 主窗口（解决双栏预览或切换标签后无法输入的问题）
+    pub fn restore_parent_focus(&self) {
+        #[cfg(windows)]
+        if let Some(hwnd) = self.parent_hwnd {
+            unsafe {
+                if GetFocus() != hwnd {
+                    SetFocus(hwnd);
+                }
+            }
+        }
     }
 
     pub fn set_bounds(&mut self, bounds: Bounds<Pixels>) {
@@ -112,8 +137,15 @@ impl PreviewHost {
         if self.visible == visible {
             return;
         }
+        if !visible {
+            // 隐藏 WebView2 子窗口前先归还 Win32 焦点，避免焦点落空导致所有标签页均无法键入
+            self.restore_parent_focus();
+        }
         let _ = self.webview.set_visible(visible);
         self.visible = visible;
+        if !visible {
+            self.restore_parent_focus();
+        }
     }
 
     pub fn load_html(&self, html: &str) {
@@ -150,6 +182,14 @@ impl PreviewHost {
             }
         }
         let _ = self.webview.load_html(&prepared);
+    }
+}
+
+fn extract_win32_hwnd(window: &Window) -> Option<isize> {
+    let handle = HasWindowHandle::window_handle(window).ok()?;
+    match handle.as_raw() {
+        RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+        _ => None,
     }
 }
 

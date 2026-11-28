@@ -634,9 +634,17 @@ impl StxtApp {
                     tab.view_mode,
                     SplitViewMode::PreviewOnly | SplitViewMode::RichText
                 ) {
+                    if let Some(host) = &self.preview_host {
+                        host.restore_parent_focus();
+                    }
                     window.focus(&ed.read(cx).focus_handle);
                     return;
                 }
+            }
+        }
+        if let Some(host) = &self.preview_host {
+            if !self.active_wants_preview() {
+                host.restore_parent_focus();
             }
         }
         window.focus(&self.focus_handle);
@@ -846,6 +854,9 @@ impl StxtApp {
                     } else {
                         host.load_local_html(&html_or_raw, path.as_deref());
                     }
+                    if view_mode == SplitViewMode::Split {
+                        host.restore_parent_focus();
+                    }
                     app.last_rendered_preview_key = Some(key);
                 }
             });
@@ -985,6 +996,9 @@ impl StxtApp {
                 cx.notify();
             }
             EditorEvent::CursorChanged => {
+                if let Some(host) = &this.preview_host {
+                    host.restore_parent_focus();
+                }
                 cx.notify();
             }
         });
@@ -2173,6 +2187,7 @@ impl StxtApp {
                     .items_center()
                     .gap_1()
                     .flex_1()
+                    .min_w_0()
                     .overflow_hidden()
                     .children(self.tabs.iter().enumerate().map(|(idx, tab)| {
                         let active = idx == self.active_tab;
@@ -2264,6 +2279,7 @@ impl StxtApp {
                 div()
                     .flex()
                     .items_center()
+                    .flex_shrink_0()
                     .gap_1p5()
                     .when(active_supports_preview, |row| {
                         row.child(
