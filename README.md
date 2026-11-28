@@ -1,5 +1,8 @@
 # Stxt — 极速轻量文本编辑器与文档查看器
 
+> **代码签名策略 / Code signing policy**：Windows 发布包由 [SignPath.io](https://about.signpath.io/) 签名（证书由 [SignPath Foundation](https://signpath.org/) 颁发），每次发布需人工审批 — 详见文末。
+
+
 基于 **Rust + GPUI 0.2.2**（GPU 硬件加速 UI + Windows DirectWrite）打造的桌面端轻量编辑器与多格式查看器。
 
 ## 核心特性
@@ -35,3 +38,16 @@ cargo build --release --workspace
 - 配置文件（主题/字体/字号）：`%APPDATA%\Stxt\config.json`
 - 会话恢复（标签/光标/滚动/窗口位置）：`%APPDATA%\Stxt\session.json`
 - 崩溃恢复草稿：`%APPDATA%\Stxt\drafts\`
+
+## 代码签名策略 / Code signing policy
+
+Stxt 的 Windows 发行包（`Stxt.exe`、`Stxt-pdf-worker.exe` 及 `Stxt-win64-*.zip`）由 [SignPath.io](https://about.signpath.io/) 提供代码签名服务，代码签名证书由 [SignPath Foundation](https://signpath.org/) 颁发。
+
+- **Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).**
+- 仅对由本仓库源码自动构建出的产物签名；每次发布（GitHub Release）的签名请求都需要维护者人工审批后才会执行。
+- 团队角色与成员：
+  - Committers / Reviewers（代码提交与评审）：[@seerking](https://github.com/seerking)
+  - Approvers（签名审批）：[@seerking](https://github.com/seerking)
+- 隐私 (Privacy policy)：本程序不会向其他联网系统传输任何信息，除非用户（或安装、运行本程序的用户）明确要求。配置文件、会话恢复与崩溃草稿只保存在本机 `%APPDATA%\Stxt\`。
+
+下载页面（含签名策略说明）：<https://seerking.com/downloads.html>
