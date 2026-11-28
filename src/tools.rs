@@ -1,5 +1,51 @@
 use anyhow::Result;
 
+/// 获取当前本地日期时间字符串（用于 F5 快捷键插入，零外部依赖）
+pub fn current_local_datetime_string() -> String {
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct SystemTimeWin {
+            year: u16,
+            month: u16,
+            day_of_week: u16,
+            day: u16,
+            hour: u16,
+            minute: u16,
+            second: u16,
+            milliseconds: u16,
+        }
+        extern "system" {
+            fn GetLocalTime(lp_system_time: *mut SystemTimeWin);
+        }
+        let mut st = SystemTimeWin {
+            year: 0,
+            month: 0,
+            day_of_week: 0,
+            day: 0,
+            hour: 0,
+            minute: 0,
+            second: 0,
+            milliseconds: 0,
+        };
+        unsafe {
+            GetLocalTime(&mut st);
+        }
+        format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}",
+            st.year, st.month, st.day, st.hour, st.minute
+        )
+    }
+    #[cfg(not(windows))]
+    {
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        format!("unix:{secs}")
+    }
+}
+
 /// 将 JSON 文本美化为缩进 2 空格的标准格式
 pub fn format_json_pretty(input: &str) -> Result<String> {
     let val: serde_json::Value = serde_json::from_str(input)?;

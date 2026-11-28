@@ -14,16 +14,18 @@ use crate::session::{
     WindowBoundsState,
 };
 use crate::theme::{ThemeMode, ThemePalette};
-use crate::tools::{format_json_pretty, minify_json, render_csv_to_html};
+use crate::tools::{
+    current_local_datetime_string, format_json_pretty, minify_json, render_csv_to_html,
+};
 use crate::updater::{
     check_latest_release, download_and_apply_update, is_newer_version, open_url_in_browser,
     ReleaseInfo, CURRENT_VERSION, RELEASES_PAGE_URL,
 };
 use gpui::{
-    actions, div, prelude::*, px, relative, rgb, App, Bounds, Context, CursorStyle, Element,
-    ElementId, Entity, ExternalPaths, FocusHandle, Focusable, FontWeight, GlobalElementId,
+    actions, div, prelude::*, px, relative, rgb, App, Bounds, ClipboardItem, Context, CursorStyle,
+    Element, ElementId, Entity, ExternalPaths, FocusHandle, Focusable, FontWeight, GlobalElementId,
     KeyBinding, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PathPromptOptions, Pixels, SharedString, Style, Subscription, Window,
+    PathPromptOptions, Pixels, Point, SharedString, Style, Subscription, Window,
 };
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -46,6 +48,9 @@ actions!(
         AppToggleTheme,
         AppFind,
         AppReplace,
+        AppGotoLine,
+        AppInsertDateTime,
+        AppPrint,
     ]
 );
 
@@ -61,6 +66,9 @@ pub fn register_app_keybindings(cx: &mut App) {
         KeyBinding::new("ctrl-0", AppZoomReset, None),
         KeyBinding::new("ctrl-f", AppFind, None),
         KeyBinding::new("ctrl-h", AppReplace, None),
+        KeyBinding::new("ctrl-g", AppGotoLine, None),
+        KeyBinding::new("f5", AppInsertDateTime, None),
+        KeyBinding::new("ctrl-p", AppPrint, None),
     ]);
 }
 
@@ -126,10 +134,16 @@ pub struct StxtApp {
     pub show_replace_row: bool,
     pub find_query: String,
     pub replace_query: String,
+    pub find_case_sensitive: bool,
     pub find_active_field: u8,
     pub find_matches: Vec<Range<usize>>,
     pub find_match_idx: usize,
     find_focus_handle: FocusHandle,
+    pub show_goto_line: bool,
+    pub goto_line_input: String,
+    goto_focus_handle: FocusHandle,
+    pub editor_context_menu_pos: Option<Point<Pixels>>,
+    pub tab_context_menu: Option<(usize, Point<Pixels>)>,
     pub update_checking: bool,
     pub update_installing: bool,
     pub available_update: Option<ReleaseInfo>,
@@ -195,10 +209,16 @@ impl StxtApp {
             show_replace_row: false,
             find_query: String::new(),
             replace_query: String::new(),
+            find_case_sensitive: false,
             find_active_field: 0,
             find_matches: Vec::new(),
             find_match_idx: 0,
             find_focus_handle: cx.focus_handle(),
+            show_goto_line: false,
+            goto_line_input: String::new(),
+            goto_focus_handle: cx.focus_handle(),
+            editor_context_menu_pos: None,
+            tab_context_menu: None,
             update_checking: false,
             update_installing: false,
             available_update: None,
@@ -656,7 +676,10 @@ impl StxtApp {
         if self.show_encoding_menu
             || self.show_settings_menu
             || self.show_find_bar
+            || self.show_goto_line
             || self.pending_close_tab_idx.is_some()
+            || self.editor_context_menu_pos.is_some()
+            || self.tab_context_menu.is_some()
         {
             return false;
         }
@@ -1032,6 +1055,16 @@ impl StxtApp {
                     host.restore_parent_focus();
                 }
                 this.sync_split_preview_scroll(cx);
+                cx.notify();
+            }
+            EditorEvent::ContextMenu(pos) => {
+                this.tab_context_menu = None;
+                this.show_encoding_menu = false;
+                this.show_settings_menu = false;
+                this.editor_context_menu_pos = Some(pos);
+                if let Some(host) = &mut this.preview_host {
+                    host.set_visible(false);
+                }
                 cx.notify();
             }
         });
@@ -1980,7 +2013,10 @@ impl StxtApp {
         let TabBody::Text(ed) = &tab.body else {
             return;
         };
-        let matches = ed.read(cx).doc.find_all_matches(&self.find_query, false);
+        let matches = ed
+            .read(cx)
+            .doc
+            .find_all_matches(&self.find_query, self.find_case_sensitive);
         self.find_matches = matches;
         if jump && !self.find_matches.is_empty() {
             let range = self.find_matches[0].clone();
@@ -2043,10 +2079,13 @@ impl StxtApp {
         let query = self.find_query.clone();
         let replacement = self.replace_query.clone();
         let mut count = 0usize;
+        let case_sensitive = self.find_case_sensitive;
         if let Some(tab) = self.tabs.get(self.active_tab) {
             if let TabBody::Text(ed) = &tab.body {
                 ed.update(cx, |ed, cx| {
-                    count = ed.doc.replace_all_matches(&query, &replacement, false);
+                    count = ed
+                        .doc
+                        .replace_all_matches(&query, &replacement, case_sensitive);
                     cx.notify();
                 });
             }
@@ -2402,6 +2441,19 @@ impl StxtApp {
                                     s.bg(p.tab_hover_bg).text_color(p.fg)
                                 }
                             })
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                    this.editor_context_menu_pos = None;
+                                    this.show_encoding_menu = false;
+                                    this.show_settings_menu = false;
+                                    this.tab_context_menu = Some((idx, ev.position));
+                                    if let Some(host) = &mut this.preview_host {
+                                        host.set_visible(false);
+                                    }
+                                    cx.notify();
+                                }),
+                            )
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.active_tab = idx;
                                 this.show_encoding_menu = false;
@@ -2748,10 +2800,23 @@ impl StxtApp {
                             }))
                             .child(format!("编码: {enc_label} ▾")),
                     )
-                    .child(format!(
-                        "{} · {}px",
-                        self.config.font_family, self.config.font_size as i32
-                    ))
+                    .child(
+                        div()
+                            .id("status-zoom-reset")
+                            .px_1p5()
+                            .py_0p5()
+                            .rounded_sm()
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(p.tab_hover_bg).text_color(p.fg))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.adjust_font_size(None, window, cx);
+                            }))
+                            .child(format!(
+                                "{} · {}%",
+                                self.config.font_family,
+                                ((self.config.font_size / 15.0) * 100.0).round() as i32
+                            )),
+                    )
                     .child(
                         div()
                             .id("status-version-btn")
@@ -3293,6 +3358,30 @@ impl StxtApp {
                                 .flex_shrink_0()
                                 .child(match_label),
                         )
+                        .child(
+                            div()
+                                .id("find-case-btn")
+                                .px_1p5()
+                                .py_1()
+                                .rounded_md()
+                                .text_xs()
+                                .cursor_pointer()
+                                .bg(if self.find_case_sensitive {
+                                    p.accent
+                                } else {
+                                    p.chrome_bg
+                                })
+                                .text_color(if self.find_case_sensitive {
+                                    rgb(0xffffff)
+                                } else {
+                                    p.muted
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.find_case_sensitive = !this.find_case_sensitive;
+                                    this.recompute_find_matches(true, cx);
+                                }))
+                                .child("Aa"),
+                        )
                         .child(self.toolbar_button("find-prev-btn", "↑", cx.listener(
                             |this, _, _, cx| {
                                 this.step_find_match(-1, cx);
@@ -3655,6 +3744,336 @@ impl Element for WorkspaceBoundsTracker {
 }
 
 impl StxtApp {
+    fn open_goto_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_goto_line = true;
+        self.goto_line_input.clear();
+        self.show_find_bar = false;
+        self.show_settings_menu = false;
+        self.show_encoding_menu = false;
+        if let Some(host) = &mut self.preview_host {
+            host.set_visible(false);
+        }
+        window.focus(&self.goto_focus_handle);
+        cx.notify();
+    }
+
+    fn on_goto_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = event.keystroke.key.as_str();
+        if key == "escape" {
+            self.show_goto_line = false;
+            self.focus_active_editor(window, cx);
+            cx.notify();
+            return;
+        }
+        if key == "enter" {
+            if let Ok(line_num) = self.goto_line_input.trim().parse::<usize>() {
+                if let Some(tab) = self.tabs.get(self.active_tab) {
+                    if let TabBody::Text(ed) = &tab.body {
+                        ed.update(cx, |ed, cx| {
+                            let target = line_num
+                                .saturating_sub(1)
+                                .min(ed.doc.len_lines().saturating_sub(1));
+                            let ch = ed.doc.rope.line_to_char(target);
+                            ed.doc.set_cursor(ch, false);
+                            ed.ensure_cursor_visible();
+                            cx.notify();
+                        });
+                    }
+                }
+            }
+            self.show_goto_line = false;
+            self.focus_active_editor(window, cx);
+            cx.notify();
+            return;
+        }
+        if key == "backspace" {
+            self.goto_line_input.pop();
+            cx.notify();
+            return;
+        }
+        if let Some(ch) = &event.keystroke.key_char {
+            for c in ch.chars() {
+                if c.is_ascii_digit() {
+                    self.goto_line_input.push(c);
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    fn insert_datetime_at_cursor(&mut self, cx: &mut Context<Self>) {
+        let dt = current_local_datetime_string();
+        if let Some(tab) = self.tabs.get(self.active_tab) {
+            if let TabBody::Text(ed) = &tab.body {
+                ed.update(cx, |ed, cx| {
+                    ed.doc.insert_text(&dt);
+                    ed.ensure_cursor_visible();
+                    cx.notify();
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    fn trigger_print_active(&mut self, cx: &mut Context<Self>) {
+        if self.active_wants_preview() {
+            if let Some(host) = &self.preview_host {
+                host.eval_js("window.print();");
+                return;
+            }
+        }
+        self.status_notice = Some("提示：请先切换到「预览」或「富文本」模式后按 Ctrl+P 打印/导出 PDF".to_string());
+        cx.notify();
+    }
+
+    fn close_other_tabs(&mut self, keep_idx: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.tab_context_menu = None;
+        if keep_idx >= self.tabs.len() {
+            return;
+        }
+        let mut to_close: Vec<usize> = (0..self.tabs.len()).filter(|&i| i != keep_idx).collect();
+        to_close.reverse();
+        for idx in to_close {
+            let is_dirty = matches!(&self.tabs[idx].body, TabBody::Text(ed) if ed.read(cx).doc.dirty);
+            if !is_dirty {
+                self.force_close_tab(idx, window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn close_tabs_to_right(&mut self, from_idx: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.tab_context_menu = None;
+        let mut idx = self.tabs.len();
+        while idx > from_idx + 1 {
+            idx -= 1;
+            let is_dirty = matches!(&self.tabs[idx].body, TabBody::Text(ed) if ed.read(cx).doc.dirty);
+            if !is_dirty {
+                self.force_close_tab(idx, window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn reveal_tab_in_explorer(&mut self, idx: usize, cx: &mut Context<Self>) {
+        self.tab_context_menu = None;
+        if let Some(path) = self.tabs.get(idx).and_then(|t| t.path.as_ref()) {
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                let _ = std::process::Command::new("explorer.exe")
+                    .arg(format!("/select,{}", path.to_string_lossy()))
+                    .creation_flags(0x08000000)
+                    .spawn();
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = path;
+            }
+        }
+        cx.notify();
+    }
+
+    fn render_goto_line_modal(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if !self.show_goto_line {
+            return None;
+        }
+        let p = self.palette;
+        let display = if self.goto_line_input.is_empty() {
+            "输入行号后按 Enter 跳转...".to_string()
+        } else {
+            self.goto_line_input.clone()
+        };
+        Some(
+            div()
+                .id("goto-line-modal")
+                .track_focus(&self.goto_focus_handle)
+                .on_key_down(cx.listener(Self::on_goto_key_down))
+                .absolute()
+                .right_3()
+                .top(px(48.0))
+                .w(px(260.0))
+                .p(px(10.0))
+                .rounded_lg()
+                .bg(p.panel_bg)
+                .border_1()
+                .border_color(p.border)
+                .shadow_lg()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(div().text_xs().text_color(p.muted).child("跳转到指定行 (Ctrl+G)"))
+                        .child(self.toolbar_button("goto-close-btn", "×", cx.listener(
+                            |this, _, window, cx| {
+                                this.show_goto_line = false;
+                                this.focus_active_editor(window, cx);
+                                cx.notify();
+                            },
+                        ))),
+                )
+                .child(
+                    div()
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .bg(p.bg)
+                        .border_1()
+                        .border_color(p.accent)
+                        .text_xs()
+                        .text_color(if self.goto_line_input.is_empty() {
+                            p.muted
+                        } else {
+                            p.fg
+                        })
+                        .child(display),
+                ),
+        )
+    }
+
+    fn render_editor_context_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let pos = self.editor_context_menu_pos?;
+        let p = self.palette;
+        let item = |id: &'static str,
+                    label: &'static str,
+                    handler: Box<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>| {
+            div()
+                .id(id)
+                .px_3()
+                .py_1()
+                .rounded_sm()
+                .text_xs()
+                .text_color(p.fg)
+                .cursor_pointer()
+                .hover(move |s| s.bg(p.tab_hover_bg))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.editor_context_menu_pos = None;
+                    handler(this, window, cx);
+                    cx.notify();
+                }))
+                .child(label)
+        };
+        Some(
+            div()
+                .absolute()
+                .left(pos.x)
+                .top(pos.y)
+                .w(px(150.0))
+                .p_1()
+                .rounded_md()
+                .bg(p.panel_bg)
+                .border_1()
+                .border_color(p.border)
+                .shadow_lg()
+                .flex()
+                .flex_col()
+                .child(item("ctx-cut", "剪切  Ctrl+X", Box::new(|this, _, cx| {
+                    if let Some(TabBody::Text(ed)) = this.tabs.get(this.active_tab).map(|t| &t.body) {
+                        ed.update(cx, |ed, cx| ed.action_cut(cx));
+                    }
+                })))
+                .child(item("ctx-copy", "复制  Ctrl+C", Box::new(|this, _, cx| {
+                    if let Some(TabBody::Text(ed)) = this.tabs.get(this.active_tab).map(|t| &t.body) {
+                        ed.update(cx, |ed, cx| ed.action_copy(cx));
+                    }
+                })))
+                .child(item("ctx-paste", "粘贴  Ctrl+V", Box::new(|this, _, cx| {
+                    if let Some(TabBody::Text(ed)) = this.tabs.get(this.active_tab).map(|t| &t.body) {
+                        ed.update(cx, |ed, cx| ed.action_paste(cx));
+                    }
+                })))
+                .child(item("ctx-select-all", "全选  Ctrl+A", Box::new(|this, _, cx| {
+                    if let Some(TabBody::Text(ed)) = this.tabs.get(this.active_tab).map(|t| &t.body) {
+                        ed.update(cx, |ed, cx| ed.action_select_all(cx));
+                    }
+                })))
+                .child(item("ctx-undo", "撤销  Ctrl+Z", Box::new(|this, _, cx| {
+                    if let Some(TabBody::Text(ed)) = this.tabs.get(this.active_tab).map(|t| &t.body) {
+                        ed.update(cx, |ed, cx| ed.action_undo(cx));
+                    }
+                })))
+                .child(item("ctx-redo", "重做  Ctrl+Y", Box::new(|this, _, cx| {
+                    if let Some(TabBody::Text(ed)) = this.tabs.get(this.active_tab).map(|t| &t.body) {
+                        ed.update(cx, |ed, cx| ed.action_redo(cx));
+                    }
+                })))
+                .child(item("ctx-datetime", "插入时间  F5", Box::new(|this, _, cx| {
+                    this.insert_datetime_at_cursor(cx);
+                }))),
+        )
+    }
+
+    fn render_tab_context_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (idx, pos) = self.tab_context_menu?;
+        let p = self.palette;
+        let has_path = self.tabs.get(idx).and_then(|t| t.path.as_ref()).is_some();
+        let item = |id: &'static str,
+                    label: &'static str,
+                    handler: Box<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>| {
+            div()
+                .id(id)
+                .px_3()
+                .py_1()
+                .rounded_sm()
+                .text_xs()
+                .text_color(p.fg)
+                .cursor_pointer()
+                .hover(move |s| s.bg(p.tab_hover_bg))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.tab_context_menu = None;
+                    handler(this, window, cx);
+                    cx.notify();
+                }))
+                .child(label)
+        };
+        Some(
+            div()
+                .absolute()
+                .left(pos.x)
+                .top(pos.y)
+                .w(px(170.0))
+                .p_1()
+                .rounded_md()
+                .bg(p.panel_bg)
+                .border_1()
+                .border_color(p.border)
+                .shadow_lg()
+                .flex()
+                .flex_col()
+                .child(item("tab-ctx-close", "关闭当前标签", Box::new(move |this, w, cx| {
+                    this.close_tab(idx, w, cx);
+                })))
+                .child(item("tab-ctx-others", "关闭其他标签", Box::new(move |this, w, cx| {
+                    this.close_other_tabs(idx, w, cx);
+                })))
+                .child(item("tab-ctx-right", "关闭右侧标签", Box::new(move |this, w, cx| {
+                    this.close_tabs_to_right(idx, w, cx);
+                })))
+                .when(has_path, |menu| {
+                    menu.child(item("tab-ctx-copypath", "复制文件路径", Box::new(move |this, _, cx| {
+                        if let Some(path) = this.tabs.get(idx).and_then(|t| t.path.as_ref()) {
+                            cx.write_to_clipboard(ClipboardItem::new_string(
+                                path.to_string_lossy().into_owned(),
+                            ));
+                            this.status_notice = Some("已复制文件路径".to_string());
+                        }
+                    })))
+                    .child(item("tab-ctx-reveal", "打开所在文件夹", Box::new(move |this, _, cx| {
+                        this.reveal_tab_in_explorer(idx, cx);
+                    })))
+                }),
+        )
+    }
+
     fn render_close_confirm_modal(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let idx = self.pending_close_tab_idx?;
         let tab = self.tabs.get(idx)?;
@@ -3786,6 +4205,22 @@ impl Render for StxtApp {
             .on_action(cx.listener(|this, _: &AppReplace, window, cx| {
                 this.open_find_bar(true, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &AppGotoLine, window, cx| {
+                this.open_goto_line(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &AppInsertDateTime, _, cx| {
+                this.insert_datetime_at_cursor(cx);
+            }))
+            .on_action(cx.listener(|this, _: &AppPrint, _, cx| {
+                this.trigger_print_active(cx);
+            }))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                if this.editor_context_menu_pos.is_some() || this.tab_context_menu.is_some() {
+                    this.editor_context_menu_pos = None;
+                    this.tab_context_menu = None;
+                    cx.notify();
+                }
+            }))
             .child(self.render_top_action_bar(cx))
             .child(self.render_tab_bar(cx))
             .children(self.render_external_change_banner(cx))
@@ -3795,6 +4230,9 @@ impl Render for StxtApp {
             .children(self.render_encoding_popover(cx))
             .children(self.render_settings_popover(cx))
             .children(self.render_find_replace_bar(cx))
+            .children(self.render_goto_line_modal(cx))
+            .children(self.render_editor_context_menu(cx))
+            .children(self.render_tab_context_menu(cx))
             .children(self.render_close_confirm_modal(cx))
     }
 }

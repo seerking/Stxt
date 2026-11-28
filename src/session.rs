@@ -33,6 +33,12 @@ pub struct AppConfig {
     pub custom_font_paths: Vec<PathBuf>,
     pub font_size: f32,
     pub auto_save_secs: u64,
+    #[serde(default = "default_word_wrap")]
+    pub word_wrap: bool,
+}
+
+fn default_word_wrap() -> bool {
+    true
 }
 
 impl Default for AppConfig {
@@ -43,6 +49,7 @@ impl Default for AppConfig {
             custom_font_paths: Vec::new(),
             font_size: 15.0,
             auto_save_secs: 5,
+            word_wrap: true,
         }
     }
 }

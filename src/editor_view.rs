@@ -73,6 +73,7 @@ pub fn register_editor_keybindings(cx: &mut App) {
 pub enum EditorEvent {
     ContentChanged,
     CursorChanged,
+    ContextMenu(Point<Pixels>),
 }
 
 struct CachedVisibleLine {
@@ -252,19 +253,19 @@ impl EditorView {
         self.emit_cursor_changed(cx);
     }
 
-    fn on_select_all(&mut self, _: &EditorSelectAll, _: &mut Window, cx: &mut Context<Self>) {
+    pub fn action_select_all(&mut self, cx: &mut Context<Self>) {
         self.doc.select_all();
         self.emit_cursor_changed(cx);
     }
 
-    fn on_copy(&mut self, _: &EditorCopy, _: &mut Window, cx: &mut Context<Self>) {
+    pub fn action_copy(&mut self, cx: &mut Context<Self>) {
         let selected = self.doc.selected_text();
         if !selected.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(selected));
         }
     }
 
-    fn on_cut(&mut self, _: &EditorCut, _: &mut Window, cx: &mut Context<Self>) {
+    pub fn action_cut(&mut self, cx: &mut Context<Self>) {
         let selected = self.doc.selected_text();
         if !selected.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(selected));
@@ -273,23 +274,47 @@ impl EditorView {
         }
     }
 
-    fn on_paste(&mut self, _: &EditorPaste, _: &mut Window, cx: &mut Context<Self>) {
+    pub fn action_paste(&mut self, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             self.doc.insert_text(&text);
             self.emit_content_changed(cx);
         }
     }
 
-    fn on_undo(&mut self, _: &EditorUndo, _: &mut Window, cx: &mut Context<Self>) {
+    pub fn action_undo(&mut self, cx: &mut Context<Self>) {
         if self.doc.undo() {
             self.emit_content_changed(cx);
         }
     }
 
-    fn on_redo(&mut self, _: &EditorRedo, _: &mut Window, cx: &mut Context<Self>) {
+    pub fn action_redo(&mut self, cx: &mut Context<Self>) {
         if self.doc.redo() {
             self.emit_content_changed(cx);
         }
+    }
+
+    fn on_select_all(&mut self, _: &EditorSelectAll, _: &mut Window, cx: &mut Context<Self>) {
+        self.action_select_all(cx);
+    }
+
+    fn on_copy(&mut self, _: &EditorCopy, _: &mut Window, cx: &mut Context<Self>) {
+        self.action_copy(cx);
+    }
+
+    fn on_cut(&mut self, _: &EditorCut, _: &mut Window, cx: &mut Context<Self>) {
+        self.action_cut(cx);
+    }
+
+    fn on_paste(&mut self, _: &EditorPaste, _: &mut Window, cx: &mut Context<Self>) {
+        self.action_paste(cx);
+    }
+
+    fn on_undo(&mut self, _: &EditorUndo, _: &mut Window, cx: &mut Context<Self>) {
+        self.action_undo(cx);
+    }
+
+    fn on_redo(&mut self, _: &EditorRedo, _: &mut Window, cx: &mut Context<Self>) {
+        self.action_redo(cx);
     }
 
     fn char_index_for_mouse_position(&self, pos: Point<Pixels>) -> usize {
@@ -329,6 +354,21 @@ impl EditorView {
         let idx = self.char_index_for_mouse_position(event.position);
         self.doc.set_cursor(idx, event.modifiers.shift);
         self.emit_cursor_changed(cx);
+    }
+
+    fn on_right_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus_handle);
+        if !self.doc.has_selection() {
+            let idx = self.char_index_for_mouse_position(event.position);
+            self.doc.set_cursor(idx, false);
+        }
+        cx.emit(EditorEvent::ContextMenu(event.position));
+        cx.notify();
     }
 
     fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
@@ -924,6 +964,7 @@ impl Render for EditorView {
             .on_action(cx.listener(Self::on_undo))
             .on_action(cx.listener(Self::on_redo))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
