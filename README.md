@@ -2,6 +2,32 @@
 
 基于 **Rust + GPUI 0.2.2**（GPU 硬件加速 UI + Windows DirectWrite）打造的桌面端轻量编辑器与多格式查看器。
 
+当前版本：**v0.6.5**（Windows 10/11 x64）。项目处于早期阶段，欢迎通过 [Issues](https://github.com/seerking/Stxt/issues) 反馈问题。
+
+## 下载与安装
+
+1. 打开 [Releases](https://github.com/seerking/Stxt/releases/latest)，下载 `Stxt-win64-vX.Y.Z.zip`。
+2. 解压后得到 `Stxt.exe` 与 `Stxt-pdf-worker.exe`，**两者放在同一目录**即可使用，无需安装。
+3. 若同目录或 `PATH` 中存在 `mutool.exe`，PDF 渲染会自动优先使用 MuPDF 引擎，否则使用内置的纯 Rust `hayro` 引擎。
+
+**系统要求**
+
+- Windows 10/11 x64。
+- Markdown/HTML 预览依赖 **WebView2 Runtime**（Windows 11 自带；部分 Windows 10 机器需自行安装）。
+- 图片与文本编辑、PDF 查看不依赖浏览器运行时。
+
+**关于 SmartScreen 与文件校验**
+
+当前发布包尚未进行 Authenticode 代码签名，首次运行时 Windows 可能提示“已保护你的电脑”。可点击“更多信息 → 仍要运行”，或先按下面的方式校验下载文件：
+
+```powershell
+# 将文件与官方 SHA256SUMS.txt 放在同一目录后执行
+Get-FileHash .\Stxt-win64-v0.6.5.zip -Algorithm SHA256
+Get-Content .\SHA256SUMS.txt
+```
+
+哈希一致再运行；应用内自动更新也会强制校验 `SHA256SUMS.txt`，校验失败会中止更新。
+
 ## 核心特性
 
 - **极速秒开**：无启动画面、无登录、无后台常驻、无 LSP / 插件膨胀；WebView2 与独立 PDF 子进程均采用懒加载机制。
@@ -11,12 +37,12 @@
 - **图片与独立进程 PDF 查看**：
   - 图片（PNG/JPG/GIF/WebP/BMP）：GPUI 原生 GPU 渲染，支持适应窗口、1:1、缩放、左右旋转 90°。
   - PDF：由独立隔离的 `Stxt-pdf-worker.exe` 子进程负责解析与光栅化（优先调用 MuPDF `mutool`，内置纯 Rust `hayro` 引擎兜底），配合 LRU 页面缓存与前后页预取，界面线程永不阻塞。
-- **Windows 系统集成**：单实例运行、拖放打开文件、一键安装/移除当前用户右键菜单“用Stxt 打开”与轻量格式关联（显式跳过 `.doc/.docx/.xls/.xlsx/.ppt/.pptx`，保留给 WPS 处理）。
+- **Windows 系统集成**：单实例运行、拖放打开文件、一键安装/移除当前用户右键菜单“用 Stxt 打开”与轻量格式关联（显式跳过 `.doc/.docx/.xls/.xlsx/.ppt/.pptx`，保留给 WPS 处理）。
 - **主题与字体**：支持跟随系统 / 浅色 / 深色三态切换，内置常用中文字体并支持导入外部 `.ttf/.otf/.ttc` 字体文件并持久化。
 
-## 编译与运行
+## 从源码构建
 
-构建缓存通过 [.cargo/config.toml](.cargo/config.toml) 指向本地盘 `D:/cargo-target/Stxt`，避免同步盘产生巨量临时构建产物。
+需要 Rust stable 工具链与 MSVC 构建环境（Visual Studio Build Tools，含 Windows SDK）。
 
 ```powershell
 # 运行单元测试
@@ -26,12 +52,30 @@ cargo test --workspace
 cargo build --release --workspace
 ```
 
-生成产物位于 `D:\cargo-target\Stxt\release\`：
+产物位于 Cargo 默认的 `target\release\`（也可通过 `CARGO_TARGET_DIR` 环境变量指定）：
+
 - `Stxt.exe`（主程序）
-- `Stxt-pdf-worker.exe`（独立 PDF 渲染子进程，需与主程序位于同一目录；若同目录或 `PATH` 中存在 `mutool.exe`，会自动优先使用 MuPDF 引擎）
+- `Stxt-pdf-worker.exe`（独立 PDF 渲染子进程，需与主程序位于同一目录）
+
+仓库不再提交机器相关的 `.cargo/config.toml`。如果希望把构建缓存放到其他磁盘、避免同步盘产生大量临时文件，请在本机创建该文件（已被 `.gitignore` 忽略）：
+
+```toml
+[build]
+target-dir = "D:/cargo-target/Stxt"
+```
 
 ## 数据持久化路径
 
 - 配置文件（主题/字体/字号）：`%APPDATA%\Stxt\config.json`
 - 会话恢复（标签/光标/滚动/窗口位置）：`%APPDATA%\Stxt\session.json`
 - 崩溃恢复草稿：`%APPDATA%\Stxt\drafts\`
+
+## 安全与更新
+
+- 应用内更新仅下载 GitHub Release 中的便携 ZIP，并用同版本的 `SHA256SUMS.txt` 校验；哈希不匹配会立即中止。
+- 更新脚本会在当前进程退出后替换 `Stxt.exe` / `Stxt-pdf-worker.exe` 并自动重启。
+- 代码签名尚未启用（需要维护者配置证书 secrets），因此暂不提供签名校验链。
+
+## 许可证
+
+[MIT](LICENSE)

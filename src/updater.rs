@@ -1,5 +1,6 @@
 use anyhow::{anyhow, Context, Result};
 use serde::Deserialize;
+use std::path::Path;
 use std::process::Command;
 
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -75,6 +76,26 @@ pub fn parse_sha256_for_asset(sums_text: &str, asset_name: &str) -> Option<Strin
     None
 }
 
+/// Release tag 只允许字母、数字、`.`、`-`、`_`、`+`，且长度受限。
+///
+/// tag 会被拼进临时目录名、镜像下载 URL 和更新脚本，必须在进入这些路径前校验，
+/// 避免 `../`、空格、引号等字符造成路径穿越或命令拼接问题。
+pub fn is_safe_release_tag(tag: &str) -> bool {
+    const MAX_TAG_LEN: usize = 64;
+    !tag.is_empty()
+        && tag.len() <= MAX_TAG_LEN
+        && !tag.starts_with('.')
+        && tag
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'+'))
+}
+
+/// 把路径写入 `.cmd` 脚本前转义 `%`，否则 cmd.exe 会把它当成环境变量展开。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn escape_batch_path(path: &Path) -> String {
+    path.to_string_lossy().replace('%', "%%")
+}
+
 /// 在后台线程中检查 GitHub 最新 Release（零额外 HTTP 库，复用 Windows 内置 curl.exe）
 pub fn check_latest_release() -> Result<ReleaseInfo> {
     let mut cmd = Command::new(if cfg!(windows) { "curl.exe" } else { "curl" });
@@ -130,6 +151,10 @@ pub fn download_and_apply_update(
     tag: &str,
 ) -> Result<()> {
     use std::os::windows::process::CommandExt;
+
+    if !is_safe_release_tag(tag) {
+        return Err(anyhow!("版本号 {tag:?} 含非法字符，已取消自动更新"));
+    }
 
     let sums_url = sha256sums_url.ok_or_else(|| {
         anyhow!("该版本未提供 SHA256SUMS.txt 校验文件，已取消自动更新，请前往 Releases 页面手动下载")
@@ -236,6 +261,9 @@ pub fn download_and_apply_update(
 
     let script_path = temp_root.join("apply_update.cmd");
     let pid = std::process::id();
+    let src_dir = escape_batch_path(&extract_dir);
+    let dst_dir = escape_batch_path(install_dir);
+    let tmp_dir = escape_batch_path(&temp_root);
     let script = format!(
         "@echo off\r\n\
          chcp 65001 >nul\r\n\
@@ -250,9 +278,9 @@ pub fn download_and_apply_update(
          start \"\" \"{dst}\\Stxt.exe\"\r\n\
          rmdir /S /Q \"{tmp}\" >nul 2>&1\r\n",
         pid = pid,
-        src = extract_dir.to_string_lossy(),
-        dst = install_dir.to_string_lossy(),
-        tmp = temp_root.to_string_lossy(),
+        src = src_dir,
+        dst = dst_dir,
+        tmp = tmp_dir,
     );
     std::fs::write(&script_path, script.as_bytes())?;
 
@@ -269,8 +297,11 @@ pub fn download_and_apply_update(
 pub fn download_and_apply_update(
     _zip_url: &str,
     _sha256sums_url: Option<&str>,
-    _tag: &str,
+    tag: &str,
 ) -> Result<()> {
+    if !is_safe_release_tag(tag) {
+        return Err(anyhow!("版本号 {tag:?} 含非法字符，已取消自动更新"));
+    }
     Err(anyhow!("在线原地替换升级仅支持 Windows 平台"))
 }
 
@@ -313,5 +344,31 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  Stxt-win64-v0.
             Some("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
         );
         assert_eq!(parse_sha256_for_asset(sums, "missing.zip"), None);
+    }
+
+    #[test]
+    fn test_is_safe_release_tag() {
+        assert!(is_safe_release_tag("v0.6.4"));
+        assert!(is_safe_release_tag("0.6.4-rc.1"));
+        assert!(is_safe_release_tag("v0.6.4+build_1"));
+
+        assert!(!is_safe_release_tag(""));
+        assert!(!is_safe_release_tag(".hidden"));
+        assert!(!is_safe_release_tag("v0.6.4/../../etc"));
+        assert!(!is_safe_release_tag("v0.6.4 beta"));
+        assert!(!is_safe_release_tag("v0.6.4;rm -rf"));
+        assert!(!is_safe_release_tag(&"a".repeat(65)));
+    }
+
+    #[test]
+    fn test_escape_batch_path_escapes_percent() {
+        assert_eq!(
+            escape_batch_path(Path::new(r"C:\100%\Stxt")),
+            r"C:\100%%\Stxt"
+        );
+        assert_eq!(
+            escape_batch_path(Path::new(r"C:\Stxt")),
+            r"C:\Stxt"
+        );
     }
 }

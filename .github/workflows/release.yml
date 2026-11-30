@@ -7,12 +7,17 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.6.4)'
+        description: 'Release tag (e.g. v0.6.5)。留空则使用当前 ref，且必须与 Cargo.toml 版本一致'
         required: false
-        default: 'v0.6.4'
+        default: ''
 
 permissions:
   contents: write
+
+# 同一版本不要并发发版；不同版本互不阻塞
+concurrency:
+  group: stxt-release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 env:
   CARGO_TARGET_DIR: ${{ github.workspace }}/target
@@ -24,9 +29,58 @@ env:
 jobs:
   build-windows:
     runs-on: windows-latest
+    timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # 需要完整 tag 列表，workflow_dispatch 时才能检出指定版本
+          fetch-depth: 0
+
+      - name: Checkout requested tag (workflow_dispatch)
+        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '' }}
+        shell: pwsh
+        env:
+          REQUESTED_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          $tag = $env:REQUESTED_TAG.Trim()
+          if (git rev-parse -q --verify "refs/tags/$tag") {
+            git checkout --detach "refs/tags/$tag"
+            if ($LASTEXITCODE -ne 0) { throw "failed to checkout tag $tag" }
+            Write-Host "checked out tag $tag"
+          } else {
+            # tag 尚不存在时保持当前 ref，由 action-gh-release 在发布时创建
+            Write-Host "tag '$tag' does not exist yet; building current ref"
+          }
+
+      - name: Resolve and validate version
+        id: version
+        shell: pwsh
+        env:
+          REQUESTED_TAG: ${{ github.event.inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $tag = $env:REQUESTED_TAG
+          if ([string]::IsNullOrWhiteSpace($tag)) {
+            $tag = $env:REF_NAME
+          }
+          $tag = $tag.Trim()
+          if ($tag -notmatch '^v\d+\.\d+\.\d+([-+][0-9A-Za-z._-]+)?$') {
+            throw "Invalid release tag '$tag': expected vMAJOR.MINOR.PATCH. For workflow_dispatch, pass the tag input or run from a tag ref."
+          }
+          $cargoVersion = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' |
+            Select-Object -First 1).Matches[0].Groups[1].Value
+          if ($tag -ne "v$cargoVersion") {
+            throw "Tag '$tag' does not match Cargo.toml version 'v$cargoVersion'. Bump Cargo.toml before releasing."
+          }
+          $workerVersion = (Select-String -Path pdf-worker/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' |
+            Select-Object -First 1).Matches[0].Groups[1].Value
+          if ($workerVersion -ne $cargoVersion) {
+            throw "pdf-worker version '$workerVersion' does not match Cargo.toml '$cargoVersion'. Keep them in sync."
+          }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$cargoVersion" >> $env:GITHUB_OUTPUT
+          Write-Host "Releasing $tag (Cargo.toml $cargoVersion)"
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -40,10 +94,10 @@ jobs:
           cache-on-failure: true
 
       - name: Run unit tests (release profile to reuse dependency cache)
-        run: cargo test --workspace --release
+        run: cargo test --workspace --release --locked
 
       - name: Build release binaries
-        run: cargo build --release --workspace
+        run: cargo build --release --workspace --locked
 
       - name: Sign Windows binaries (if certificate secret is configured)
         shell: pwsh
@@ -79,8 +133,7 @@ jobs:
       - name: Package portable ZIP
         shell: pwsh
         run: |
-          $tag = "${{ github.event.inputs.tag }}"
-          if (-not $tag) { $tag = "${{ github.ref_name }}" }
+          $tag = "${{ steps.version.outputs.tag }}"
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item target/release/Stxt.exe dist/
           Copy-Item target/release/Stxt-pdf-worker.exe dist/
@@ -94,10 +147,20 @@ jobs:
           }
           Set-Content -Path "dist/SHA256SUMS.txt" -Value $sumLines -Encoding ascii
 
+          # 打包后立即按清单复验，避免发布出去的文件与 SHA256SUMS.txt 不一致
+          foreach ($line in $sumLines) {
+            if ($line -notmatch '^([0-9a-f]{64})\s+(.+)$') { throw "invalid checksum line: $line" }
+            $expected = $Matches[1]
+            $name = $Matches[2]
+            $actual = (Get-FileHash -LiteralPath "dist/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actual -ne $expected) { throw "checksum mismatch for $name" }
+          }
+
       - name: Release to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event.inputs.tag || github.ref_name }}
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: ${{ steps.version.outputs.tag }}
           files: |
             dist/Stxt-win64-*.zip
             dist/SHA256SUMS.txt

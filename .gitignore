@@ -1,5 +1,7 @@
 /target/
 /pdf-worker/target/
+# 本机 cargo 配置（如自定义 target-dir），不要提交
+/.cargo/config.toml
 **/*.rs.bk
 *.exe
 *.pdb
