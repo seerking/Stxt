@@ -58,6 +58,8 @@ actions!(
         AppNavForward,
         AppNextTab,
         AppPrevTab,
+        AppPdfPrevPage,
+        AppPdfNextPage,
     ]
 );
 
@@ -80,6 +82,8 @@ pub fn register_app_keybindings(cx: &mut App) {
         KeyBinding::new("alt-right", AppNavForward, None),
         KeyBinding::new("ctrl-tab", AppNextTab, None),
         KeyBinding::new("ctrl-shift-tab", AppPrevTab, None),
+        KeyBinding::new("pageup", AppPdfPrevPage, None),
+        KeyBinding::new("pagedown", AppPdfNextPage, None),
     ]);
 }
 
@@ -4201,18 +4205,32 @@ impl StxtApp {
         }
         if key == "enter" {
             if let Ok(line_num) = self.goto_line_input.trim().parse::<usize>() {
-                self.record_nav_point(cx);
-                if let Some(tab) = self.tabs.get(self.active_tab) {
-                    if let TabBody::Text(ed) = &tab.body {
-                        ed.update(cx, |ed, cx| {
-                            let target = line_num
-                                .saturating_sub(1)
-                                .min(ed.doc.len_lines().saturating_sub(1));
-                            let ch = ed.doc.rope.line_to_char(target);
-                            ed.doc.set_cursor(ch, false);
-                            ed.ensure_cursor_visible();
-                            cx.notify();
+                if matches!(
+                    self.tabs.get(self.active_tab).map(|t| &t.body),
+                    Some(TabBody::Pdf(_))
+                ) {
+                    if let Some(TabBody::Pdf(pv)) =
+                        self.tabs.get(self.active_tab).map(|t| &t.body)
+                    {
+                        let pv = pv.clone();
+                        pv.update(cx, |pv, cx| {
+                            pv.goto_page(line_num.saturating_sub(1), cx);
                         });
+                    }
+                } else {
+                    self.record_nav_point(cx);
+                    if let Some(tab) = self.tabs.get(self.active_tab) {
+                        if let TabBody::Text(ed) = &tab.body {
+                            ed.update(cx, |ed, cx| {
+                                let target = line_num
+                                    .saturating_sub(1)
+                                    .min(ed.doc.len_lines().saturating_sub(1));
+                                let ch = ed.doc.rope.line_to_char(target);
+                                ed.doc.set_cursor(ch, false);
+                                ed.ensure_cursor_visible();
+                                cx.notify();
+                            });
+                        }
                     }
                 }
             }
@@ -4349,8 +4367,16 @@ impl StxtApp {
             return None;
         }
         let p = self.palette;
+        let is_pdf = matches!(
+            self.tabs.get(self.active_tab).map(|t| &t.body),
+            Some(TabBody::Pdf(_))
+        );
         let display = if self.goto_line_input.is_empty() {
-            "输入行号后按 Enter 跳转...".to_string()
+            if is_pdf {
+                "输入页码后按 Enter 跳转...".to_string()
+            } else {
+                "输入行号后按 Enter 跳转...".to_string()
+            }
         } else {
             self.goto_line_input.clone()
         };
@@ -4377,7 +4403,11 @@ impl StxtApp {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .child(div().text_xs().text_color(p.muted).child("跳转到指定行 (Ctrl+G)"))
+                        .child(div().text_xs().text_color(p.muted).child(if is_pdf {
+                            "跳转到指定页 (Ctrl+G)"
+                        } else {
+                            "跳转到指定行 (Ctrl+G)"
+                        }))
                         .child(self.toolbar_button("goto-close-btn", "×", cx.listener(
                             |this, _, window, cx| {
                                 this.show_goto_line = false;
@@ -4842,6 +4872,24 @@ impl Render for StxtApp {
             }))
             .on_action(cx.listener(|this, _: &AppPrevTab, window, cx| {
                 this.switch_tab_relative(-1, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &AppPdfPrevPage, _, cx| {
+                if let Some(TabBody::Pdf(pv)) =
+                    this.tabs.get(this.active_tab).map(|t| &t.body)
+                {
+                    let pv = pv.clone();
+                    let page = pv.read(cx).current_page.saturating_sub(1);
+                    pv.update(cx, |pv, cx| pv.goto_page(page, cx));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &AppPdfNextPage, _, cx| {
+                if let Some(TabBody::Pdf(pv)) =
+                    this.tabs.get(this.active_tab).map(|t| &t.body)
+                {
+                    let pv = pv.clone();
+                    let page = pv.read(cx).current_page.saturating_add(1);
+                    pv.update(cx, |pv, cx| pv.goto_page(page, cx));
+                }
             }))
             .on_action(cx.listener(|this, _: &AppZoomIn, window, cx| {
                 this.adjust_font_size(Some(1.5), window, cx);

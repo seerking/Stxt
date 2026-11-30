@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.6.5)。留空则使用当前 ref，且必须与 Cargo.toml 版本一致'
+        description: 'Release tag (e.g. v0.6.6)。留空则使用当前 ref，且必须与 Cargo.toml 版本一致'
         required: false
         default: ''
 
@@ -161,11 +161,11 @@ jobs:
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: ${{ steps.version.outputs.tag }}
+          # 只发布完整 ZIP：PDF 需要 Stxt.exe 与 Stxt-pdf-worker.exe 同在，
+          # 单独发布 Stxt.exe 会让用户下载后无法查看 PDF。
           files: |
             dist/Stxt-win64-*.zip
             dist/SHA256SUMS.txt
-            target/release/Stxt.exe
-            target/release/Stxt-pdf-worker.exe
           generate_release_notes: true
 
       # 下载镜像 dl.0910.men（腾讯云首尔 30Mbps）：先传镜像保证大带宽直出，再传源站

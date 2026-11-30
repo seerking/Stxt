@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "Stxt"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "anyhow",
  "chardetng",
@@ -26,7 +26,7 @@ dependencies = [
 
 [[package]]
 name = "Stxt-pdf-worker"
-version = "0.6.5"
+version = "0.6.6"
 dependencies = [
  "hayro",
  "image",
