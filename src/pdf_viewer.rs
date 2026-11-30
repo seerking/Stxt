@@ -13,7 +13,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{mpsc, Arc};
-use stxt_pdf_editor::{PdfEngine, RenderOptions};
+use stxt_pdf_editor::RenderOptions;
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
