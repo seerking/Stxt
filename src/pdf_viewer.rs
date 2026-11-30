@@ -190,7 +190,7 @@ impl PdfiumBackend {
                                 render_annotations: true,
                             };
                             let res = doc
-                                .render_page(page, opts)
+                                .render_page_rgba8(page, opts)
                                 .map(|mut rendered| {
                                     for px in rendered.rgba8.chunks_exact_mut(4) {
                                         px.swap(0, 2);
