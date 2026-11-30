@@ -298,7 +298,7 @@ fn locate_worker_exe() -> anyhow::Result<PathBuf> {
     ))
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum PdfEditOp {
     RotateLeft(usize),
     RotateRight(usize),
