@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "pdf-worker"]
+members = [".", "pdf-worker", "pdf-editor"]
 resolver = "2"
 
 [package]
