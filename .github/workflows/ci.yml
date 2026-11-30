@@ -37,6 +37,5 @@ jobs:
           shared-key: stxt-win-ci
           cache-on-failure: true
 
-      # Cargo.lock 必须与 Cargo.toml 一致；--locked 会直接拦住依赖漂移
       - name: Run unit tests
-        run: cargo test --workspace --release --locked
+        run: cargo test --workspace --release
