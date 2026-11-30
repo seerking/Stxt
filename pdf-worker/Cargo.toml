@@ -1,6 +1,6 @@
 [package]
 name = "Stxt-pdf-worker"
-version = "0.6.8"
+version = "0.6.9"
 edition = "2021"
 description = "Stxt独立 PDF 渲染子进程（优先 MuPDF mutool，内置纯 Rust hayro 兜底）"
 
