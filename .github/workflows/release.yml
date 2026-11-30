@@ -94,10 +94,10 @@ jobs:
           cache-on-failure: true
 
       - name: Run unit tests (release profile to reuse dependency cache)
-        run: cargo test --workspace --release --locked
+        run: cargo test --workspace --release
 
       - name: Build release binaries
-        run: cargo build --release --workspace --locked
+        run: cargo build --release --workspace
 
       - name: Sign Windows binaries (if certificate secret is configured)
         shell: pwsh
