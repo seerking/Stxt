@@ -12,7 +12,8 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
+use stxt_pdf_editor::{PdfEngine, RenderOptions};
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -122,6 +123,151 @@ impl Drop for PdfWorkerClient {
         let _ = self.stdin.write_all(b"\n");
         let _ = self.stdin.flush();
         let _ = self.child.kill();
+    }
+}
+
+enum PdfiumCmd {
+    Render {
+        page: usize,
+        scale: f32,
+        reply: mpsc::Sender<anyhow::Result<(u32, u32, Vec<u8>)>>,
+    },
+    Quit,
+}
+
+struct PdfiumBackend {
+    tx: mpsc::Sender<PdfiumCmd>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl PdfiumBackend {
+    fn open(path: &PathBuf) -> anyhow::Result<(Self, OpenResp)> {
+        let path_clone = path.clone();
+        let (init_tx, init_rx) = mpsc::channel::<anyhow::Result<OpenResp>>();
+        let (cmd_tx, cmd_rx) = mpsc::channel::<PdfiumCmd>();
+
+        let handle = std::thread::Builder::new()
+            .name("stxt-pdfium".to_string())
+            .spawn(move || {
+                let engine = match PdfEngine::new() {
+                    Ok(e) => e,
+                    Err(e) => {
+                        let _ = init_tx.send(Err(anyhow::anyhow!("PDFium 初始化失败: {e}")));
+                        return;
+                    }
+                };
+                let doc = match engine.open_file(&path_clone, None) {
+                    Ok(d) => d,
+                    Err(e) => {
+                        let _ = init_tx.send(Err(anyhow::anyhow!("PDFium 打开失败: {e}")));
+                        return;
+                    }
+                };
+                let pages = doc.page_count();
+                let mut sizes = Vec::with_capacity(pages);
+                for i in 0..pages {
+                    if let Ok(sz) = doc.page_size(i) {
+                        sizes.push([sz.width_pt, sz.height_pt]);
+                    } else {
+                        sizes.push([595.0, 842.0]);
+                    }
+                }
+                let _ = init_tx.send(Ok(OpenResp {
+                    ok: true,
+                    pages,
+                    engine: "PDFium".to_string(),
+                    sizes,
+                    error: None,
+                }));
+
+                while let Ok(cmd) = cmd_rx.recv() {
+                    match cmd {
+                        PdfiumCmd::Render { page, scale, reply } => {
+                            let opts = RenderOptions {
+                                dpi: 72.0,
+                                scale,
+                                render_form_data: true,
+                                render_annotations: true,
+                            };
+                            let res = doc
+                                .render_page(page, opts)
+                                .map(|mut rendered| {
+                                    for px in rendered.rgba8.chunks_exact_mut(4) {
+                                        px.swap(0, 2);
+                                    }
+                                    (rendered.width, rendered.height, rendered.rgba8)
+                                })
+                                .map_err(|e| anyhow::anyhow!("PDFium 渲染失败: {e}"));
+                            let _ = reply.send(res);
+                        }
+                        PdfiumCmd::Quit => break,
+                    }
+                }
+            })?;
+
+        let resp = init_rx
+            .recv()
+            .map_err(|_| anyhow::anyhow!("PDFium 后台线程意外退出"))??;
+
+        Ok((
+            Self {
+                tx: cmd_tx,
+                handle: Some(handle),
+            },
+            resp,
+        ))
+    }
+
+    fn render_page(&self, page: usize, scale: f32) -> anyhow::Result<(u32, u32, Vec<u8>)> {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        self.tx
+            .send(PdfiumCmd::Render {
+                page,
+                scale,
+                reply: reply_tx,
+            })
+            .map_err(|_| anyhow::anyhow!("PDFium 后台线程已关闭"))?;
+        reply_rx
+            .recv()
+            .map_err(|_| anyhow::anyhow!("PDFium 渲染响应超时"))?
+    }
+}
+
+impl Drop for PdfiumBackend {
+    fn drop(&mut self) {
+        let _ = self.tx.send(PdfiumCmd::Quit);
+        if let Some(h) = self.handle.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+enum PdfBackend {
+    Pdfium(PdfiumBackend),
+    Worker(PdfWorkerClient),
+}
+
+impl PdfBackend {
+    fn open(path: &PathBuf) -> anyhow::Result<(Self, OpenResp)> {
+        if let Ok((backend, resp)) = PdfiumBackend::open(path) {
+            return Ok((Self::Pdfium(backend), resp));
+        }
+        let mut client = PdfWorkerClient::spawn()?;
+        let resp = client.open(path)?;
+        if !resp.ok {
+            return Err(anyhow::anyhow!(
+                "{}",
+                resp.error.unwrap_or_else(|| "无法打开 PDF".to_string())
+            ));
+        }
+        Ok((Self::Worker(client), resp))
+    }
+
+    fn render_page(&mut self, page: usize, scale: f32) -> anyhow::Result<(u32, u32, Vec<u8>)> {
+        match self {
+            Self::Pdfium(p) => p.render_page(page, scale),
+            Self::Worker(w) => w.render_page(page, scale),
+        }
     }
 }
 
@@ -241,7 +387,7 @@ pub struct PdfViewer {
     edit_status: Option<String>,
     edit_history: Vec<Vec<u8>>,
     edit_redo: Vec<Vec<u8>>,
-    worker: Arc<Mutex<Option<PdfWorkerClient>>>,
+    worker: Arc<Mutex<Option<PdfBackend>>>,
     /// LRU 渲染缓存：(page, scale_percent) -> (RenderImage, width, height)
     page_cache: HashMap<(usize, u32), (Arc<RenderImage>, u32, u32)>,
     cache_order: VecDeque<(usize, u32)>,
@@ -303,15 +449,8 @@ impl PdfViewer {
             let res = cx
                 .background_executor()
                 .spawn(async move {
-                    let mut client = PdfWorkerClient::spawn()?;
-                    let resp = client.open(&path)?;
-                    if !resp.ok {
-                        return Err(anyhow::anyhow!(
-                            "{}",
-                            resp.error.unwrap_or_else(|| "无法打开 PDF".to_string())
-                        ));
-                    }
-                    *worker_arc.lock() = Some(client);
+                    let (backend, resp) = PdfBackend::open(&path)?;
+                    *worker_arc.lock() = Some(backend);
                     anyhow::Ok((resp.pages, resp.engine, resp.sizes))
                 })
                 .await;
