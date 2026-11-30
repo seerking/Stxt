@@ -1,7 +1,7 @@
 use crate::theme::ThemePalette;
 use gpui::{
-    div, img, prelude::*, px, rgb, App, Context, ObjectFit, RenderImage, ScrollDelta,
-    ScrollHandle, ScrollWheelEvent, Window,
+    div, img, prelude::*, px, rgb, App, Context, ObjectFit, PathPromptOptions, RenderImage,
+    ScrollDelta, ScrollHandle, ScrollWheelEvent, Window,
 };
 use stxt_pdf_editor::{PageRotation, PdfEngine};
 use image::{Frame, RgbaImage};
@@ -305,6 +305,7 @@ enum PdfEditOp {
     DeletePage(usize),
     MoveUp(usize),
     MoveDown(usize),
+    MergeFiles(Vec<PathBuf>),
 }
 
 fn ensure_pdf_backup(path: &Path) -> anyhow::Result<()> {
@@ -363,6 +364,19 @@ fn apply_pdf_edit(path: &Path, op: PdfEditOp) -> anyhow::Result<(Vec<u8>, Vec<u8
             if page + 1 < total {
                 doc.move_page(page, page + 1)?;
             }
+        }
+        PdfEditOp::MergeFiles(extra_paths) => {
+            drop(doc);
+            let mut inputs: Vec<&Path> = Vec::with_capacity(1 + extra_paths.len());
+            inputs.push(path);
+            for p in &extra_paths {
+                inputs.push(p.as_path());
+            }
+            let tmp_out = path.with_file_name(".stxt-merge-tmp.pdf");
+            engine.merge_files(&inputs, &tmp_out)?;
+            let merged_bytes = std::fs::read(&tmp_out)?;
+            let _ = std::fs::remove_file(&tmp_out);
+            return Ok((original, merged_bytes));
         }
     }
     let new_bytes = doc.save_to_bytes()?;
@@ -698,6 +712,90 @@ impl PdfViewer {
         cx.notify();
     }
 
+    fn merge_files_dialog(&mut self, cx: &mut Context<Self>) {
+        if self.edit_busy {
+            return;
+        }
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("选择要合并到当前 PDF 末尾的文件".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let files = receiver.await.ok().and_then(|r| r.ok()).flatten();
+            if let Some(paths) = files {
+                let pdfs: Vec<PathBuf> = paths
+                    .into_iter()
+                    .filter(|p| {
+                        p.extension()
+                            .and_then(|e| e.to_str())
+                            .map(|e| e.eq_ignore_ascii_case("pdf"))
+                            .unwrap_or(false)
+                    })
+                    .collect();
+                if !pdfs.is_empty() {
+                    let _ = this.update(cx, |view, cx| {
+                        view.start_edit(PdfEditOp::MergeFiles(pdfs), cx);
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn split_current_page_dialog(&mut self, cx: &mut Context<Self>) {
+        if self.edit_busy || self.total_pages == 0 {
+            return;
+        }
+        let page = self.current_page;
+        let src_path = self.path.clone();
+        let initial_dir = src_path
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let stem = src_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("document");
+        let default_name = format!("{stem}_page_{}.pdf", page + 1);
+        let receiver = cx.prompt_for_new_path(&initial_dir, Some(&default_name));
+
+        cx.spawn(async move |this, cx| {
+            let dest = receiver.await.ok().and_then(|r| r.ok()).flatten();
+            let Some(dest_path) = dest else {
+                return;
+            };
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    let engine = PdfEngine::new()?;
+                    let doc = engine.open_file(&src_path, None)?;
+                    let bytes = doc.extract_pages_to_bytes(&[stxt_pdf_editor::PageRange::new(page, page)])?;
+                    std::fs::write(&dest_path, &bytes)?;
+                    anyhow::Ok(dest_path)
+                })
+                .await;
+
+            let _ = this.update(cx, |view, cx| {
+                match res {
+                    Ok(out) => {
+                        view.edit_status = Some(format!(
+                            "已导出第 {} 页到 {}",
+                            page + 1,
+                            out.file_name().unwrap_or_default().to_string_lossy()
+                        ));
+                    }
+                    Err(e) => {
+                        view.edit_status = Some(format!("拆分导出失败：{e}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn start_edit(&mut self, op: PdfEditOp, cx: &mut Context<Self>) {
         if self.edit_busy {
             return;
@@ -863,6 +961,18 @@ impl PdfViewer {
                 cx.listener(move |this, _, _, cx| {
                     this.start_edit(PdfEditOp::RotateRight(this.current_page), cx)
                 }),
+            ))
+            .child(self.edit_btn(
+                "pdf-edit-merge",
+                "合并",
+                !self.edit_busy,
+                cx.listener(|this, _, _, cx| this.merge_files_dialog(cx)),
+            ))
+            .child(self.edit_btn(
+                "pdf-edit-split",
+                "拆分当前页",
+                !self.edit_busy && total > 0,
+                cx.listener(|this, _, _, cx| this.split_current_page_dialog(cx)),
             ))
             .child(self.edit_btn(
                 "pdf-edit-delete",
