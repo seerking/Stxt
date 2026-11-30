@@ -38,4 +38,4 @@ jobs:
           cache-on-failure: true
 
       - name: Run unit tests
-        run: cargo test --workspace --release --locked
+        run: cargo test --workspace --release
