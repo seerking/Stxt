@@ -4,6 +4,7 @@ use crate::encoding::{fix_mojibake_filename, TextEncoding};
 use crate::file_type::FileKind;
 use crate::image_viewer::ImageViewer;
 use crate::markdown::{render_markdown_body, render_markdown_to_html};
+use crate::navigation::{NavHistory, NavPoint};
 use crate::os_integration::{install_windows_integration, uninstall_windows_integration};
 use crate::pdf_viewer::PdfViewer;
 use crate::preview::{PreviewHost, PreviewIpcEvent};
@@ -26,7 +27,8 @@ use gpui::{
     actions, div, prelude::*, px, relative, rgb, App, Bounds, ClipboardItem, Context, CursorStyle,
     Element, ElementId, Entity, ExternalPaths, FocusHandle, Focusable, FontWeight, GlobalElementId,
     KeyBinding, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PathPromptOptions, Pixels, Point, SharedString, Style, Subscription, Window,
+    NavigationDirection, PathPromptOptions, Pixels, Point, SharedString, Style, Subscription,
+    Window,
 };
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -52,6 +54,10 @@ actions!(
         AppGotoLine,
         AppInsertDateTime,
         AppPrint,
+        AppNavBack,
+        AppNavForward,
+        AppNextTab,
+        AppPrevTab,
     ]
 );
 
@@ -70,6 +76,10 @@ pub fn register_app_keybindings(cx: &mut App) {
         KeyBinding::new("ctrl-g", AppGotoLine, None),
         KeyBinding::new("f5", AppInsertDateTime, None),
         KeyBinding::new("ctrl-p", AppPrint, None),
+        KeyBinding::new("alt-left", AppNavBack, None),
+        KeyBinding::new("alt-right", AppNavForward, None),
+        KeyBinding::new("ctrl-tab", AppNextTab, None),
+        KeyBinding::new("ctrl-shift-tab", AppPrevTab, None),
     ]);
 }
 
@@ -156,6 +166,8 @@ pub struct StxtApp {
     pub available_update: Option<ReleaseInfo>,
     pub update_status_msg: Option<String>,
     pub status_notice: Option<String>,
+    /// 编辑位置后退/前进历史（跨标签）
+    pub nav_history: NavHistory,
     /// 懒加载的 WebView2 预览实例（启动时为 None，零启动开销）
     preview_host: Option<PreviewHost>,
     preview_ipc_tx: mpsc::Sender<PreviewIpcEvent>,
@@ -235,6 +247,7 @@ impl StxtApp {
             available_update: None,
             update_status_msg: None,
             status_notice: None,
+            nav_history: NavHistory::default(),
             preview_host: None,
             preview_ipc_tx,
             preview_debounce_gen: 0,
@@ -278,6 +291,114 @@ impl StxtApp {
         let id = format!("tab_{}_{}", unix_now_secs(), self.next_tab_seq);
         self.next_tab_seq += 1;
         id
+    }
+
+    fn current_nav_point(&self, cx: &App) -> Option<NavPoint> {
+        let tab = self.tabs.get(self.active_tab)?;
+        Some(match &tab.body {
+            TabBody::Text(ed) => {
+                let ed = ed.read(cx);
+                NavPoint::new(tab.id.clone(), ed.doc.cursor_char, ed.scroll_line)
+            }
+            TabBody::Image(_) | TabBody::Pdf(_) => NavPoint::new(tab.id.clone(), 0, 0),
+        })
+    }
+
+    /// 空白的未命名标签不进入历史，避免“后退”回到一个已被替换掉的空标签。
+    fn current_nav_point_is_recordable(&self, cx: &App) -> bool {
+        let Some(tab) = self.tabs.get(self.active_tab) else {
+            return false;
+        };
+        match &tab.body {
+            TabBody::Text(ed) => {
+                let ed = ed.read(cx);
+                tab.path.is_some() || ed.doc.dirty || ed.doc.len_chars() > 0
+            }
+            TabBody::Image(_) | TabBody::Pdf(_) => true,
+        }
+    }
+
+    /// 在离开当前位置之前记录导航点。
+    fn record_nav_point(&mut self, cx: &App) {
+        if !self.current_nav_point_is_recordable(cx) {
+            return;
+        }
+        if let Some(point) = self.current_nav_point(cx) {
+            self.nav_history.record(point);
+        }
+    }
+
+    /// 切换到指定标签，但**不**修改导航历史（由调用方决定是否记录）。
+    fn activate_tab(&mut self, idx: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if idx >= self.tabs.len() {
+            return;
+        }
+        self.active_tab = idx;
+        self.show_file_menu = false;
+        self.show_edit_menu = false;
+        self.show_encoding_menu = false;
+        self.show_settings_menu = false;
+        self.find_matches.clear();
+        self.find_match_idx = 0;
+        self.last_rendered_preview_key = None;
+        self.focus_active_editor(window, cx);
+        self.update_window_title(window, cx);
+        self.schedule_preview_refresh(0, window, cx);
+        if self.show_find_bar {
+            self.recompute_find_matches(false, cx);
+        }
+        cx.notify();
+    }
+
+    fn switch_tab_relative(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tabs.len() < 2 {
+            return;
+        }
+        let len = self.tabs.len() as isize;
+        let next = (self.active_tab as isize + delta).rem_euclid(len) as usize;
+        if next == self.active_tab {
+            return;
+        }
+        self.record_nav_point(cx);
+        self.activate_tab(next, window, cx);
+    }
+
+    fn apply_nav_point(&mut self, point: NavPoint, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(idx) = self.tabs.iter().position(|t| t.id == point.tab_id) else {
+            return;
+        };
+        if idx != self.active_tab {
+            self.activate_tab(idx, window, cx);
+        }
+        if let Some(tab) = self.tabs.get(idx) {
+            if let TabBody::Text(ed) = &tab.body {
+                ed.update(cx, |ed, cx| {
+                    ed.restore_position(point.cursor_char, point.scroll_line, cx);
+                });
+            }
+        }
+        self.focus_active_editor(window, cx);
+        cx.notify();
+    }
+
+    fn nav_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(current) = self.current_nav_point(cx) else {
+            return;
+        };
+        let Some(target) = self.nav_history.go_back(current) else {
+            return;
+        };
+        self.apply_nav_point(target, window, cx);
+    }
+
+    fn nav_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(current) = self.current_nav_point(cx) else {
+            return;
+        };
+        let Some(target) = self.nav_history.go_forward(current) else {
+            return;
+        };
+        self.apply_nav_point(target, window, cx);
     }
 
     fn start_autosave_loop(&self, cx: &mut Context<Self>) {
@@ -1173,6 +1294,7 @@ impl StxtApp {
     }
 
     pub fn new_untitled_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.record_nav_point(cx);
         let id = self.alloc_tab_id();
         let tab = self.create_text_tab(
             id,
@@ -1374,6 +1496,9 @@ impl StxtApp {
                 .iter()
                 .position(|t| t.path.as_deref() == Some(path.as_path()))
             {
+                if existing_idx != self.active_tab {
+                    self.record_nav_point(cx);
+                }
                 self.active_tab = existing_idx;
                 self.last_rendered_preview_key = None;
                 self.focus_active_editor(window, cx);
@@ -1383,6 +1508,9 @@ impl StxtApp {
                 return;
             }
         }
+
+        // 即将打开/替换标签，先记录当前编辑位置（空白未命名标签会被忽略）。
+        self.record_nav_point(cx);
 
         if kind == FileKind::Image {
             let id = self.alloc_tab_id();
@@ -1819,6 +1947,7 @@ impl StxtApp {
         let removed = self.tabs.remove(idx);
         let tab_id = removed.id;
         let tab_path = removed.path;
+        self.nav_history.remove_tab(&tab_id);
         enqueue_remove_draft(tab_id, tab_path);
 
         if self.tabs.is_empty() {
@@ -2154,6 +2283,7 @@ impl StxtApp {
             self.recompute_find_matches(true, cx);
             return;
         }
+        self.record_nav_point(cx);
         let len = self.find_matches.len() as isize;
         self.find_match_idx = ((self.find_match_idx as isize + delta).rem_euclid(len)) as usize;
         let range = self.find_matches[self.find_match_idx].clone();
@@ -2377,6 +2507,11 @@ impl StxtApp {
             .get(self.active_tab)
             .map(|t| t.kind == FileKind::Json)
             .unwrap_or(false);
+        let active_is_text = self
+            .tabs
+            .get(self.active_tab)
+            .map(|t| matches!(&t.body, TabBody::Text(_)))
+            .unwrap_or(false);
         let active_mode = self
             .tabs
             .get(self.active_tab)
@@ -2411,6 +2546,31 @@ impl StxtApp {
                     .flex()
                     .items_center()
                     .gap_1()
+                    .child(self.toolbar_state_button(
+                        "nav-back-btn",
+                        "←",
+                        self.nav_history.can_go_back(),
+                        cx.listener(|this, _, window, cx| {
+                            this.nav_back(window, cx);
+                        }),
+                    ))
+                    .child(self.toolbar_state_button(
+                        "nav-forward-btn",
+                        "→",
+                        self.nav_history.can_go_forward(),
+                        cx.listener(|this, _, window, cx| {
+                            this.nav_forward(window, cx);
+                        }),
+                    ))
+                    .child(self.toolbar_state_button(
+                        "save-btn",
+                        "保存",
+                        active_is_text,
+                        cx.listener(|this, _, window, cx| {
+                            this.save_active_tab(false, window, cx);
+                        }),
+                    ))
+                    .child(div().w(px(1.0)).h(px(16.0)).bg(p.border))
                     .child(self.toolbar_button("file-menu-btn", "文件 ▾", cx.listener(
                         |this, _, _, cx| {
                             this.show_file_menu = !this.show_file_menu;
@@ -2595,19 +2755,10 @@ impl StxtApp {
                                 }),
                             )
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.active_tab = idx;
-                                this.show_encoding_menu = false;
-                                this.show_settings_menu = false;
-                                this.find_matches.clear();
-                                this.find_match_idx = 0;
-                                this.last_rendered_preview_key = None;
-                                this.focus_active_editor(window, cx);
-                                this.update_window_title(window, cx);
-                                this.schedule_preview_refresh(0, window, cx);
-                                if this.show_find_bar {
-                                    this.recompute_find_matches(false, cx);
+                                if idx != this.active_tab {
+                                    this.record_nav_point(cx);
                                 }
-                                cx.notify();
+                                this.activate_tab(idx, window, cx);
                             }))
                             .when(active, |el| {
                                 el.child(
@@ -2678,6 +2829,32 @@ impl StxtApp {
             .hover(move |s| s.bg(p.tab_hover_bg))
             .on_click(handler)
             .child(label.into())
+    }
+
+    fn toolbar_state_button(
+        &self,
+        id: &'static str,
+        label: impl Into<SharedString>,
+        enabled: bool,
+        handler: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> impl IntoElement {
+        let p = self.palette;
+        let mut button = div()
+            .id(id)
+            .px_2p5()
+            .py_1()
+            .rounded_md()
+            .text_xs()
+            .text_color(if enabled { p.fg } else { p.muted })
+            .bg(p.chrome_bg)
+            .child(label.into());
+        if enabled {
+            button = button
+                .cursor_pointer()
+                .hover(move |s| s.bg(p.tab_hover_bg))
+                .on_click(handler);
+        }
+        button
     }
 
     fn render_external_change_banner(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -4024,6 +4201,7 @@ impl StxtApp {
         }
         if key == "enter" {
             if let Ok(line_num) = self.goto_line_input.trim().parse::<usize>() {
+                self.record_nav_point(cx);
                 if let Some(tab) = self.tabs.get(self.active_tab) {
                     if let TabBody::Text(ed) = &tab.body {
                         ed.update(cx, |ed, cx| {
@@ -4485,6 +4663,13 @@ impl StxtApp {
                 })
                 .flex()
                 .flex_col()
+                .child(item("edit-nav-back", "后退", "Alt+←", Box::new(|this, w, cx| {
+                    this.nav_back(w, cx);
+                })))
+                .child(item("edit-nav-forward", "前进", "Alt+→", Box::new(|this, w, cx| {
+                    this.nav_forward(w, cx);
+                })))
+                .child(div().h(px(1.0)).my_1().bg(p.border))
                 .child(item("edit-undo", "撤销", "Ctrl+Z", Box::new(|this, _, cx| {
                     if let Some(TabBody::Text(ed)) = this.tabs.get(this.active_tab).map(|t| &t.body) {
                         ed.update(cx, |ed, cx| ed.action_undo(cx));
@@ -4646,6 +4831,18 @@ impl Render for StxtApp {
                 let idx = this.active_tab;
                 this.close_tab(idx, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &AppNavBack, window, cx| {
+                this.nav_back(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &AppNavForward, window, cx| {
+                this.nav_forward(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &AppNextTab, window, cx| {
+                this.switch_tab_relative(1, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &AppPrevTab, window, cx| {
+                this.switch_tab_relative(-1, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &AppZoomIn, window, cx| {
                 this.adjust_font_size(Some(1.5), window, cx);
             }))
@@ -4673,6 +4870,18 @@ impl Render for StxtApp {
             .on_action(cx.listener(|this, _: &AppPrint, _, cx| {
                 this.trigger_print_active(cx);
             }))
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|this, _, window, cx| {
+                    this.nav_back(window, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Forward),
+                cx.listener(|this, _, window, cx| {
+                    this.nav_forward(window, cx);
+                }),
+            )
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                 if this.editor_context_menu_pos.is_some()
                     || this.tab_context_menu.is_some()

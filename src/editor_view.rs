@@ -149,6 +149,22 @@ impl EditorView {
         self.scroll_line = self.scroll_line.min(max_scroll);
     }
 
+    /// 恢复导航历史中的光标与滚动位置，并触发一次 CursorChanged 事件，
+    /// 让分屏预览、状态栏等订阅者同步刷新。
+    pub fn restore_position(
+        &mut self,
+        cursor_char: usize,
+        scroll_line: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let cursor_char = cursor_char.min(self.doc.len_chars());
+        self.doc.set_cursor(cursor_char, false);
+        self.scroll_line = scroll_line.min(self.doc.len_lines().saturating_sub(1));
+        self.ensure_cursor_visible();
+        cx.emit(EditorEvent::CursorChanged);
+        cx.notify();
+    }
+
     fn emit_content_changed(&mut self, cx: &mut Context<Self>) {
         self.ensure_cursor_visible();
         cx.emit(EditorEvent::ContentChanged);

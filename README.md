@@ -40,6 +40,18 @@ Get-Content .\SHA256SUMS.txt
 - **Windows 系统集成**：单实例运行、拖放打开文件、一键安装/移除当前用户右键菜单“用 Stxt 打开”与轻量格式关联（显式跳过 `.doc/.docx/.xls/.xlsx/.ppt/.pptx`，保留给 WPS 处理）。
 - **主题与字体**：支持跟随系统 / 浅色 / 深色三态切换，内置常用中文字体并支持导入外部 `.ttf/.otf/.ttc` 字体文件并持久化。
 
+## 常用快捷键
+
+| 操作 | 快捷键 |
+|---|---|
+| 保存 / 另存为 | `Ctrl+S` / `Ctrl+Shift+S` |
+| 撤销 / 重做 | `Ctrl+Z` / `Ctrl+Y` 或 `Ctrl+Shift+Z` |
+| 编辑位置后退 / 前进 | `Alt+←` / `Alt+→`（也支持鼠标侧键） |
+| 上一个 / 下一个标签 | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
+| 新建 / 打开 / 关闭标签 | `Ctrl+N` / `Ctrl+O` / `Ctrl+W` |
+| 查找 / 替换 / 跳转行 | `Ctrl+F` / `Ctrl+H` / `Ctrl+G` |
+| 打印 / 导出 PDF | `Ctrl+P` |
+
 ## 从源码构建
 
 需要 Rust stable 工具链与 MSVC 构建环境（Visual Studio Build Tools，含 Windows SDK）。
