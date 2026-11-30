@@ -2,12 +2,12 @@
 
 基于 **Rust + GPUI 0.2.2**（GPU 硬件加速 UI + Windows DirectWrite）打造的桌面端轻量编辑器与多格式查看器。
 
-当前版本：**v0.6.7**（Windows 10/11 x64）。项目处于早期阶段，欢迎通过 [Issues](https://github.com/seerking/Stxt/issues) 反馈问题。
+当前版本：**v0.6.8**（Windows 10/11 x64）。项目处于早期阶段，欢迎通过 [Issues](https://github.com/seerking/Stxt/issues) 反馈问题。
 
 ## 下载与安装
 
 1. 打开 [Releases](https://github.com/seerking/Stxt/releases/latest)，下载 `Stxt-win64-vX.Y.Z.zip`。
-2. 解压后得到 `Stxt.exe` 与 `Stxt-pdf-worker.exe`，**两者必须放在同一目录**即可使用，无需安装。只下载单个 `Stxt.exe` 时 PDF 会提示缺少 worker。
+2. 解压后得到 `Stxt.exe`、`Stxt-pdf-worker.exe` 与 `pdfium.dll`，**必须放在同一目录**即可使用，无需安装。缺 `Stxt-pdf-worker.exe` 时 PDF 无法查看；缺 `pdfium.dll` 时 PDF 页面编辑不可用。
 3. 若同目录或 `PATH` 中存在 `mutool.exe`，PDF 渲染会自动优先使用 MuPDF 引擎，否则使用内置的纯 Rust `hayro` 引擎。
 
 **系统要求**
@@ -15,6 +15,7 @@
 - Windows 10/11 x64。
 - Markdown/HTML 预览依赖 **WebView2 Runtime**（Windows 11 自带；部分 Windows 10 机器需自行安装）。
 - 图片与文本编辑、PDF 查看不依赖浏览器运行时。
+- PDF 页面编辑依赖随包提供的 `pdfium.dll`（Windows x64）。
 
 **关于 SmartScreen 与文件校验**
 
@@ -22,7 +23,7 @@
 
 ```powershell
 # 将文件与官方 SHA256SUMS.txt 放在同一目录后执行
-Get-FileHash .\Stxt-win64-v0.6.7.zip -Algorithm SHA256
+Get-FileHash .\Stxt-win64-v0.6.8.zip -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
@@ -38,6 +39,7 @@ Get-Content .\SHA256SUMS.txt
 - **图片与独立进程 PDF 查看**：
   - 图片（PNG/JPG/GIF/WebP/BMP）：GPUI 原生 GPU 渲染，支持适应窗口、1:1、缩放、左右旋转 90°。
   - PDF：由独立隔离的 `Stxt-pdf-worker.exe` 子进程负责解析与光栅化（优先调用 MuPDF `mutool`，内置纯 Rust `hayro` 引擎兜底），支持**连续滚动/单页切换、页码跳转（Ctrl+G）、适宽/100% 缩放、Ctrl+滚轮缩放**，配合 LRU 页面缓存与前后页预取，界面线程永不阻塞。
+  - **PDF 页面编辑**：工具栏“编辑”模式支持页面左转/右转、删除、上移/下移、撤销/重做；修改直接保存，首次编辑前自动生成 `.stxt-bak` 原文件备份。基于 PDFium（`pdfium.dll`），编辑操作在后台线程执行。
 - **Windows 系统集成**：单实例运行、拖放打开文件、一键安装/移除当前用户右键菜单“用 Stxt 打开”与轻量格式关联（显式跳过 `.doc/.docx/.xls/.xlsx/.ppt/.pptx`，保留给 WPS 处理）。
 - **主题与字体**：支持跟随系统 / 浅色 / 深色三态切换，内置常用中文字体并支持导入外部 `.ttf/.otf/.ttc` 字体文件并持久化。
 

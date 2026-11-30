@@ -3,13 +3,14 @@ use gpui::{
     div, img, prelude::*, px, rgb, App, Context, ObjectFit, RenderImage, ScrollDelta,
     ScrollHandle, ScrollWheelEvent, Window,
 };
+use stxt_pdf_editor::{PageRotation, PdfEngine};
 use image::{Frame, RgbaImage};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::Arc;
 
@@ -151,6 +152,77 @@ fn locate_worker_exe() -> anyhow::Result<PathBuf> {
     ))
 }
 
+#[derive(Clone, Copy, Debug)]
+enum PdfEditOp {
+    RotateLeft(usize),
+    RotateRight(usize),
+    DeletePage(usize),
+    MoveUp(usize),
+    MoveDown(usize),
+}
+
+fn ensure_pdf_backup(path: &Path) -> anyhow::Result<()> {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "document.pdf".to_string());
+    let backup = path.with_file_name(format!("{name}.stxt-bak"));
+    if !backup.exists() {
+        std::fs::copy(path, &backup)?;
+    }
+    Ok(())
+}
+
+fn write_pdf_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "document.pdf".to_string());
+    let tmp = path.with_file_name(format!(".{name}.stxt-tmp"));
+    std::fs::write(&tmp, bytes)?;
+    if std::fs::rename(&tmp, path).is_err() {
+        std::fs::write(path, bytes)?;
+        let _ = std::fs::remove_file(&tmp);
+    }
+    Ok(())
+}
+
+/// 在后台线程中打开 PDF、执行页面操作并返回 (原始字节, 新字节)。
+/// 调用方负责原子写回；原始字节用于内存级撤销。
+fn apply_pdf_edit(path: &Path, op: PdfEditOp) -> anyhow::Result<(Vec<u8>, Vec<u8>)> {
+    ensure_pdf_backup(path)?;
+    let original = std::fs::read(path)?;
+    let engine = PdfEngine::new()?;
+    let mut doc = engine.open_file(path, None)?;
+    let total = doc.page_count();
+    match op {
+        PdfEditOp::RotateLeft(page) => {
+            doc.rotate_page_clockwise(page, PageRotation::Degrees270)?;
+        }
+        PdfEditOp::RotateRight(page) => {
+            doc.rotate_page_clockwise(page, PageRotation::Degrees90)?;
+        }
+        PdfEditOp::DeletePage(page) => {
+            if total <= 1 {
+                return Err(anyhow::anyhow!("PDF 至少需要保留一页"));
+            }
+            doc.delete_page(page)?;
+        }
+        PdfEditOp::MoveUp(page) => {
+            if page > 0 {
+                doc.move_page(page, page - 1)?;
+            }
+        }
+        PdfEditOp::MoveDown(page) => {
+            if page + 1 < total {
+                doc.move_page(page, page + 1)?;
+            }
+        }
+    }
+    let new_bytes = doc.save_to_bytes()?;
+    Ok((original, new_bytes))
+}
+
 /// 异步非阻塞 PDF 查看器：所有 PDF 解析与页面光栅化均在独立子进程 + 后台线程完成，UI 线程永不等待。
 pub struct PdfViewer {
     pub path: PathBuf,
@@ -164,6 +236,11 @@ pub struct PdfViewer {
     /// 连续滚动模式（默认开启）；关闭后恢复“一次一页”
     continuous: bool,
     scroll_handle: ScrollHandle,
+    edit_mode: bool,
+    edit_busy: bool,
+    edit_status: Option<String>,
+    edit_history: Vec<Vec<u8>>,
+    edit_redo: Vec<Vec<u8>>,
     worker: Arc<Mutex<Option<PdfWorkerClient>>>,
     /// LRU 渲染缓存：(page, scale_percent) -> (RenderImage, width, height)
     page_cache: HashMap<(usize, u32), (Arc<RenderImage>, u32, u32)>,
@@ -193,6 +270,11 @@ impl PdfViewer {
             page_sizes: Vec::new(),
             continuous: true,
             scroll_handle: ScrollHandle::new(),
+            edit_mode: false,
+            edit_busy: false,
+            edit_status: None,
+            edit_history: Vec::new(),
+            edit_redo: Vec::new(),
             worker: Arc::new(Mutex::new(None)),
             page_cache: HashMap::new(),
             cache_order: VecDeque::new(),
@@ -461,6 +543,225 @@ impl PdfViewer {
             .child(label.to_string())
     }
 
+    pub fn reload_async(&mut self, cx: &mut Context<Self>) {
+        *self.worker.lock() = None;
+        self.loading = true;
+        self.error = None;
+        self.page_cache.clear();
+        self.cache_order.clear();
+        self.in_flight.clear();
+        self.page_errors.clear();
+        self.total_pages = 0;
+        self.page_sizes.clear();
+        self.engine_name = "重新加载...".to_string();
+        self.scroll_handle = ScrollHandle::new();
+        self.open_async(cx);
+        cx.notify();
+    }
+
+    fn start_edit(&mut self, op: PdfEditOp, cx: &mut Context<Self>) {
+        if self.edit_busy {
+            return;
+        }
+        self.edit_busy = true;
+        self.edit_status = Some("正在应用 PDF 修改...".to_string());
+        cx.notify();
+        let path = self.path.clone();
+        cx.spawn(async move |this, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    let (old, new) = apply_pdf_edit(&path, op)?;
+                    write_pdf_atomic(&path, &new)?;
+                    anyhow::Ok(old)
+                })
+                .await;
+
+            let _ = this.update(cx, |view, cx| {
+                view.edit_busy = false;
+                match res {
+                    Ok(old) => {
+                        view.edit_history.push(old);
+                        if view.edit_history.len() > 10 {
+                            view.edit_history.remove(0);
+                        }
+                        view.edit_redo.clear();
+                        view.edit_status = Some(
+                            "已保存修改（首次编辑前的原文件备份为 .stxt-bak）".to_string(),
+                        );
+                        view.reload_async(cx);
+                    }
+                    Err(e) => {
+                        view.edit_status = Some(format!("PDF 编辑失败：{e}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn undo_edit(&mut self, cx: &mut Context<Self>) {
+        if self.edit_busy {
+            return;
+        }
+        let Some(prev) = self.edit_history.pop() else {
+            return;
+        };
+        let path = self.path.clone();
+        if let Ok(current) = std::fs::read(&path) {
+            self.edit_redo.push(current);
+        }
+        match write_pdf_atomic(&path, &prev) {
+            Ok(()) => {
+                self.edit_status = Some("已撤销上一步 PDF 修改".to_string());
+                self.reload_async(cx);
+            }
+            Err(e) => {
+                self.edit_history.push(prev);
+                self.edit_status = Some(format!("撤销失败：{e}"));
+            }
+        }
+        cx.notify();
+    }
+
+    fn redo_edit(&mut self, cx: &mut Context<Self>) {
+        if self.edit_busy {
+            return;
+        }
+        let Some(next) = self.edit_redo.pop() else {
+            return;
+        };
+        let path = self.path.clone();
+        if let Ok(current) = std::fs::read(&path) {
+            self.edit_history.push(current);
+        }
+        match write_pdf_atomic(&path, &next) {
+            Ok(()) => {
+                self.edit_status = Some("已重做 PDF 修改".to_string());
+                self.reload_async(cx);
+            }
+            Err(e) => {
+                self.edit_redo.push(next);
+                self.edit_status = Some(format!("重做失败：{e}"));
+            }
+        }
+        cx.notify();
+    }
+
+    fn edit_btn(
+        &self,
+        id: &'static str,
+        label: &str,
+        enabled: bool,
+        on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> impl IntoElement {
+        let p = self.palette;
+        let mut button = div()
+            .id(id)
+            .px_2p5()
+            .py_1()
+            .rounded_md()
+            .text_xs()
+            .bg(p.panel_bg)
+            .text_color(if enabled { p.fg } else { p.muted })
+            .border_1()
+            .border_color(p.border)
+            .child(label.to_string());
+        if enabled {
+            button = button
+                .cursor_pointer()
+                .hover(move |s| s.bg(p.tab_hover_bg))
+                .on_click(on_click);
+        }
+        button
+    }
+
+    fn render_edit_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = self.palette;
+        let page = self.current_page;
+        let total = self.total_pages;
+        let can_undo = !self.edit_history.is_empty() && !self.edit_busy;
+        let can_redo = !self.edit_redo.is_empty() && !self.edit_busy;
+        let can_delete = total > 1 && !self.edit_busy;
+        let can_up = page > 0 && !self.edit_busy;
+        let can_down = page + 1 < total && !self.edit_busy;
+
+        div()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .px_3()
+            .py_1()
+            .bg(p.panel_bg)
+            .border_b_1()
+            .border_color(p.border)
+            .child(self.edit_btn(
+                "pdf-edit-undo",
+                "撤销",
+                can_undo,
+                cx.listener(|this, _, _, cx| this.undo_edit(cx)),
+            ))
+            .child(self.edit_btn(
+                "pdf-edit-redo",
+                "重做",
+                can_redo,
+                cx.listener(|this, _, _, cx| this.redo_edit(cx)),
+            ))
+            .child(div().w(px(1.0)).h(px(16.0)).bg(p.border))
+            .child(self.edit_btn(
+                "pdf-edit-rotate-left",
+                "左转",
+                !self.edit_busy,
+                cx.listener(move |this, _, _, cx| {
+                    this.start_edit(PdfEditOp::RotateLeft(this.current_page), cx)
+                }),
+            ))
+            .child(self.edit_btn(
+                "pdf-edit-rotate-right",
+                "右转",
+                !self.edit_busy,
+                cx.listener(move |this, _, _, cx| {
+                    this.start_edit(PdfEditOp::RotateRight(this.current_page), cx)
+                }),
+            ))
+            .child(self.edit_btn(
+                "pdf-edit-delete",
+                "删除本页",
+                can_delete,
+                cx.listener(move |this, _, _, cx| {
+                    this.start_edit(PdfEditOp::DeletePage(this.current_page), cx)
+                }),
+            ))
+            .child(self.edit_btn(
+                "pdf-edit-up",
+                "上移",
+                can_up,
+                cx.listener(move |this, _, _, cx| {
+                    this.start_edit(PdfEditOp::MoveUp(this.current_page), cx)
+                }),
+            ))
+            .child(self.edit_btn(
+                "pdf-edit-down",
+                "下移",
+                can_down,
+                cx.listener(move |this, _, _, cx| {
+                    this.start_edit(PdfEditOp::MoveDown(this.current_page), cx)
+                }),
+            ))
+            .child(div().flex_1())
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(if self.edit_busy { p.accent } else { p.muted })
+                    .child(
+                        self.edit_status
+                            .clone()
+                            .unwrap_or_else(|| "页面修改直接保存，原文件首次编辑前会备份为 .stxt-bak".to_string()),
+                    ),
+            )
+    }
+
     fn render_continuous(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
         let mut pages = Vec::with_capacity(self.total_pages);
@@ -523,6 +824,11 @@ impl Render for PdfViewer {
         let p = self.palette;
         let key = (self.current_page, self.scale_key());
         let cached = self.page_cache.get(&key).cloned();
+        let edit_bar = if self.edit_mode {
+            Some(self.render_edit_bar(cx).into_any_element())
+        } else {
+            None
+        };
 
         let body = if let Some(err) = &self.error {
             div()
@@ -727,6 +1033,17 @@ impl Render for PdfViewer {
                                 }),
                             ))
                             .child(self.tool_btn(
+                                "pdf-edit-toggle",
+                                if self.edit_mode { "完成" } else { "编辑" },
+                                cx.listener(|this, _, _, cx| {
+                                    this.edit_mode = !this.edit_mode;
+                                    if !this.edit_mode {
+                                        this.edit_status = None;
+                                    }
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(self.tool_btn(
                                 "pdf-mode",
                                 if self.continuous { "单页" } else { "连续" },
                                 cx.listener(|this, _, _, cx| {
@@ -756,6 +1073,7 @@ impl Render for PdfViewer {
                             )),
                     ),
             )
+            .children(edit_bar)
             .child(body)
     }
 }

@@ -434,6 +434,10 @@ impl StxtApp {
                 if t.externally_modified {
                     return None;
                 }
+                // PDF 编辑会由查看器自身写回文件，避免把自身修改误判为外部修改。
+                if matches!(&t.body, TabBody::Pdf(_)) {
+                    return None;
+                }
                 let p = t.path.clone()?;
                 Some((t.id.clone(), p, t.last_modified))
             })

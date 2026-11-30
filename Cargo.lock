@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "Stxt"
-version = "0.6.7"
+version = "0.6.8"
 dependencies = [
  "anyhow",
  "chardetng",
@@ -21,13 +21,14 @@ dependencies = [
  "serde",
  "serde_json",
  "smallvec",
+ "stxt-pdf-editor",
  "unicode-segmentation",
  "wry",
 ]
 
 [[package]]
 name = "Stxt-pdf-worker"
-version = "0.6.7"
+version = "0.6.8"
 dependencies = [
  "hayro",
  "image",

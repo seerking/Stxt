@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v0.6.7)。留空则使用当前 ref，且必须与 Cargo.toml 版本一致'
+        description: 'Release tag (e.g. v0.6.8)。留空则使用当前 ref，且必须与 Cargo.toml 版本一致'
         required: false
         default: ''
 
@@ -137,10 +137,19 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item target/release/Stxt.exe dist/
           Copy-Item target/release/Stxt-pdf-worker.exe dist/
-          Compress-Archive -Path dist/Stxt.exe, dist/Stxt-pdf-worker.exe -DestinationPath "dist/Stxt-win64-$tag.zip" -Force
+
+          # PDF 编辑依赖 PDFium 动态库；固定 chromium/8179 以保证可复现
+          $pdfiumUrl = "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium/8179/pdfium-win-x64.tgz"
+          curl.exe -fsSL -o pdfium.tgz $pdfiumUrl
+          if ($LASTEXITCODE -ne 0) { throw "failed to download pdfium: $pdfiumUrl" }
+          tar -xzf pdfium.tgz
+          Copy-Item bin/pdfium.dll dist/
+          Copy-Item LICENSE dist/pdfium-LICENSE.txt
+
+          Compress-Archive -Path dist/Stxt.exe, dist/Stxt-pdf-worker.exe, dist/pdfium.dll, dist/pdfium-LICENSE.txt -DestinationPath "dist/Stxt-win64-$tag.zip" -Force
           Copy-Item "dist/Stxt-win64-$tag.zip" "dist/Stxt-win64-latest.zip" -Force
 
-          $hashTargets = @("Stxt-win64-$tag.zip", "Stxt.exe", "Stxt-pdf-worker.exe")
+          $hashTargets = @("Stxt-win64-$tag.zip", "Stxt.exe", "Stxt-pdf-worker.exe", "pdfium.dll", "pdfium-LICENSE.txt")
           $sumLines = foreach ($name in $hashTargets) {
             $h = (Get-FileHash -LiteralPath "dist/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
             "$h  $name"
@@ -183,7 +192,7 @@ jobs:
           Set-Content -Path $keyPath -Value ($key.Trim() + "`n") -Encoding ascii -NoNewline
           icacls $keyPath /inheritance:r /grant:r "$($env:USERNAME):R" | Out-Null
 
-          $files = @(Get-ChildItem -Path 'dist/Stxt-win64-*.zip', 'dist/SHA256SUMS.txt', 'dist/Stxt.exe', 'dist/Stxt-pdf-worker.exe' | ForEach-Object { $_.FullName })
+          $files = @(Get-ChildItem -Path 'dist/Stxt-win64-*.zip', 'dist/SHA256SUMS.txt', 'dist/Stxt.exe', 'dist/Stxt-pdf-worker.exe', 'dist/pdfium.dll', 'dist/pdfium-LICENSE.txt' | ForEach-Object { $_.FullName })
           if ($files.Count -eq 0) { throw 'no release files found in dist/' }
           Write-Host ('uploading to mirror: ' + ($files -join ', '))
 
@@ -208,7 +217,7 @@ jobs:
           # Windows 下私钥必须收权，否则 scp 报 UNPROTECTED PRIVATE KEY
           icacls $keyPath /inheritance:r /grant:r "$($env:USERNAME):R" | Out-Null
 
-          $files = @(Get-ChildItem -Path 'dist/Stxt-win64-*.zip', 'dist/SHA256SUMS.txt', 'dist/Stxt.exe', 'dist/Stxt-pdf-worker.exe' | ForEach-Object { $_.FullName })
+          $files = @(Get-ChildItem -Path 'dist/Stxt-win64-*.zip', 'dist/SHA256SUMS.txt', 'dist/Stxt.exe', 'dist/Stxt-pdf-worker.exe', 'dist/pdfium.dll', 'dist/pdfium-LICENSE.txt' | ForEach-Object { $_.FullName })
           if ($files.Count -eq 0) { throw 'no release files found in dist/' }
           Write-Host ('uploading: ' + ($files -join ', '))
 
