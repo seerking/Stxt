@@ -1,4 +1,4 @@
-use crate::document::{find_all_matches_in_rope, TextDocument, MAX_FIND_MATCHES};
+use crate::document::{find_matches_in_rope, TextDocument, MAX_FIND_MATCHES};
 use crate::editor_view::{EditorEvent, EditorView};
 use crate::encoding::{fix_mojibake_filename, TextEncoding};
 use crate::file_type::FileKind;
@@ -155,6 +155,9 @@ pub struct StxtApp {
     pub find_query: String,
     pub replace_query: String,
     pub find_case_sensitive: bool,
+    pub find_whole_word: bool,
+    pub find_regex: bool,
+    pub find_error: Option<String>,
     pub find_active_field: u8,
     pub find_matches: Vec<Range<usize>>,
     pub find_match_idx: usize,
@@ -236,6 +239,9 @@ impl StxtApp {
             find_query: String::new(),
             replace_query: String::new(),
             find_case_sensitive: false,
+            find_whole_word: false,
+            find_regex: false,
+            find_error: None,
             find_active_field: 0,
             find_matches: Vec::new(),
             find_match_idx: 0,
@@ -2220,6 +2226,7 @@ impl StxtApp {
         self.find_matches.clear();
         self.find_match_idx = 0;
         if self.find_query.is_empty() {
+            self.find_error = None;
             cx.notify();
             return;
         }
@@ -2233,6 +2240,8 @@ impl StxtApp {
         let ed = ed.clone();
         let query = self.find_query.clone();
         let case_sensitive = self.find_case_sensitive;
+        let whole_word = self.find_whole_word;
+        let use_regex = self.find_regex;
 
         cx.spawn(async move |this, cx| {
             if delay_ms > 0 {
@@ -2253,7 +2262,14 @@ impl StxtApp {
             let matches = cx
                 .background_executor()
                 .spawn(async move {
-                    find_all_matches_in_rope(&rope, &query, case_sensitive, MAX_FIND_MATCHES)
+                    find_matches_in_rope(
+                        &rope,
+                        &query,
+                        case_sensitive,
+                        whole_word,
+                        use_regex,
+                        MAX_FIND_MATCHES,
+                    )
                 })
                 .await;
 
@@ -2267,14 +2283,24 @@ impl StxtApp {
                 if ed.read(cx).doc.revision != rev {
                     return;
                 }
-                app.find_matches = matches;
-                if jump && !app.find_matches.is_empty() {
-                    let range = app.find_matches[0].clone();
-                    ed.update(cx, |ed, cx| {
-                        ed.doc.select_char_range(range);
-                        ed.ensure_cursor_visible();
-                        cx.notify();
-                    });
+                match matches {
+                    Ok(matches) => {
+                        app.find_matches = matches;
+                        app.find_error = None;
+                        if jump && !app.find_matches.is_empty() {
+                            let range = app.find_matches[0].clone();
+                            ed.update(cx, |ed, cx| {
+                                ed.doc.select_char_range(range);
+                                ed.ensure_cursor_visible();
+                                cx.notify();
+                            });
+                        }
+                    }
+                    Err(err) => {
+                        app.find_matches.clear();
+                        app.find_match_idx = 0;
+                        app.find_error = Some(format!("正则表达式错误：{err}"));
+                    }
                 }
                 cx.notify();
             });
@@ -2313,14 +2339,32 @@ impl StxtApp {
         }
         let range = self.find_matches[self.find_match_idx].clone();
         let replacement = self.replace_query.clone();
+        let query = self.find_query.clone();
+        let case_sensitive = self.find_case_sensitive;
+        let use_regex = self.find_regex;
         if let Some(tab) = self.tabs.get(self.active_tab) {
             if let TabBody::Text(ed) = &tab.body {
-                ed.update(cx, |ed, cx| {
-                    ed.doc.select_char_range(range);
-                    ed.doc.insert_text(&replacement);
-                    ed.ensure_cursor_visible();
-                    cx.notify();
-                });
+                if use_regex {
+                    let result = ed.update(cx, |ed, _| {
+                        ed.doc
+                            .replace_regex_at(range.clone(), &query, &replacement, case_sensitive)
+                    });
+                    match result {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            self.status_notice =
+                                Some("当前匹配无法用该正则替换，请检查表达式".to_string())
+                        }
+                        Err(e) => self.status_notice = Some(format!("替换失败：{e}")),
+                    }
+                } else {
+                    ed.update(cx, |ed, cx| {
+                        ed.doc.select_char_range(range);
+                        ed.doc.insert_text(&replacement);
+                        ed.ensure_cursor_visible();
+                        cx.notify();
+                    });
+                }
             }
         }
         self.recompute_find_matches(true, cx);
@@ -2332,19 +2376,33 @@ impl StxtApp {
         }
         let query = self.find_query.clone();
         let replacement = self.replace_query.clone();
-        let mut count = 0usize;
         let case_sensitive = self.find_case_sensitive;
+        let use_regex = self.find_regex;
         if let Some(tab) = self.tabs.get(self.active_tab) {
             if let TabBody::Text(ed) = &tab.body {
-                ed.update(cx, |ed, cx| {
-                    count = ed
-                        .doc
-                        .replace_all_matches(&query, &replacement, case_sensitive);
-                    cx.notify();
-                });
+                if use_regex {
+                    let result = ed.update(cx, |ed, _| {
+                        ed.doc
+                            .replace_all_regex(&query, &replacement, case_sensitive)
+                    });
+                    match result {
+                        Ok(count) => {
+                            self.status_notice = Some(format!("已替换 {count} 处匹配"))
+                        }
+                        Err(e) => self.status_notice = Some(format!("正则替换失败：{e}")),
+                    }
+                } else {
+                    let count = ed.update(cx, |ed, cx| {
+                        let count = ed
+                            .doc
+                            .replace_all_matches(&query, &replacement, case_sensitive);
+                        cx.notify();
+                        count
+                    });
+                    self.status_notice = Some(format!("已替换 {count} 处匹配"));
+                }
             }
         }
-        self.status_notice = Some(format!("已替换 {count} 处匹配"));
         self.recompute_find_matches(false, cx);
     }
 
@@ -3739,7 +3797,7 @@ impl StxtApp {
                 .absolute()
                 .right_3()
                 .top(px(76.0))
-                .w(px(380.0))
+                .w(px(440.0))
                 .p(px(10.0))
                 .rounded_lg()
                 .bg(p.panel_bg)
@@ -3815,6 +3873,50 @@ impl StxtApp {
                                 }))
                                 .child("Aa"),
                         )
+                        .child(
+                            div()
+                                .id("find-word-btn")
+                                .px_1p5()
+                                .py_1()
+                                .rounded_md()
+                                .text_xs()
+                                .cursor_pointer()
+                                .bg(if self.find_whole_word {
+                                    p.accent
+                                } else {
+                                    p.chrome_bg
+                                })
+                                .text_color(if self.find_whole_word {
+                                    rgb(0xffffff)
+                                } else {
+                                    p.muted
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.find_whole_word = !this.find_whole_word;
+                                    this.recompute_find_matches(true, cx);
+                                }))
+                                .child("全词"),
+                        )
+                        .child(
+                            div()
+                                .id("find-regex-btn")
+                                .px_1p5()
+                                .py_1()
+                                .rounded_md()
+                                .text_xs()
+                                .cursor_pointer()
+                                .bg(if self.find_regex { p.accent } else { p.chrome_bg })
+                                .text_color(if self.find_regex {
+                                    rgb(0xffffff)
+                                } else {
+                                    p.muted
+                                })
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.find_regex = !this.find_regex;
+                                    this.recompute_find_matches(true, cx);
+                                }))
+                                .child(".*"),
+                        )
                         .child(self.toolbar_button("find-prev-btn", "↑", cx.listener(
                             |this, _, _, cx| {
                                 this.step_find_match(-1, cx);
@@ -3839,6 +3941,14 @@ impl StxtApp {
                             },
                         ))),
                 )
+                .when(self.find_error.is_some(), |card| {
+                    card.child(
+                        div()
+                            .text_xs()
+                            .text_color(p.danger)
+                            .child(self.find_error.clone().unwrap_or_default()),
+                    )
+                })
                 .when(self.show_replace_row, |card| {
                     card.child(
                         div()

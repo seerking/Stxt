@@ -2,7 +2,7 @@
 
 基于 **Rust + GPUI 0.2.2**（GPU 硬件加速 UI + Windows DirectWrite）打造的桌面端轻量编辑器与多格式查看器。
 
-当前版本：**v0.6.6**（Windows 10/11 x64）。项目处于早期阶段，欢迎通过 [Issues](https://github.com/seerking/Stxt/issues) 反馈问题。
+当前版本：**v0.6.7**（Windows 10/11 x64）。项目处于早期阶段，欢迎通过 [Issues](https://github.com/seerking/Stxt/issues) 反馈问题。
 
 ## 下载与安装
 
@@ -22,7 +22,7 @@
 
 ```powershell
 # 将文件与官方 SHA256SUMS.txt 放在同一目录后执行
-Get-FileHash .\Stxt-win64-v0.6.6.zip -Algorithm SHA256
+Get-FileHash .\Stxt-win64-v0.6.7.zip -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
@@ -32,7 +32,8 @@ Get-Content .\SHA256SUMS.txt
 
 - **极速秒开**：无启动画面、无登录、无后台常驻、无 LSP / 插件膨胀；WebView2 与独立 PDF 子进程均采用懒加载机制。
 - **中文零乱码**：DirectWrite 原生中文字体渲染；内置 `chardetng` 自动识别 UTF-8 / UTF-8 BOM / UTF-16 / GBK / GB18030 / Big5 / Shift_JIS，支持状态栏一键“重新以…编码打开”，并内置微信/QQ 常见**文件名乱码一键修复**。
-- **文本编辑与防丢**：基于 `ropey` 大文本零拷贝缓冲 + 虚拟滚动渲染，支持中文输入法（IME）、多标签页瞬时切换、撤销/重做、会话恢复（路径/光标/滚动/分屏比例/页码/缩放）、定时与失焦自动草稿崩溃恢复。
+- **文本编辑与防丢**：基于 `ropey` 大文本零拷贝缓冲 + 虚拟滚动渲染，支持中文输入法（IME）、自动缩进、括号/引号自动配对、按词移动、选区缩进/反缩进、多标签页瞬时切换、撤销/重做、会话恢复（路径/光标/滚动/分屏比例/页码/缩放）、定时与失焦自动草稿崩溃恢复。
+- **查找与替换**：支持大小写敏感、全词匹配、正则表达式与 `$1` 捕获组替换，正则错误会在查找栏直接提示。
 - **MD / HTML 双栏实时预览**：Markdown（`pulldown-cmark` GFM）与 HTML（完整执行 CSS/JS）双栏分屏，300ms 后台防抖刷新，可拖动分隔条调比例、切换仅编辑/双栏/仅预览，且全应用仅复用单个懒加载 WebView2 实例；明暗切换时预览区自动跟随。
 - **图片与独立进程 PDF 查看**：
   - 图片（PNG/JPG/GIF/WebP/BMP）：GPUI 原生 GPU 渲染，支持适应窗口、1:1、缩放、左右旋转 90°。
@@ -50,6 +51,10 @@ Get-Content .\SHA256SUMS.txt
 | 上一个 / 下一个标签 | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
 | 新建 / 打开 / 关闭标签 | `Ctrl+N` / `Ctrl+O` / `Ctrl+W` |
 | 查找 / 替换 / 跳转行 | `Ctrl+F` / `Ctrl+H` / `Ctrl+G` |
+| 按词移动 / 选择 | `Ctrl+←/→` / `Ctrl+Shift+←/→` |
+| 文档开头 / 结尾 | `Ctrl+Home` / `Ctrl+End` |
+| 缩进 / 反缩进 | `Tab` / `Shift+Tab`（有选区时作用于整段） |
+| 自动配对 | 输入 `(` `[` `{` `"` 自动补全；在配对中间按 `Backspace` 成对删除 |
 | 打印 / 导出 PDF | `Ctrl+P` |
 | PDF 上一页 / 下一页 | `PageUp` / `PageDown` |
 | PDF 跳转页码 | `Ctrl+G` |

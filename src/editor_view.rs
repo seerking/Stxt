@@ -36,6 +36,15 @@ actions!(
         EditorPaste,
         EditorUndo,
         EditorRedo,
+        EditorShiftTab,
+        EditorWordLeft,
+        EditorWordRight,
+        EditorSelectWordLeft,
+        EditorSelectWordRight,
+        EditorDocStart,
+        EditorDocEnd,
+        EditorSelectDocStart,
+        EditorSelectDocEnd,
     ]
 );
 
@@ -66,6 +75,15 @@ pub fn register_editor_keybindings(cx: &mut App) {
         KeyBinding::new("ctrl-z", EditorUndo, Some("StxtEditor")),
         KeyBinding::new("ctrl-y", EditorRedo, Some("StxtEditor")),
         KeyBinding::new("ctrl-shift-z", EditorRedo, Some("StxtEditor")),
+        KeyBinding::new("shift-tab", EditorShiftTab, Some("StxtEditor")),
+        KeyBinding::new("ctrl-left", EditorWordLeft, Some("StxtEditor")),
+        KeyBinding::new("ctrl-right", EditorWordRight, Some("StxtEditor")),
+        KeyBinding::new("ctrl-shift-left", EditorSelectWordLeft, Some("StxtEditor")),
+        KeyBinding::new("ctrl-shift-right", EditorSelectWordRight, Some("StxtEditor")),
+        KeyBinding::new("ctrl-home", EditorDocStart, Some("StxtEditor")),
+        KeyBinding::new("ctrl-end", EditorDocEnd, Some("StxtEditor")),
+        KeyBinding::new("ctrl-shift-home", EditorSelectDocStart, Some("StxtEditor")),
+        KeyBinding::new("ctrl-shift-end", EditorSelectDocEnd, Some("StxtEditor")),
     ]);
 }
 
@@ -177,7 +195,33 @@ impl EditorView {
         cx.notify();
     }
 
+    fn pair_close(ch: char) -> Option<char> {
+        match ch {
+            '(' => Some(')'),
+            '[' => Some(']'),
+            '{' => Some('}'),
+            '"' => Some('"'),
+            _ => None,
+        }
+    }
+
+    fn is_matching_pair(open: char, close: char) -> bool {
+        Self::pair_close(open) == Some(close)
+    }
+
     fn on_backspace(&mut self, _: &EditorBackspace, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.doc.has_selection() {
+            let c = self.doc.cursor_char.min(self.doc.len_chars());
+            if c > 0 && c < self.doc.len_chars() {
+                let prev = self.doc.rope.char(c - 1);
+                let next = self.doc.rope.char(c);
+                if Self::is_matching_pair(prev, next) {
+                    self.doc.replace_char_range(c - 1..c + 1, "", true);
+                    self.emit_content_changed(cx);
+                    return;
+                }
+            }
+        }
         self.doc.backspace();
         self.emit_content_changed(cx);
     }
@@ -188,13 +232,105 @@ impl EditorView {
     }
 
     fn on_enter(&mut self, _: &EditorEnter, _: &mut Window, cx: &mut Context<Self>) {
-        self.doc.insert_text("\n");
+        let cursor = self.doc.cursor_char.min(self.doc.len_chars());
+        let line = self.doc.rope.char_to_line(cursor);
+        let line_start = self.doc.rope.line_to_char(line);
+        let indent: String = self
+            .doc
+            .line_text(line)
+            .chars()
+            .take_while(|c| *c == ' ' || *c == '\t')
+            .collect();
+        let before_cursor = self.doc.rope.slice(line_start..cursor).to_string();
+        let trimmed = before_cursor.trim_end();
+        let extra = if trimmed.ends_with('{')
+            || trimmed.ends_with('[')
+            || trimmed.ends_with('(')
+            || trimmed.ends_with(':')
+        {
+            "    "
+        } else {
+            ""
+        };
+        self.doc.insert_text(&format!("\n{indent}{extra}"));
         self.emit_content_changed(cx);
     }
 
     fn on_tab(&mut self, _: &EditorTab, _: &mut Window, cx: &mut Context<Self>) {
+        if self.doc.has_selection() {
+            if self.doc.indent_selection(false) {
+                self.emit_content_changed(cx);
+            }
+            return;
+        }
         self.doc.insert_text("    ");
         self.emit_content_changed(cx);
+    }
+
+    fn on_shift_tab(&mut self, _: &EditorShiftTab, _: &mut Window, cx: &mut Context<Self>) {
+        if self.doc.indent_selection(true) {
+            self.emit_content_changed(cx);
+        }
+    }
+
+    fn on_word_left(&mut self, _: &EditorWordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.doc.move_word_left(false);
+        self.emit_cursor_changed(cx);
+    }
+
+    fn on_word_right(&mut self, _: &EditorWordRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.doc.move_word_right(false);
+        self.emit_cursor_changed(cx);
+    }
+
+    fn on_select_word_left(
+        &mut self,
+        _: &EditorSelectWordLeft,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.doc.move_word_left(true);
+        self.emit_cursor_changed(cx);
+    }
+
+    fn on_select_word_right(
+        &mut self,
+        _: &EditorSelectWordRight,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.doc.move_word_right(true);
+        self.emit_cursor_changed(cx);
+    }
+
+    fn on_doc_start(&mut self, _: &EditorDocStart, _: &mut Window, cx: &mut Context<Self>) {
+        self.doc.move_doc_start(false);
+        self.emit_cursor_changed(cx);
+    }
+
+    fn on_doc_end(&mut self, _: &EditorDocEnd, _: &mut Window, cx: &mut Context<Self>) {
+        self.doc.move_doc_end(false);
+        self.emit_cursor_changed(cx);
+    }
+
+    fn on_select_doc_start(
+        &mut self,
+        _: &EditorSelectDocStart,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.doc.move_doc_start(true);
+        self.emit_cursor_changed(cx);
+    }
+
+    fn on_select_doc_end(
+        &mut self,
+        _: &EditorSelectDocEnd,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.doc.move_doc_end(true);
+        self.emit_cursor_changed(cx);
     }
 
     fn on_left(&mut self, _: &EditorLeft, _: &mut Window, cx: &mut Context<Self>) {
@@ -499,6 +635,34 @@ impl EntityInputHandler for EditorView {
             .map(|r| self.range_from_utf16(r))
             .or_else(|| self.doc.marked_range.clone())
             .unwrap_or_else(|| self.doc.selection_range());
+
+        // 英文输入时的括号/引号自动配对；输入法组合过程中不做处理。
+        let mut chars = new_text.chars();
+        let single = chars.next();
+        if self.doc.marked_range.is_none()
+            && range.is_empty()
+            && single.is_some()
+            && chars.next().is_none()
+        {
+            let ch = single.unwrap();
+            let cursor = self.doc.cursor_char.min(self.doc.len_chars());
+            if matches!(ch, ')' | ']' | '}' | '"')
+                && cursor < self.doc.len_chars()
+                && self.doc.rope.char(cursor) == ch
+            {
+                self.doc.set_cursor(cursor + 1, false);
+                self.emit_cursor_changed(cx);
+                return;
+            }
+            if let Some(close) = Self::pair_close(ch) {
+                self.doc
+                    .replace_char_range(range.clone(), &format!("{ch}{close}"), true);
+                self.doc.set_cursor(range.start + 1, false);
+                self.emit_content_changed(cx);
+                return;
+            }
+        }
+
         self.doc.commit_ime_text(range, new_text);
         self.emit_content_changed(cx);
     }
@@ -972,6 +1136,15 @@ impl Render for EditorView {
             .on_action(cx.listener(Self::on_paste))
             .on_action(cx.listener(Self::on_undo))
             .on_action(cx.listener(Self::on_redo))
+            .on_action(cx.listener(Self::on_shift_tab))
+            .on_action(cx.listener(Self::on_word_left))
+            .on_action(cx.listener(Self::on_word_right))
+            .on_action(cx.listener(Self::on_select_word_left))
+            .on_action(cx.listener(Self::on_select_word_right))
+            .on_action(cx.listener(Self::on_doc_start))
+            .on_action(cx.listener(Self::on_doc_end))
+            .on_action(cx.listener(Self::on_select_doc_start))
+            .on_action(cx.listener(Self::on_select_doc_end))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_right_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))

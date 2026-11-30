@@ -54,19 +54,19 @@ impl PdfEngine {
     }
 
     /// 打开本地 PDF 文件（可选密码）
-    pub fn open_file(&self, path: &Path, password: Option<&str>) -> Result<PdfDoc<'_>> {
+    pub fn open_file<'a>(&'a self, path: &'a Path, password: Option<&'a str>) -> Result<PdfDoc<'a>> {
         let doc = self.pdfium.load_pdf_from_file(path, password)?;
         Ok(PdfDoc::new(&self.pdfium, doc))
     }
 
     /// 从内存字节流打开 PDF（可选密码）
-    pub fn open_bytes(&self, bytes: Vec<u8>, password: Option<&str>) -> Result<PdfDoc<'_>> {
+    pub fn open_bytes<'a>(&'a self, bytes: Vec<u8>, password: Option<&'a str>) -> Result<PdfDoc<'a>> {
         let doc = self.pdfium.load_pdf_from_byte_vec(bytes, password)?;
         Ok(PdfDoc::new(&self.pdfium, doc))
     }
 
     /// 创建一个新的空白 PDF 文档
-    pub fn create_empty(&self) -> Result<PdfDoc<'_>> {
+    pub fn create_empty<'a>(&'a self) -> Result<PdfDoc<'a>> {
         let doc = self.pdfium.create_new_pdf()?;
         Ok(PdfDoc::new(&self.pdfium, doc))
     }

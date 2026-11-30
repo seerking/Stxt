@@ -1,5 +1,6 @@
 use crate::encoding::{decode_bytes, encode_text, LineEnding, TextEncoding};
 use anyhow::Result;
+use regex::{Regex, RegexBuilder};
 use ropey::Rope;
 use std::ops::Range;
 use std::path::Path;
@@ -206,6 +207,99 @@ impl TextDocument {
         count
     }
 
+    /// 正则替换全部匹配，支持 `$1` / `${name}` 捕获组展开；所有替换合并为一条撤销记录。
+    pub fn replace_all_regex(
+        &mut self,
+        pattern: &str,
+        replacement: &str,
+        case_sensitive: bool,
+    ) -> Result<usize> {
+        let re = build_find_regex(pattern, case_sensitive).map_err(anyhow::Error::msg)?;
+        let text = self.full_text();
+        let mut replacements: Vec<(Range<usize>, String)> = Vec::new();
+        for m in re.find_iter(&text) {
+            let Some(caps) = re.captures_at(&text, m.start()) else {
+                continue;
+            };
+            let Some(whole) = caps.get(0) else {
+                continue;
+            };
+            if whole.start() != m.start() || whole.end() != m.end() {
+                continue;
+            }
+            let mut expanded = String::new();
+            caps.expand(replacement, &mut expanded);
+            replacements.push((
+                self.rope.byte_to_char(m.start())..self.rope.byte_to_char(m.end()),
+                expanded,
+            ));
+        }
+        if replacements.is_empty() {
+            return Ok(0);
+        }
+
+        let count = replacements.len();
+        let cursor_before = self.cursor_char;
+        let anchor_before = self.anchor_char;
+        let mut edits = Vec::with_capacity(count);
+        for (range, rep) in replacements.into_iter().rev() {
+            let removed = self.rope.slice(range.clone()).to_string();
+            self.rope.remove(range.clone());
+            self.rope.insert(range.start, &rep);
+            edits.push(SingleEdit {
+                char_start: range.start,
+                removed,
+                inserted: rep,
+            });
+        }
+        self.cursor_char = self.cursor_char.min(self.len_chars());
+        self.anchor_char = self.cursor_char;
+        self.marked_range = None;
+        self.ime_base = None;
+        self.dirty = true;
+        self.revision = self.revision.wrapping_add(1);
+        self.redo_stack.clear();
+        let cursor_after = self.cursor_char;
+        let anchor_after = self.anchor_char;
+        self.push_undo_op(EditOp {
+            edits,
+            cursor_before,
+            anchor_before,
+            cursor_after,
+            anchor_after,
+            timestamp: Instant::now(),
+        });
+        Ok(count)
+    }
+
+    /// 用正则替换当前匹配（保留捕获组展开）。
+    pub fn replace_regex_at(
+        &mut self,
+        range: Range<usize>,
+        pattern: &str,
+        replacement: &str,
+        case_sensitive: bool,
+    ) -> Result<bool> {
+        let re = build_find_regex(pattern, case_sensitive).map_err(anyhow::Error::msg)?;
+        let text = self.full_text();
+        let start = range.start.min(self.len_chars());
+        let end = range.end.min(self.len_chars()).max(start);
+        let start_byte = self.rope.char_to_byte(start);
+        let Some(caps) = re.captures_at(&text, start_byte) else {
+            return Ok(false);
+        };
+        let Some(whole) = caps.get(0) else {
+            return Ok(false);
+        };
+        if whole.start() != start_byte || self.rope.byte_to_char(whole.end()) != end {
+            return Ok(false);
+        }
+        let mut expanded = String::new();
+        caps.expand(replacement, &mut expanded);
+        self.replace_char_range(start..end, &expanded, true);
+        Ok(true)
+    }
+
     pub fn save_to_path(&mut self, path: &Path) -> Result<()> {
         let text = self.full_text();
         let bytes = encode_text(&text, self.encoding, self.line_ending)?;
@@ -366,6 +460,152 @@ impl TextDocument {
         let target_col = col.min(self.line_len_chars(target_line));
         let target = self.rope.line_to_char(target_line) + target_col;
         self.set_cursor(target, select);
+    }
+
+    fn is_word_char(c: char) -> bool {
+        c.is_alphanumeric() || c == '_'
+    }
+
+    /// 按词向左移动；空白先跳过，再跳过一整段词字符。
+    pub fn move_word_left(&mut self, select: bool) {
+        let mut i = self.cursor_char.min(self.len_chars());
+        if i == 0 {
+            self.set_cursor(0, select);
+            return;
+        }
+        while i > 0 && self.rope.char(i - 1).is_whitespace() {
+            i -= 1;
+        }
+        if i > 0 {
+            if Self::is_word_char(self.rope.char(i - 1)) {
+                while i > 0 && Self::is_word_char(self.rope.char(i - 1)) {
+                    i -= 1;
+                }
+            } else {
+                i -= 1;
+            }
+        }
+        self.set_cursor(i, select);
+    }
+
+    /// 按词向右移动。
+    pub fn move_word_right(&mut self, select: bool) {
+        let len = self.len_chars();
+        let mut i = self.cursor_char.min(len);
+        while i < len && self.rope.char(i).is_whitespace() {
+            i += 1;
+        }
+        if i < len {
+            if Self::is_word_char(self.rope.char(i)) {
+                while i < len && Self::is_word_char(self.rope.char(i)) {
+                    i += 1;
+                }
+            } else {
+                i += 1;
+            }
+        }
+        self.set_cursor(i, select);
+    }
+
+    pub fn move_doc_start(&mut self, select: bool) {
+        self.set_cursor(0, select);
+    }
+
+    pub fn move_doc_end(&mut self, select: bool) {
+        let end = self.len_chars();
+        self.set_cursor(end, select);
+    }
+
+    /// 对当前行或选区覆盖的行做缩进/反缩进，所有行的修改合并为一条撤销记录。
+    pub fn indent_selection(&mut self, outdent: bool) -> bool {
+        let len = self.len_chars();
+        let sel = self.selection_range();
+        let start_line = self.rope.char_to_line(sel.start.min(len));
+        let mut end_line = self.rope.char_to_line(sel.end.min(len));
+        if sel.end > sel.start
+            && end_line > start_line
+            && sel.end == self.rope.line_to_char(end_line)
+        {
+            end_line -= 1;
+        }
+
+        let cursor_before = self.cursor_char;
+        let anchor_before = self.anchor_char;
+        let cursor_line = self.rope.char_to_line(cursor_before.min(len));
+        let anchor_line = self.rope.char_to_line(anchor_before.min(len));
+        let cursor_col = cursor_before.saturating_sub(self.rope.line_to_char(cursor_line));
+        let anchor_col = anchor_before.saturating_sub(self.rope.line_to_char(anchor_line));
+
+        let mut edits: Vec<SingleEdit> = Vec::new();
+        let mut deltas: Vec<(usize, isize)> = Vec::new();
+
+        for line in (start_line..=end_line).rev() {
+            let line_start = self.rope.line_to_char(line);
+            if outdent {
+                let text = self.line_text(line);
+                let remove_chars = if text.starts_with('\t') {
+                    1
+                } else {
+                    text.chars().take_while(|c| *c == ' ').take(4).count()
+                };
+                if remove_chars > 0 {
+                    let removed = self
+                        .rope
+                        .slice(line_start..line_start + remove_chars)
+                        .to_string();
+                    self.rope.remove(line_start..line_start + remove_chars);
+                    edits.push(SingleEdit {
+                        char_start: line_start,
+                        removed,
+                        inserted: String::new(),
+                    });
+                    deltas.push((line, -(remove_chars as isize)));
+                }
+            } else {
+                const INDENT: &str = "    ";
+                self.rope.insert(line_start, INDENT);
+                edits.push(SingleEdit {
+                    char_start: line_start,
+                    removed: String::new(),
+                    inserted: INDENT.to_string(),
+                });
+                deltas.push((line, INDENT.chars().count() as isize));
+            }
+        }
+
+        if edits.is_empty() {
+            return false;
+        }
+
+        let adjust_col = |line: usize, col: usize| -> usize {
+            let delta = deltas
+                .iter()
+                .find(|(l, _)| *l == line)
+                .map(|(_, d)| *d)
+                .unwrap_or(0);
+            (col as isize + delta).max(0) as usize
+        };
+
+        self.cursor_char = self.rope.line_to_char(cursor_line) + adjust_col(cursor_line, cursor_col);
+        self.anchor_char = self.rope.line_to_char(anchor_line) + adjust_col(anchor_line, anchor_col);
+        self.cursor_char = self.cursor_char.min(self.len_chars());
+        self.anchor_char = self.anchor_char.min(self.len_chars());
+        self.marked_range = None;
+        self.ime_base = None;
+        self.dirty = true;
+        self.revision = self.revision.wrapping_add(1);
+        self.redo_stack.clear();
+        let cursor_after = self.cursor_char;
+        let anchor_after = self.anchor_char;
+        self.push_undo_op(EditOp {
+            edits,
+            cursor_before,
+            anchor_before,
+            cursor_after,
+            anchor_after,
+            timestamp: Instant::now(),
+        });
+        true
     }
 
     /// 核心编辑入口：替换指定 char 范围并压入撤销栈
@@ -650,6 +890,61 @@ impl TextDocument {
     }
 }
 
+fn is_ascii_word_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+fn build_find_regex(pattern: &str, case_sensitive: bool) -> std::result::Result<Regex, String> {
+    RegexBuilder::new(pattern)
+        .case_insensitive(!case_sensitive)
+        .multi_line(true)
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+/// 支持全词/正则的查找入口；正则语法错误以 Err 返回给 UI 显示。
+pub fn find_matches_in_rope(
+    rope: &Rope,
+    query: &str,
+    case_sensitive: bool,
+    whole_word: bool,
+    use_regex: bool,
+    max_matches: usize,
+) -> std::result::Result<Vec<Range<usize>>, String> {
+    if query.is_empty() || max_matches == 0 {
+        return Ok(Vec::new());
+    }
+    if use_regex {
+        let re = build_find_regex(query, case_sensitive)?;
+        let text = rope.to_string();
+        let mut results = Vec::new();
+        for m in re.find_iter(&text) {
+            if results.len() >= max_matches {
+                break;
+            }
+            results.push(rope.byte_to_char(m.start())..rope.byte_to_char(m.end()));
+        }
+        return Ok(results);
+    }
+
+    let matches = find_all_matches_in_rope(rope, query, case_sensitive, max_matches);
+    if !whole_word {
+        return Ok(matches);
+    }
+
+    let check_start = query.chars().next().map(is_ascii_word_char).unwrap_or(false);
+    let check_end = query.chars().last().map(is_ascii_word_char).unwrap_or(false);
+    let len = rope.len_chars();
+    Ok(matches
+        .into_iter()
+        .filter(|r| {
+            let start_ok = !check_start || r.start == 0 || !is_ascii_word_char(rope.char(r.start - 1));
+            let end_ok = !check_end || r.end >= len || !is_ascii_word_char(rope.char(r.end));
+            start_ok && end_ok
+        })
+        .collect())
+}
+
 /// 在 Rope 上查找全部匹配区间（支持结果上限，供前台与后台线程复用）
 pub fn find_all_matches_in_rope(
     rope: &Rope,
@@ -792,5 +1087,85 @@ mod tests {
         assert_eq!(reopened.line_ending, LineEnding::Crlf);
         assert_eq!(reopened.full_text(), "第一行：细柳公园\n第二行：验收合格");
         let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn test_word_navigation() {
+        let mut doc = TextDocument::from_text(
+            "hello world_1 中文",
+            TextEncoding::Utf8,
+            LineEnding::Lf,
+            false,
+        );
+        doc.set_cursor(doc.len_chars(), false);
+        doc.move_word_left(false);
+        assert_eq!(doc.cursor_char, 14);
+        doc.move_word_left(false);
+        assert_eq!(doc.cursor_char, 6);
+        doc.move_word_left(false);
+        assert_eq!(doc.cursor_char, 0);
+
+        doc.move_word_right(false);
+        assert_eq!(doc.cursor_char, 5);
+        doc.move_word_right(false);
+        assert_eq!(doc.cursor_char, 13);
+        doc.move_word_right(false);
+        assert_eq!(doc.cursor_char, 16);
+    }
+
+    #[test]
+    fn test_indent_selection_and_undo() {
+        let mut doc =
+            TextDocument::from_text("alpha\nbeta\ngamma", TextEncoding::Utf8, LineEnding::Lf, false);
+        doc.select_char_range(0..10);
+        assert!(doc.indent_selection(false));
+        assert_eq!(doc.full_text(), "    alpha\n    beta\ngamma");
+        assert!(doc.undo());
+        assert_eq!(doc.full_text(), "alpha\nbeta\ngamma");
+
+        doc.select_char_range(0..10);
+        assert!(doc.indent_selection(false));
+        doc.select_char_range(0..doc.len_chars());
+        assert!(doc.indent_selection(true));
+        assert_eq!(doc.full_text(), "alpha\nbeta\ngamma");
+        assert!(doc.undo());
+        assert_eq!(doc.full_text(), "    alpha\n    beta\ngamma");
+    }
+
+    #[test]
+    fn test_find_whole_word_and_regex() {
+        let rope = Rope::from_str("foo foobar foo_bar foo");
+        let matches = find_matches_in_rope(&rope, "foo", true, true, false, 100).unwrap();
+        assert_eq!(matches.len(), 2);
+        assert_eq!(rope.slice(matches[0].clone()).to_string(), "foo");
+
+        let matches = find_matches_in_rope(&rope, r"f(o+)", true, false, true, 100).unwrap();
+        assert_eq!(matches.len(), 4);
+        assert_eq!(rope.slice(matches[3].clone()).to_string(), "foo");
+
+        assert!(find_matches_in_rope(&rope, "(", true, false, true, 100).is_err());
+    }
+
+    #[test]
+    fn test_regex_replace_and_undo() {
+        let mut doc = TextDocument::from_text(
+            "john-doe jane-roe",
+            TextEncoding::Utf8,
+            LineEnding::Lf,
+            false,
+        );
+        let count = doc
+            .replace_all_regex(r"(\w+)-(\w+)", "$2 $1", true)
+            .unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(doc.full_text(), "doe john roe jane");
+        assert!(doc.undo());
+        assert_eq!(doc.full_text(), "john-doe jane-roe");
+
+        let range = 0..8;
+        assert!(doc
+            .replace_regex_at(range, r"(\w+)-(\w+)", "$2 $1", true)
+            .unwrap());
+        assert_eq!(doc.full_text(), "doe john jane-roe");
     }
 }

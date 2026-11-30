@@ -335,7 +335,7 @@ impl<'a> PdfDoc<'a> {
                     },
                     font_size: text_obj.scaled_font_size().value,
                     font_name: font.name(),
-                    is_font_embedded: font.is_embedded(),
+                    is_font_embedded: font.is_embedded()?,
                     color,
                 });
             }
