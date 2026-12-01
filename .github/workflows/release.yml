@@ -73,11 +73,6 @@ jobs:
           if ($tag -ne "v$cargoVersion") {
             throw "Tag '$tag' does not match Cargo.toml version 'v$cargoVersion'. Bump Cargo.toml before releasing."
           }
-          $workerVersion = (Select-String -Path pdf-worker/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' |
-            Select-Object -First 1).Matches[0].Groups[1].Value
-          if ($workerVersion -ne $cargoVersion) {
-            throw "pdf-worker version '$workerVersion' does not match Cargo.toml '$cargoVersion'. Keep them in sync."
-          }
           "tag=$tag" >> $env:GITHUB_OUTPUT
           "version=$cargoVersion" >> $env:GITHUB_OUTPUT
           Write-Host "Releasing $tag (Cargo.toml $cargoVersion)"
@@ -146,7 +141,7 @@ jobs:
           Copy-Item bin/pdfium.dll dist/
           Copy-Item LICENSE dist/pdfium-LICENSE.txt
 
-          Compress-Archive -Path dist/Stxt.exe, dist/Stxt-pdf-worker.exe, dist/pdfium.dll, dist/pdfium-LICENSE.txt -DestinationPath "dist/Stxt-win64-$tag.zip" -Force
+          Compress-Archive -Path dist/Stxt.exe -DestinationPath "dist/Stxt-win64-$tag.zip" -Force
           Copy-Item "dist/Stxt-win64-$tag.zip" "dist/Stxt-win64-latest.zip" -Force
 
           $hashTargets = @("Stxt-win64-$tag.zip", "Stxt.exe", "Stxt-pdf-worker.exe", "pdfium.dll", "pdfium-LICENSE.txt")
@@ -192,7 +187,7 @@ jobs:
           Set-Content -Path $keyPath -Value ($key.Trim() + "`n") -Encoding ascii -NoNewline
           icacls $keyPath /inheritance:r /grant:r "$($env:USERNAME):R" | Out-Null
 
-          $files = @(Get-ChildItem -Path 'dist/Stxt-win64-*.zip', 'dist/SHA256SUMS.txt', 'dist/Stxt.exe', 'dist/Stxt-pdf-worker.exe', 'dist/pdfium.dll', 'dist/pdfium-LICENSE.txt' | ForEach-Object { $_.FullName })
+          $files = @(Get-ChildItem -Path 'dist/Stxt-win64-*.zip', 'dist/SHA256SUMS.txt', 'dist/Stxt.exe' | ForEach-Object { $_.FullName })
           if ($files.Count -eq 0) { throw 'no release files found in dist/' }
           Write-Host ('uploading to mirror: ' + ($files -join ', '))
 
@@ -217,7 +212,7 @@ jobs:
           # Windows 下私钥必须收权，否则 scp 报 UNPROTECTED PRIVATE KEY
           icacls $keyPath /inheritance:r /grant:r "$($env:USERNAME):R" | Out-Null
 
-          $files = @(Get-ChildItem -Path 'dist/Stxt-win64-*.zip', 'dist/SHA256SUMS.txt', 'dist/Stxt.exe', 'dist/Stxt-pdf-worker.exe', 'dist/pdfium.dll', 'dist/pdfium-LICENSE.txt' | ForEach-Object { $_.FullName })
+          $files = @(Get-ChildItem -Path 'dist/Stxt-win64-*.zip', 'dist/SHA256SUMS.txt', 'dist/Stxt.exe' | ForEach-Object { $_.FullName })
           if ($files.Count -eq 0) { throw 'no release files found in dist/' }
           Write-Host ('uploading: ' + ($files -join ', '))
 
