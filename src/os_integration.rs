@@ -138,7 +138,7 @@ pub fn acquire_single_instance_or_forward(files: &[PathBuf]) -> Option<mpsc::Rec
 /// Stxt明确关联的轻量格式清单。
 /// 严禁包含 .doc/.docx/.xls/.xlsx/.ppt/.pptx，Office 文档一律保留给 WPS 处理！
 pub const ASSOCIATED_EXTENSIONS: &[&str] = &[
-    ".txt", ".md", ".markdown", ".html", ".htm", ".csv", ".json", ".log", ".pdf", ".png", ".jpg",
+    ".txt", ".md", ".markdown", ".html", ".htm", ".csv", ".json", ".log", ".png", ".jpg",
     ".jpeg", ".gif", ".webp", ".bmp",
 ];
 
@@ -149,7 +149,6 @@ fn icon_index_for_ext(ext: &str) -> usize {
     match ext.to_ascii_lowercase().as_str() {
         ".txt" => 1,
         ".md" | ".markdown" | ".mdown" => 2,
-        ".pdf" => 3,
         ".json" | ".jsonl" => 4,
         ".html" | ".htm" => 5,
         ".css" => 6,
@@ -314,7 +313,7 @@ mod tests {
         assert!(ASSOCIATED_EXTENSIONS.contains(&".txt"));
         assert!(ASSOCIATED_EXTENSIONS.contains(&".md"));
         assert!(ASSOCIATED_EXTENSIONS.contains(&".html"));
-        assert!(ASSOCIATED_EXTENSIONS.contains(&".pdf"));
+        assert!(ASSOCIATED_EXTENSIONS.contains(&".md"));
         assert!(ASSOCIATED_EXTENSIONS.contains(&".png"));
     }
 }

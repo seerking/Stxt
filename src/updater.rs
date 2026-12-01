@@ -274,7 +274,6 @@ pub fn download_and_apply_update(
            goto wait\r\n\
          )\r\n\
          copy /Y \"{src}\\Stxt.exe\" \"{dst}\\Stxt.exe\" >nul\r\n\
-         if exist \"{src}\\Stxt-pdf-worker.exe\" copy /Y \"{src}\\Stxt-pdf-worker.exe\" \"{dst}\\Stxt-pdf-worker.exe\" >nul\r\n\
          start \"\" \"{dst}\\Stxt.exe\"\r\n\
          rmdir /S /Q \"{tmp}\" >nul 2>&1\r\n",
         pid = pid,

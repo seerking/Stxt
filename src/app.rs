@@ -2558,6 +2558,26 @@ impl StxtApp {
                             this.save_active_tab(false, window, cx);
                         }),
                     ))
+                    .child(self.toolbar_state_button(
+                        "undo-btn",
+                        "撤销",
+                        active_is_text,
+                        cx.listener(|this, _, _, cx| {
+                            if let Some(ed) = this.active_editor() {
+                                ed.update(cx, |ed, cx| ed.action_undo(cx));
+                            }
+                        }),
+                    ))
+                    .child(self.toolbar_state_button(
+                        "redo-btn",
+                        "重做",
+                        active_is_text,
+                        cx.listener(|this, _, _, cx| {
+                            if let Some(ed) = this.active_editor() {
+                                ed.update(cx, |ed, cx| ed.action_redo(cx));
+                            }
+                        }),
+                    ))
                     .child(div().w(px(1.0)).h(px(16.0)).bg(p.border))
                     .child(self.toolbar_button("file-menu-btn", "文件 ▾", cx.listener(
                         |this, _, _, cx| {
