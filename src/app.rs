@@ -4252,7 +4252,6 @@ impl StxtApp {
                         }
                     }
                 }
-            }
             self.show_goto_line = false;
             self.focus_active_editor(window, cx);
             cx.notify();
