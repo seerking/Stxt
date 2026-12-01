@@ -2564,8 +2564,9 @@ impl StxtApp {
                         active_is_text,
                         cx.listener(|this, _, _, cx| {
                             if let Some(TabBody::Text(ed)) =
-                                this.tabs.get(this.active_tab).map(|t| t.body.clone())
+                                this.tabs.get(this.active_tab).map(|t| &t.body)
                             {
+                                let ed = ed.clone();
                                 ed.update(cx, |ed, cx| ed.action_undo(cx));
                             }
                         }),
@@ -2576,8 +2577,9 @@ impl StxtApp {
                         active_is_text,
                         cx.listener(|this, _, _, cx| {
                             if let Some(TabBody::Text(ed)) =
-                                this.tabs.get(this.active_tab).map(|t| t.body.clone())
+                                this.tabs.get(this.active_tab).map(|t| &t.body)
                             {
+                                let ed = ed.clone();
                                 ed.update(cx, |ed, cx| ed.action_redo(cx));
                             }
                         }),
