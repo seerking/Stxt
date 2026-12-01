@@ -1,0 +1,60 @@
+name: Release Stxt v2 (Tauri)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install frontend dependencies
+        working-directory: stxt-v2
+        run: npm install
+
+      - name: Build Tauri app
+        working-directory: stxt-v2
+        run: npm run tauri build
+
+      - name: Package portable ZIP and SHA256SUMS
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          if (-not $tag.StartsWith("v")) { $tag = "v2.0.0" }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item stxt-v2/src-tauri/target/release/stxt-v2.exe dist/Stxt.exe -Force
+          Compress-Archive -Path dist/Stxt.exe -DestinationPath "dist/Stxt-win64-$tag.zip" -Force
+          $hashTargets = @("Stxt-win64-$tag.zip", "Stxt.exe")
+          $sumLines = foreach ($name in $hashTargets) {
+            $h = (Get-FileHash -LiteralPath "dist/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$h  $name"
+          }
+          Set-Content -Path "dist/SHA256SUMS.txt" -Value $sumLines -Encoding ascii
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/Stxt-win64-*.zip
+            dist/Stxt.exe
+            dist/SHA256SUMS.txt
+          generate_release_notes: true
