@@ -1,5 +1,5 @@
 [workspace]
-members = ["."]
+members = [".", "stxt-core"]
 resolver = "2"
 
 [package]
@@ -10,6 +10,7 @@ description = "Stxt - 极速轻量的 Windows 文本编辑器与文档查看器 
 
 [dependencies]
 gpui = "0.2.2"
+stxt-core = { path = "stxt-core" }
 ropey = "1.6"
 regex = "1"
 chardetng = "0.1"

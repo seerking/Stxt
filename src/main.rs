@@ -3,8 +3,8 @@
 mod app;
 mod document;
 mod editor_view;
-mod encoding;
-mod file_type;
+pub use stxt_core::encoding;
+pub use stxt_core::file_type;
 mod image_viewer;
 mod markdown;
 mod navigation;
