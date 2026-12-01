@@ -145,6 +145,34 @@ pub const ASSOCIATED_EXTENSIONS: &[&str] = &[
 /// 在当前用户注册表 (HKCU\Software\Classes) 安装右键菜单「用Stxt 打开」与轻量格式文件关联。
 /// 无需管理员权限，且绝不触碰任何 Office 格式 (.docx/.xlsx/.pptx)。
 #[cfg(target_os = "windows")]
+fn icon_index_for_ext(ext: &str) -> usize {
+    match ext.to_ascii_lowercase().as_str() {
+        ".txt" => 1,
+        ".md" | ".markdown" | ".mdown" => 2,
+        ".pdf" => 3,
+        ".json" | ".jsonl" => 4,
+        ".html" | ".htm" => 5,
+        ".css" => 6,
+        ".js" => 7,
+        ".ts" => 8,
+        ".py" => 9,
+        ".php" => 10,
+        ".sql" => 11,
+        ".xml" => 12,
+        ".yaml" | ".yml" => 13,
+        ".ini" | ".conf" | ".cfg" | ".toml" => 14,
+        ".csv" | ".tsv" => 15,
+        ".log" => 16,
+        ".png" => 17,
+        ".jpg" | ".jpeg" | ".bmp" | ".gif" | ".webp" => 18,
+        ".svg" => 19,
+        ".rtf" => 20,
+        ".epub" => 21,
+        _ => 22,
+    }
+}
+
+#[cfg(target_os = "windows")]
 pub fn install_windows_integration() -> Result<String> {
     use std::process::Command;
 
@@ -183,9 +211,18 @@ pub fn install_windows_integration() -> Result<String> {
 
     // 3. 在 OpenWithProgids 中注册轻量格式（温和关联，不暴力劫持系统默认值，且严禁关联 docx/xlsx/pptx）
     for ext in ASSOCIATED_EXTENSIONS {
+        let ext_clean = ext.trim_start_matches('.');
+        let prog_id = format!("Stxt.Doc.{ext_clean}");
+        let prog_key = format!(r"HKCU\Software\Classes\{prog_id}");
+        let icon_idx = icon_index_for_ext(ext);
+        let icon_val = format!("{exe_str},{icon_idx}");
+        let _ = reg_add(&prog_key, None, &format!("Stxt {ext_clean} 文档"));
+        let _ = reg_add(&format!(r"{prog_key}\DefaultIcon"), None, &icon_val);
+        let _ = reg_add(&format!(r"{prog_key}\shell\open\command"), None, &open_cmd);
+
         let key = format!(r"HKCU\Software\Classes\{ext}\OpenWithProgids");
         let _ = Command::new("reg")
-            .args(["add", &key, "/v", "Stxt.Document", "/t", "REG_SZ", "/d", "", "/f"])
+            .args(["add", &key, "/v", &prog_id, "/t", "REG_SZ", "/d", "", "/f"])
             .output();
     }
 
