@@ -8,3 +8,4 @@ description = "Core text/encoding/file-type/document logic for Stxt (no GUI depe
 chardetng = "0.1"
 encoding_rs = "0.8"
 serde = { version = "1", features = ["derive"] }
+anyhow = "1"
