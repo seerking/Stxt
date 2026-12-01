@@ -3,6 +3,7 @@ name: Build Stxt v2 (Tauri)
 on:
   push:
     branches:
+      - main
       - v2-tauri
   workflow_dispatch:
 
