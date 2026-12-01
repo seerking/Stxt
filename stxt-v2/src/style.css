@@ -1,27 +1,31 @@
 :root {
-  --bg: #f8fafc;
+  --bg: #fafafa;
   --panel: #ffffff;
-  --panel-alt: #f1f5f9;
-  --border: #e2e8f0;
-  --text: #0f172a;
-  --muted: #64748b;
-  --accent: #2563eb;
-  --accent-hover: #1d4ed8;
-  --accent-soft: #eff6ff;
-  --danger: #ef4444;
-  --radius: 6px;
+  --panel-alt: #f0f0f0;
+  --tab-active: #ffffff;
+  --tab-hover: #e6e6e6;
+  --border: #dcdcdc;
+  --text: #24292f;
+  --muted: #6e7781;
+  --accent: #e67e22;
+  --accent-soft: rgba(230, 126, 34, 0.14);
+  --danger: #e53935;
+  --radius: 4px;
 }
 
 :root[data-theme="dark"] {
-  --bg: #0f172a;
-  --panel: #1e293b;
-  --panel-alt: #0b1120;
-  --border: #334155;
-  --text: #f1f5f9;
-  --muted: #94a3b8;
-  --accent: #3b82f6;
-  --accent-hover: #60a5fa;
-  --accent-soft: rgba(59, 130, 246, 0.16);
+  /* Sublime Text Mariana / Monokai 经典深灰蓝视觉 */
+  --bg: #27292d;
+  --panel: #2b2e33;
+  --panel-alt: #202225;
+  --tab-active: #27292d;
+  --tab-hover: #32363c;
+  --border: #1a1c1e;
+  --text: #e6e6e6;
+  --muted: #8b949e;
+  --accent: #f9ae58;
+  --accent-soft: rgba(249, 174, 88, 0.16);
+  --danger: #ec5f67;
 }
 
 * {
@@ -45,22 +49,22 @@ html, body, #app {
   flex-direction: column;
 }
 
-/* 标签栏 */
+/* Sublime 风格顶部标签栏 */
 .tab-bar {
   display: flex;
-  align-items: center;
-  height: 36px;
-  padding: 0 8px;
+  align-items: flex-end;
+  height: 34px;
+  padding: 4px 8px 0;
   background: var(--panel-alt);
   border-bottom: 1px solid var(--border);
-  gap: 6px;
+  gap: 4px;
   user-select: none;
 }
 
 .tabs-container {
   display: flex;
-  align-items: center;
-  gap: 4px;
+  align-items: flex-end;
+  gap: 2px;
   overflow-x: auto;
   flex: 1;
   scrollbar-width: none;
@@ -74,26 +78,27 @@ html, body, #app {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 28px;
-  padding: 0 10px;
-  border-radius: var(--radius);
+  height: 29px;
+  padding: 0 12px;
+  border-radius: 5px 5px 0 0;
   background: transparent;
   color: var(--muted);
   cursor: pointer;
   white-space: nowrap;
-  transition: background 0.15s, color 0.15s;
+  font-size: 12px;
+  transition: background 0.12s, color 0.12s;
 }
 
 .tab-item:hover {
-  background: var(--panel);
+  background: var(--tab-hover);
   color: var(--text);
 }
 
 .tab-item.active {
-  background: var(--panel);
+  background: var(--tab-active);
   color: var(--text);
   font-weight: 500;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  border-top: 2px solid var(--accent);
 }
 
 .tab-dirty {
@@ -110,22 +115,23 @@ html, body, #app {
   cursor: pointer;
   font-size: 14px;
   line-height: 1;
-  padding: 2px 4px;
-  border-radius: 4px;
+  padding: 1px 4px;
+  border-radius: 3px;
 }
 
 .tab-close:hover {
-  background: var(--panel-alt);
+  background: rgba(128, 128, 128, 0.2);
   color: var(--danger);
 }
 
 .icon-btn {
   width: 26px;
   height: 26px;
+  margin-bottom: 2px;
   border: none;
   border-radius: var(--radius);
   background: transparent;
-  color: var(--text);
+  color: var(--muted);
   font-size: 16px;
   cursor: pointer;
   display: flex;
@@ -134,30 +140,31 @@ html, body, #app {
 }
 
 .icon-btn:hover {
-  background: var(--panel);
+  background: var(--tab-hover);
+  color: var(--text);
 }
 
-/* 工具栏 */
+/* 紧凑菜单/工具栏 */
 .toolbar {
   display: flex;
   align-items: center;
-  height: 36px;
+  height: 32px;
   padding: 0 10px;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
-  gap: 6px;
+  gap: 4px;
   user-select: none;
 }
 
 .toolbar-group {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
 }
 
 .toolbar-sep {
   width: 1px;
-  height: 16px;
+  height: 14px;
   background: var(--border);
   margin: 0 4px;
 }
@@ -167,42 +174,38 @@ html, body, #app {
 }
 
 .tool-btn {
-  height: 26px;
-  padding: 0 10px;
+  height: 24px;
+  padding: 0 9px;
   border: 1px solid transparent;
   border-radius: var(--radius);
   background: transparent;
   color: var(--text);
   font-size: 12px;
   cursor: pointer;
-  transition: background 0.12s, border-color 0.12s;
+  transition: background 0.1s;
 }
 
 .tool-btn:hover {
-  background: var(--panel-alt);
-  border-color: var(--border);
+  background: var(--tab-hover);
 }
 
 .tool-btn.primary {
-  background: var(--accent-soft);
   color: var(--accent);
   font-weight: 500;
 }
 
 .tool-btn.primary:hover {
-  background: var(--accent);
-  color: #ffffff;
+  background: var(--accent-soft);
 }
 
 .tool-btn.active {
   background: var(--accent-soft);
   color: var(--accent);
-  border-color: var(--accent);
 }
 
 .icon-tool-btn {
-  width: 28px;
-  height: 26px;
+  width: 26px;
+  height: 24px;
   border: 1px solid transparent;
   border-radius: var(--radius);
   background: transparent;
@@ -211,20 +214,18 @@ html, body, #app {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: background 0.12s, border-color 0.12s;
 }
 
 .icon-tool-btn:hover {
-  background: var(--panel-alt);
-  border-color: var(--border);
+  background: var(--tab-hover);
 }
 
 .font-select {
-  height: 26px;
+  height: 24px;
   padding: 0 6px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: var(--panel);
+  background: var(--panel-alt);
   color: var(--text);
   font-size: 12px;
   outline: none;
@@ -244,6 +245,7 @@ html, body, #app {
   min-height: 0;
   display: flex;
   overflow: hidden;
+  background: var(--bg);
 }
 
 .editor-pane {
@@ -255,8 +257,15 @@ html, body, #app {
 
 .editor-pane .cm-editor {
   height: 100%;
+  background: var(--bg);
   font-size: var(--editor-size, 14px);
   font-family: var(--editor-font, "Cascadia Code", "Consolas", "Microsoft YaHei UI", monospace);
+}
+
+.editor-pane .cm-gutters {
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+  color: var(--muted);
 }
 
 .editor-pane .cm-scroller {
@@ -302,17 +311,17 @@ html, body, #app {
   margin: 0.8em 0;
 }
 
-/* 状态栏 */
+/* Sublime 风格底部状态栏 */
 .status-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 26px;
+  height: 24px;
   padding: 0 12px;
   background: var(--panel-alt);
   border-top: 1px solid var(--border);
   color: var(--muted);
-  font-size: 12px;
+  font-size: 11.5px;
   user-select: none;
 }
 
@@ -323,8 +332,8 @@ html, body, #app {
 }
 
 .status-pill {
-  padding: 1px 6px;
-  border-radius: 4px;
+  padding: 0 6px;
+  border-radius: 3px;
   background: var(--panel);
   border: 1px solid var(--border);
 }

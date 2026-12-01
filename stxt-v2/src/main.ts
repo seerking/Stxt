@@ -32,7 +32,10 @@ const langCompartment = new Compartment();
 let nextTabId = 1;
 const tabs: TabItem[] = [];
 let activeTabId: number | null = null;
-let isDark = false;
+let isDark = localStorage.getItem("stxt_theme") !== "light";
+if (isDark) {
+  document.documentElement.setAttribute("data-theme", "dark");
+}
 let showPreview = false;
 
 const tabsContainer = document.getElementById("tabs-container")!;
@@ -289,6 +292,7 @@ btnPreview.onclick = () => {
 };
 document.getElementById("btn-theme")!.onclick = () => {
   isDark = !isDark;
+  localStorage.setItem("stxt_theme", isDark ? "dark" : "light");
   document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
   editorView.dispatch({
     effects: themeCompartment.reconfigure(isDark ? oneDark : []),
