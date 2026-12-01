@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Stxt</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <!-- 顶部标签栏 -->
+      <header id="tab-bar" class="tab-bar">
+        <div id="tabs-container" class="tabs-container"></div>
+        <button id="btn-new-tab" class="icon-btn" title="新建标签 (Ctrl+N)">+</button>
+      </header>
+
+      <!-- 简洁工具栏 -->
+      <nav id="toolbar" class="toolbar">
+        <div class="toolbar-group">
+          <button id="btn-open" class="tool-btn" title="打开文件 (Ctrl+O)">打开</button>
+          <button id="btn-save" class="tool-btn primary" title="保存 (Ctrl+S)">保存</button>
+          <button id="btn-save-as" class="tool-btn" title="另存为 (Ctrl+Shift+S)">另存为</button>
+        </div>
+        <div class="toolbar-sep"></div>
+        <div class="toolbar-group">
+          <button id="btn-undo" class="tool-btn" title="撤销 (Ctrl+Z)">撤销</button>
+          <button id="btn-redo" class="tool-btn" title="重做 (Ctrl+Y)">重做</button>
+        </div>
+        <div class="toolbar-sep"></div>
+        <div class="toolbar-group">
+          <button id="btn-find" class="tool-btn" title="查找替换 (Ctrl+F)">查找</button>
+          <button id="btn-preview" class="tool-btn" title="Markdown 预览">预览</button>
+        </div>
+        <div class="toolbar-spacer"></div>
+        <div class="toolbar-group">
+          <button id="btn-theme" class="tool-btn" title="切换明暗主题">主题</button>
+        </div>
+      </nav>
+
+      <!-- 主编辑区 + 可选 Markdown 预览 -->
+      <main id="workspace" class="workspace">
+        <div id="editor-pane" class="editor-pane"></div>
+        <div id="preview-pane" class="preview-pane hidden"></div>
+      </main>
+
+      <!-- 底部状态栏 -->
+      <footer id="status-bar" class="status-bar">
+        <div class="status-left">
+          <span id="status-path">未命名</span>
+        </div>
+        <div class="status-right">
+          <span id="status-cursor">行 1, 列 1</span>
+          <span id="status-encoding" class="status-pill" title="当前文件编码">UTF-8</span>
+          <span id="status-lines">共 1 行</span>
+        </div>
+      </footer>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

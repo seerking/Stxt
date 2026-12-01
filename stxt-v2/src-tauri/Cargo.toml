@@ -1,0 +1,16 @@
+[package]
+name = "stxt-v2"
+version = "2.0.0"
+description = "Stxt - 极速轻量文本与 Markdown 编辑器 (Tauri 2 + CodeMirror 6)"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chardetng = "0.1"
+encoding_rs = "0.8"
