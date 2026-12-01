@@ -144,6 +144,37 @@ html, body, #app {
   color: var(--text);
 }
 
+.win-controls {
+  display: flex;
+  align-items: center;
+  margin-left: 6px;
+  margin-bottom: 2px;
+}
+
+.win-btn {
+  width: 34px;
+  height: 28px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+}
+
+.win-btn:hover {
+  background: var(--tab-hover);
+  color: var(--text);
+}
+
+.win-btn.close:hover {
+  background: #e81123;
+  color: #ffffff;
+}
+
 /* 紧凑菜单/工具栏 */
 .toolbar {
   display: flex;

@@ -9,6 +9,7 @@ import { css } from "@codemirror/lang-css";
 import { javascript } from "@codemirror/lang-javascript";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { marked } from "marked";
 
@@ -381,6 +382,11 @@ btnDoUpdate.onclick = async () => {
     updateStatusEl.textContent = `更新失败: ${e}`;
   }
 };
+
+const appWindow = getCurrentWindow();
+document.getElementById("win-min")!.onclick = () => appWindow.minimize();
+document.getElementById("win-max")!.onclick = () => appWindow.toggleMaximize();
+document.getElementById("win-close")!.onclick = () => appWindow.close();
 
 // 启动默认空白标签
 createNewTab();

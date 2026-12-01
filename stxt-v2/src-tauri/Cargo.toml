@@ -2,7 +2,7 @@
 
 [package]
 name = "stxt-v2"
-version = "2.0.3"
+version = "2.0.4"
 description = "Stxt - 极速轻量文本与 Markdown 编辑器 (Tauri 2 + CodeMirror 6)"
 edition = "2021"
 

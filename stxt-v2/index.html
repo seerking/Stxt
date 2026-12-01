@@ -8,10 +8,15 @@
   </head>
   <body>
     <div id="app">
-      <!-- 顶部标签栏 -->
-      <header id="tab-bar" class="tab-bar">
-        <div id="tabs-container" class="tabs-container"></div>
+      <!-- 顶部标签栏（兼作无边框标题栏，可拖动） -->
+      <header id="tab-bar" class="tab-bar" data-tauri-drag-region>
+        <div id="tabs-container" class="tabs-container" data-tauri-drag-region></div>
         <button id="btn-new-tab" class="icon-btn" title="新建标签 (Ctrl+N)">+</button>
+        <div class="win-controls">
+          <button id="win-min" class="win-btn" title="最小化">─</button>
+          <button id="win-max" class="win-btn" title="最大化/还原">□</button>
+          <button id="win-close" class="win-btn close" title="关闭">×</button>
+        </div>
       </header>
 
       <!-- 简洁工具栏 -->
