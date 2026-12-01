@@ -6,7 +6,6 @@ use crate::image_viewer::ImageViewer;
 use crate::markdown::{render_markdown_body, render_markdown_to_html};
 use crate::navigation::{NavHistory, NavPoint};
 use crate::os_integration::{install_windows_integration, uninstall_windows_integration};
-use crate::pdf_viewer::PdfViewer;
 use crate::preview::{PreviewHost, PreviewIpcEvent};
 use crate::rich_editor::{build_rich_editor_html, decode_base64, extract_html_body, RichEditMode};
 use crate::session::{
@@ -58,8 +57,6 @@ actions!(
         AppNavForward,
         AppNextTab,
         AppPrevTab,
-        AppPdfPrevPage,
-        AppPdfNextPage,
     ]
 );
 
@@ -82,8 +79,6 @@ pub fn register_app_keybindings(cx: &mut App) {
         KeyBinding::new("alt-right", AppNavForward, None),
         KeyBinding::new("ctrl-tab", AppNextTab, None),
         KeyBinding::new("ctrl-shift-tab", AppPrevTab, None),
-        KeyBinding::new("pageup", AppPdfPrevPage, None),
-        KeyBinding::new("pagedown", AppPdfNextPage, None),
     ]);
 }
 
@@ -100,7 +95,6 @@ const PRESET_FONTS: &[&str] = &[
 pub enum TabBody {
     Text(Entity<EditorView>),
     Image(Entity<ImageViewer>),
-    Pdf(Entity<PdfViewer>),
 }
 
 pub struct TabItem {
@@ -123,7 +117,7 @@ impl TabItem {
     pub fn display_title(&self, cx: &App) -> String {
         let dirty = match &self.body {
             TabBody::Text(ed) => ed.read(cx).doc.dirty,
-            TabBody::Image(_) | TabBody::Pdf(_) => false,
+            TabBody::Image(_) => false,
         };
         if dirty {
             format!("● {}", self.title)
@@ -310,7 +304,7 @@ impl StxtApp {
                 let ed = ed.read(cx);
                 NavPoint::new(tab.id.clone(), ed.doc.cursor_char, ed.scroll_line)
             }
-            TabBody::Image(_) | TabBody::Pdf(_) => NavPoint::new(tab.id.clone(), 0, 0),
+            TabBody::Image(_) => NavPoint::new(tab.id.clone(), 0, 0),
         })
     }
 
@@ -324,7 +318,7 @@ impl StxtApp {
                 let ed = ed.read(cx);
                 tab.path.is_some() || ed.doc.dirty || ed.doc.len_chars() > 0
             }
-            TabBody::Image(_) | TabBody::Pdf(_) => true,
+            TabBody::Image(_) => true,
         }
     }
 
@@ -432,10 +426,6 @@ impl StxtApp {
             .iter()
             .filter_map(|t| {
                 if t.externally_modified {
-                    return None;
-                }
-                // PDF 编辑会由查看器自身写回文件，避免把自身修改误判为外部修改。
-                if matches!(&t.body, TabBody::Pdf(_)) {
                     return None;
                 }
                 let p = t.path.clone()?;
@@ -677,12 +667,6 @@ impl StxtApp {
                 TabBody::Image(iv) => {
                     iv.update(cx, |iv, cx| {
                         iv.set_palette(palette);
-                        cx.notify();
-                    });
-                }
-                TabBody::Pdf(pv) => {
-                    pv.update(cx, |pv, cx| {
-                        pv.set_palette(palette);
                         cx.notify();
                     });
                 }
@@ -1272,40 +1256,6 @@ impl StxtApp {
         }
     }
 
-    fn create_pdf_tab(
-        &mut self,
-        id: String,
-        path: PathBuf,
-        initial_page: usize,
-        zoom: f32,
-        cx: &mut Context<Self>,
-    ) -> TabItem {
-        let title = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "文档.pdf".to_string());
-        let mojibake_suggestion = path
-            .file_name()
-            .and_then(|n| fix_mojibake_filename(&n.to_string_lossy()));
-        let last_modified = std::fs::metadata(&path).ok().and_then(|m| m.modified().ok());
-        let palette = self.palette;
-        let viewer = cx.new(|cx| PdfViewer::new(path.clone(), initial_page, zoom, palette, cx));
-        TabItem {
-            id,
-            path: Some(path),
-            title,
-            kind: FileKind::Pdf,
-            body: TabBody::Pdf(viewer),
-            view_mode: SplitViewMode::PreviewOnly,
-            split_ratio: 0.5,
-            mojibake_suggestion,
-            recovered_from_draft: false,
-            last_modified,
-            externally_modified: false,
-            last_autosaved_revision: 0,
-            _sub: None,
-        }
-    }
 
     pub fn new_untitled_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.record_nav_point(cx);
@@ -1345,17 +1295,6 @@ impl StxtApp {
                         sess.id.clone(),
                         path.clone(),
                         sess.image_rotation,
-                        sess.zoom,
-                        cx,
-                    );
-                    self.tabs.push(tab);
-                    return;
-                }
-                FileKind::Pdf => {
-                    let tab = self.create_pdf_tab(
-                        sess.id.clone(),
-                        path.clone(),
-                        sess.pdf_page,
                         sess.zoom,
                         cx,
                     );
@@ -1457,12 +1396,6 @@ impl StxtApp {
                 self.tabs.push(tab);
                 self.active_tab = self.tabs.len() - 1;
             }
-            FileKind::Pdf => {
-                let id = self.alloc_tab_id();
-                let tab = self.create_pdf_tab(id, path, 0, 1.0, cx);
-                self.tabs.push(tab);
-                self.active_tab = self.tabs.len() - 1;
-            }
             _ => {
                 let meta_len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(u64::MAX);
                 if meta_len <= 2 * 1024 * 1024 {
@@ -1529,13 +1462,6 @@ impl StxtApp {
         if kind == FileKind::Image {
             let id = self.alloc_tab_id();
             let tab = self.create_image_tab(id, path, 0, 1.0, cx);
-            self.push_or_replace_empty_tab(tab, window, cx);
-            return;
-        }
-
-        if kind == FileKind::Pdf {
-            let id = self.alloc_tab_id();
-            let tab = self.create_pdf_tab(id, path, 0, 1.0, cx);
             self.push_or_replace_empty_tab(tab, window, cx);
             return;
         }
@@ -2025,10 +1951,6 @@ impl StxtApp {
                         TabBody::Image(iv) => {
                             let v = iv.read(cx);
                             (0, 0, v.zoom, 0, v.rotation_deg, None)
-                        }
-                        TabBody::Pdf(pv) => {
-                            let v = pv.read(cx);
-                            (0, 0, v.zoom, v.current_page, 0, None)
                         }
                     };
                 TabSession {
@@ -3058,25 +2980,6 @@ impl StxtApp {
                         false,
                     )
                 }
-                TabBody::Pdf(pv) => {
-                    let v = pv.read(cx);
-                    (
-                        "PDF 文档".to_string(),
-                        format!(
-                            "第 {} / {} 页 · {}%",
-                            if v.total_pages == 0 {
-                                0
-                            } else {
-                                v.current_page + 1
-                            },
-                            v.total_pages,
-                            (v.zoom * 100.0).round() as i32
-                        ),
-                        v.engine_name.clone(),
-                        "-".to_string(),
-                        false,
-                    )
-                }
             },
             None => (
                 "-".to_string(),
@@ -4078,11 +3981,6 @@ impl StxtApp {
                     .child(iv.clone())
                     .child(PreviewHideTrigger { app: app_entity })
                     .into_any_element(),
-                TabBody::Pdf(pv) => div()
-                    .size_full()
-                    .child(pv.clone())
-                    .child(PreviewHideTrigger { app: app_entity })
-                    .into_any_element(),
             },
             None => div()
                 .size_full()
@@ -4319,27 +4217,14 @@ impl StxtApp {
         }
         if key == "enter" {
             if let Ok(line_num) = self.goto_line_input.trim().parse::<usize>() {
-                if matches!(
-                    self.tabs.get(self.active_tab).map(|t| &t.body),
-                    Some(TabBody::Pdf(_))
-                ) {
-                    if let Some(TabBody::Pdf(pv)) =
-                        self.tabs.get(self.active_tab).map(|t| &t.body)
-                    {
-                        let pv = pv.clone();
-                        pv.update(cx, |pv, cx| {
-                            pv.goto_page(line_num.saturating_sub(1), cx);
-                        });
-                    }
-                } else {
-                    self.record_nav_point(cx);
-                    if let Some(tab) = self.tabs.get(self.active_tab) {
-                        if let TabBody::Text(ed) = &tab.body {
-                            ed.update(cx, |ed, cx| {
-                                let target = line_num
-                                    .saturating_sub(1)
-                                    .min(ed.doc.len_lines().saturating_sub(1));
-                                let ch = ed.doc.rope.line_to_char(target);
+                self.record_nav_point(cx);
+                if let Some(tab) = self.tabs.get(self.active_tab) {
+                    if let TabBody::Text(ed) = &tab.body {
+                        ed.update(cx, |ed, cx| {
+                            let target = line_num
+                                .saturating_sub(1)
+                                .min(ed.doc.len_lines().saturating_sub(1));
+                            let ch = ed.doc.rope.line_to_char(target);
                                 ed.doc.set_cursor(ch, false);
                                 ed.ensure_cursor_visible();
                                 cx.notify();
@@ -4481,16 +4366,8 @@ impl StxtApp {
             return None;
         }
         let p = self.palette;
-        let is_pdf = matches!(
-            self.tabs.get(self.active_tab).map(|t| &t.body),
-            Some(TabBody::Pdf(_))
-        );
         let display = if self.goto_line_input.is_empty() {
-            if is_pdf {
-                "输入页码后按 Enter 跳转...".to_string()
-            } else {
-                "输入行号后按 Enter 跳转...".to_string()
-            }
+            "输入行号后按 Enter 跳转...".to_string()
         } else {
             self.goto_line_input.clone()
         };
@@ -4517,11 +4394,7 @@ impl StxtApp {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .child(div().text_xs().text_color(p.muted).child(if is_pdf {
-                            "跳转到指定页 (Ctrl+G)"
-                        } else {
-                            "跳转到指定行 (Ctrl+G)"
-                        }))
+                        .child(div().text_xs().text_color(p.muted).child("跳转到指定行 (Ctrl+G)"))
                         .child(self.toolbar_button("goto-close-btn", "×", cx.listener(
                             |this, _, window, cx| {
                                 this.show_goto_line = false;
@@ -4986,24 +4859,6 @@ impl Render for StxtApp {
             }))
             .on_action(cx.listener(|this, _: &AppPrevTab, window, cx| {
                 this.switch_tab_relative(-1, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &AppPdfPrevPage, _, cx| {
-                if let Some(TabBody::Pdf(pv)) =
-                    this.tabs.get(this.active_tab).map(|t| &t.body)
-                {
-                    let pv = pv.clone();
-                    let page = pv.read(cx).current_page.saturating_sub(1);
-                    pv.update(cx, |pv, cx| pv.goto_page(page, cx));
-                }
-            }))
-            .on_action(cx.listener(|this, _: &AppPdfNextPage, _, cx| {
-                if let Some(TabBody::Pdf(pv)) =
-                    this.tabs.get(this.active_tab).map(|t| &t.body)
-                {
-                    let pv = pv.clone();
-                    let page = pv.read(cx).current_page.saturating_add(1);
-                    pv.update(cx, |pv, cx| pv.goto_page(page, cx));
-                }
             }))
             .on_action(cx.listener(|this, _: &AppZoomIn, window, cx| {
                 this.adjust_font_size(Some(1.5), window, cx);

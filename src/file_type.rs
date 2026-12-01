@@ -9,7 +9,6 @@ pub enum FileKind {
     Json,
     Log,
     Image,
-    Pdf,
     OfficeUnsupported,
 }
 
@@ -28,7 +27,6 @@ impl FileKind {
             "json" | "jsonl" => FileKind::Json,
             "log" => FileKind::Log,
             "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" => FileKind::Image,
-            "pdf" => FileKind::Pdf,
             "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "wps" | "et" | "dps" => {
                 FileKind::OfficeUnsupported
             }
@@ -45,7 +43,6 @@ impl FileKind {
             FileKind::Json => "JSON",
             FileKind::Log => "日志",
             FileKind::Image => "图片",
-            FileKind::Pdf => "PDF 文档",
             FileKind::OfficeUnsupported => "Office 文档",
         }
     }

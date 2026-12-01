@@ -9,7 +9,6 @@ mod image_viewer;
 mod markdown;
 mod navigation;
 mod os_integration;
-mod pdf_viewer;
 mod preview;
 mod rich_editor;
 mod session;
