@@ -43,6 +43,35 @@ const statusCursor = document.getElementById("status-cursor")!;
 const statusEncoding = document.getElementById("status-encoding")!;
 const statusLines = document.getElementById("status-lines")!;
 const btnPreview = document.getElementById("btn-preview")!;
+const fontFamilySelect = document.getElementById("font-family") as HTMLSelectElement;
+const fontSizeLabel = document.getElementById("font-size-label")!;
+
+let editorFontSize = Number(localStorage.getItem("stxt_font_size") || "14");
+let editorFontFamily = localStorage.getItem("stxt_font_family") || fontFamilySelect.value;
+
+function applyFontSettings() {
+  editorFontSize = Math.max(10, Math.min(28, editorFontSize));
+  document.documentElement.style.setProperty("--editor-size", `${editorFontSize}px`);
+  document.documentElement.style.setProperty("--editor-font", editorFontFamily);
+  fontSizeLabel.textContent = `${editorFontSize}px`;
+  fontFamilySelect.value = editorFontFamily;
+  localStorage.setItem("stxt_font_size", String(editorFontSize));
+  localStorage.setItem("stxt_font_family", editorFontFamily);
+}
+
+fontFamilySelect.onchange = () => {
+  editorFontFamily = fontFamilySelect.value;
+  applyFontSettings();
+};
+document.getElementById("btn-font-dec")!.onclick = () => {
+  editorFontSize -= 1;
+  applyFontSettings();
+};
+document.getElementById("btn-font-inc")!.onclick = () => {
+  editorFontSize += 1;
+  applyFontSettings();
+};
+applyFontSettings();
 
 function langExtensionForPath(path: string | null) {
   if (!path) return [];

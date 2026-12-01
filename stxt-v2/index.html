@@ -23,8 +23,31 @@
         </div>
         <div class="toolbar-sep"></div>
         <div class="toolbar-group">
-          <button id="btn-undo" class="tool-btn" title="撤销 (Ctrl+Z)">撤销</button>
-          <button id="btn-redo" class="tool-btn" title="重做 (Ctrl+Y)">重做</button>
+          <button id="btn-undo" class="icon-tool-btn" title="撤销 (Ctrl+Z)">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 14 4 9l5-5"/>
+              <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/>
+            </svg>
+          </button>
+          <button id="btn-redo" class="icon-tool-btn" title="重做 (Ctrl+Y)">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m15 14 5-5-5-5"/>
+              <path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5A5.5 5.5 0 0 0 9.5 20H13"/>
+            </svg>
+          </button>
+        </div>
+        <div class="toolbar-sep"></div>
+        <div class="toolbar-group">
+          <select id="font-family" class="font-select" title="编辑器字体">
+            <option value='"Cascadia Code", "Microsoft YaHei UI", monospace'>Cascadia Code</option>
+            <option value='"Consolas", "Microsoft YaHei UI", monospace'>Consolas</option>
+            <option value='"Microsoft YaHei UI", "Segoe UI", sans-serif'>微软雅黑</option>
+            <option value='"SimSun", "NSimSun", serif'>宋体</option>
+            <option value='"JetBrains Mono", "Cascadia Code", monospace'>JetBrains Mono</option>
+          </select>
+          <button id="btn-font-dec" class="tool-btn" title="减小字号">A-</button>
+          <span id="font-size-label" class="font-size-label">14px</span>
+          <button id="btn-font-inc" class="tool-btn" title="增大字号">A+</button>
         </div>
         <div class="toolbar-sep"></div>
         <div class="toolbar-group">
