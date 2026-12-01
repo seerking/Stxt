@@ -57,6 +57,7 @@
         <div class="toolbar-spacer"></div>
         <div class="toolbar-group">
           <button id="btn-theme" class="tool-btn" title="切换明暗主题">主题</button>
+          <button id="btn-settings" class="tool-btn" title="设置与更新">设置</button>
         </div>
       </nav>
 
@@ -77,6 +78,27 @@
           <span id="status-lines">共 1 行</span>
         </div>
       </footer>
+      <!-- 设置弹窗 -->
+      <div id="settings-modal" class="modal-backdrop hidden">
+        <div class="modal-card">
+          <div class="modal-header">
+            <span>设置与更新</span>
+            <button id="btn-settings-close" class="tab-close">×</button>
+          </div>
+          <div class="modal-body">
+            <div class="setting-row">
+              <span>系统右键菜单</span>
+              <button id="btn-win-assoc" class="tool-btn primary">注册“用 Stxt 打开”</button>
+            </div>
+            <div class="setting-row">
+              <span>当前版本：<strong id="app-version">v2.0.3</strong></span>
+              <button id="btn-check-update" class="tool-btn primary">检查更新</button>
+            </div>
+            <div id="update-status" class="update-status"></div>
+            <button id="btn-do-update" class="tool-btn primary hidden">立即下载并重启更新</button>
+          </div>
+        </div>
+      </div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

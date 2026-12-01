@@ -316,5 +316,71 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
+// 设置与更新弹窗
+const settingsModal = document.getElementById("settings-modal")!;
+const appVersionEl = document.getElementById("app-version")!;
+const updateStatusEl = document.getElementById("update-status")!;
+const btnDoUpdate = document.getElementById("btn-do-update")!;
+let pendingDownloadUrl = "";
+
+document.getElementById("btn-settings")!.onclick = async () => {
+  settingsModal.classList.remove("hidden");
+  try {
+    const ver = await invoke<string>("get_app_version");
+    appVersionEl.textContent = `v${ver}`;
+  } catch {
+    // ignore
+  }
+};
+
+document.getElementById("btn-settings-close")!.onclick = () => {
+  settingsModal.classList.add("hidden");
+};
+
+settingsModal.onclick = (e) => {
+  if (e.target === settingsModal) settingsModal.classList.add("hidden");
+};
+
+document.getElementById("btn-win-assoc")!.onclick = async () => {
+  try {
+    const msg = await invoke<string>("install_windows_integration");
+    updateStatusEl.textContent = msg;
+  } catch (e) {
+    updateStatusEl.textContent = `注册失败: ${e}`;
+  }
+};
+
+document.getElementById("btn-check-update")!.onclick = async () => {
+  updateStatusEl.textContent = "正在检查 GitHub Releases 更新...";
+  btnDoUpdate.classList.add("hidden");
+  try {
+    const info = await invoke<{
+      has_update: boolean;
+      current_version: string;
+      latest_version: string;
+      download_url: string;
+    }>("check_update");
+    if (info.has_update) {
+      pendingDownloadUrl = info.download_url;
+      updateStatusEl.textContent = `发现新版本 v${info.latest_version}（当前 v${info.current_version}）`;
+      btnDoUpdate.classList.remove("hidden");
+    } else {
+      updateStatusEl.textContent = `当前已是最新版本 v${info.current_version}`;
+    }
+  } catch (e) {
+    updateStatusEl.textContent = `检查更新失败: ${e}`;
+  }
+};
+
+btnDoUpdate.onclick = async () => {
+  if (!pendingDownloadUrl) return;
+  updateStatusEl.textContent = "正在下载新版本并准备重启...";
+  try {
+    await invoke("install_update", { downloadUrl: pendingDownloadUrl });
+  } catch (e) {
+    updateStatusEl.textContent = `更新失败: ${e}`;
+  }
+};
+
 // 启动默认空白标签
 createNewTab();
