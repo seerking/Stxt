@@ -228,19 +228,23 @@ function closeTab(id: number) {
   }
 }
 
+async function openFileByPath(p: string) {
+  const existing = tabs.find((t) => t.path === p);
+  if (existing) {
+    switchTab(existing.id);
+    return;
+  }
+  const res = await invoke<FileReadResult>("read_text_file", { path: p });
+  const name = p.split(/[\\/]/).pop() || p;
+  createNewTab(name, p, res.content, res.encoding);
+}
+
 async function openFileDialog() {
   const selected = await open({ multiple: true });
   if (!selected) return;
   const paths = Array.isArray(selected) ? selected : [selected];
   for (const p of paths) {
-    const existing = tabs.find((t) => t.path === p);
-    if (existing) {
-      switchTab(existing.id);
-      continue;
-    }
-    const res = await invoke<FileReadResult>("read_text_file", { path: p });
-    const name = p.split(/[\\/]/).pop() || p;
-    createNewTab(name, p, res.content, res.encoding);
+    await openFileByPath(p);
   }
 }
 
@@ -388,5 +392,22 @@ document.getElementById("win-min")!.onclick = () => appWindow.minimize();
 document.getElementById("win-max")!.onclick = () => appWindow.toggleMaximize();
 document.getElementById("win-close")!.onclick = () => appWindow.close();
 
-// 启动默认空白标签
-createNewTab();
+async function initStartup() {
+  try {
+    const cliFiles = await invoke<string[]>("get_cli_files");
+    for (const p of cliFiles) {
+      try {
+        await openFileByPath(p);
+      } catch (e) {
+        console.error("打开启动文件失败:", p, e);
+      }
+    }
+  } catch (e) {
+    console.error("获取启动参数失败:", e);
+  }
+  if (tabs.length === 0) {
+    createNewTab();
+  }
+}
+
+initStartup();

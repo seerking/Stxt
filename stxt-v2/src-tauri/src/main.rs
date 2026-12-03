@@ -26,6 +26,21 @@ fn get_app_version() -> String {
 }
 
 #[tauri::command]
+fn get_cli_files() -> Vec<String> {
+    std::env::args_os()
+        .skip(1)
+        .filter_map(|arg| {
+            let s = arg.to_string_lossy().into_owned();
+            if s.starts_with('-') || s.is_empty() {
+                None
+            } else {
+                Some(s)
+            }
+        })
+        .collect()
+}
+
+#[tauri::command]
 fn read_text_file(path: String) -> Result<FileReadResult, String> {
     let bytes = fs::read(&path).map_err(|e| format!("读取文件失败: {e}"))?;
     if bytes.is_empty() {
@@ -166,6 +181,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             get_app_version,
+            get_cli_files,
             read_text_file,
             write_text_file,
             check_update,
