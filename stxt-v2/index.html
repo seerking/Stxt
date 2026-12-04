@@ -11,11 +11,29 @@
       <!-- 顶部标签栏（兼作无边框标题栏，可拖动） -->
       <header id="tab-bar" class="tab-bar" data-tauri-drag-region>
         <div id="tabs-container" class="tabs-container" data-tauri-drag-region></div>
-        <button id="btn-new-tab" class="icon-btn" title="新建标签 (Ctrl+N)">+</button>
+        <button id="btn-new-tab" class="icon-btn" title="新建标签 (Ctrl+N)">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 5v14"/>
+            <path d="M5 12h14"/>
+          </svg>
+        </button>
         <div class="win-controls">
-          <button id="win-min" class="win-btn" title="最小化">─</button>
-          <button id="win-max" class="win-btn" title="最大化/还原">□</button>
-          <button id="win-close" class="win-btn close" title="关闭">×</button>
+          <button id="win-min" class="win-btn" title="最小化">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 12h14"/>
+            </svg>
+          </button>
+          <button id="win-max" class="win-btn" title="最大化/还原">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="4" width="16" height="16" rx="2"/>
+            </svg>
+          </button>
+          <button id="win-close" class="win-btn close" title="关闭">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 6 6 18"/>
+              <path d="m6 6 12 12"/>
+            </svg>
+          </button>
         </div>
       </header>
 
@@ -45,6 +63,8 @@
         <div class="toolbar-group">
           <select id="font-family" class="font-select" title="编辑器字体">
             <option value='"Cascadia Code", "Microsoft YaHei UI", monospace'>Cascadia Code</option>
+            <option value='"Maple Mono CN", "Maple Mono", "Microsoft YaHei UI", monospace'>Maple Mono CN</option>
+            <option value='"OpenMono Nerd", "OpenMono Nerd Font", "Microsoft YaHei UI", monospace'>OpenMono Nerd</option>
             <option value='"Consolas", "Microsoft YaHei UI", monospace'>Consolas</option>
             <option value='"Microsoft YaHei UI", "Segoe UI", sans-serif'>微软雅黑</option>
             <option value='"SimSun", "NSimSun", serif'>宋体</option>
