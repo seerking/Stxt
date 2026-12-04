@@ -317,6 +317,11 @@ html, body, #app {
 
 .editor-pane .cm-scroller {
   overflow: auto;
+  font-family: var(--editor-font, "Cascadia Code", "Consolas", "Microsoft YaHei UI", monospace);
+}
+
+.editor-pane .cm-content {
+  font-family: inherit;
 }
 
 .preview-pane {
