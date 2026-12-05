@@ -1,101 +1,109 @@
-# Stxt — 极速轻量文本编辑器与文档查看器
+# Stxt — 极速轻量文本、Markdown 编辑器与图片查看器
 
-基于 **Rust + GPUI 0.2.2**（GPU 硬件加速 UI + Windows DirectWrite）打造的桌面端轻量编辑器与多格式查看器。
+基于 **Tauri 2（Rust）+ TypeScript + CodeMirror 6** 打造的 Windows 轻量桌面文本编辑器，兼顾秒开体验、Markdown 沉浸阅读与便捷看图。
 
-当前版本：**v0.6.8**（Windows 10/11 x64）。项目处于早期阶段，欢迎通过 [Issues](https://github.com/seerking/Stxt/issues) 反馈问题。
+当前版本：**v2.0.13**（Windows 10/11 x64）。欢迎通过 [Issues](https://github.com/seerking/Stxt/issues) 反馈问题或提出建议。
 
 ## 下载与安装
 
-1. 打开 [Releases](https://github.com/seerking/Stxt/releases/latest)，下载 `Stxt-win64-vX.Y.Z.zip`。
-2. 解压后得到 `Stxt.exe`、`Stxt-pdf-worker.exe` 与 `pdfium.dll`，**必须放在同一目录**即可使用，无需安装。缺 `Stxt-pdf-worker.exe` 时 PDF 无法查看；缺 `pdfium.dll` 时 PDF 页面编辑不可用。
-3. 若同目录或 `PATH` 中存在 `mutool.exe`，PDF 渲染会自动优先使用 MuPDF 引擎，否则使用内置的纯 Rust `hayro` 引擎。
+1. 打开 [Releases](https://github.com/seerking/Stxt/releases/latest)，下载单文件 `Stxt.exe` 或便携压缩包 `Stxt-win64-vX.Y.Z.zip`。
+2. 便携单文件设计，解压（或直接运行 `Stxt.exe`）即可使用，无需安装。
 
 **系统要求**
 
 - Windows 10/11 x64。
-- Markdown/HTML 预览依赖 **WebView2 Runtime**（Windows 11 自带；部分 Windows 10 机器需自行安装）。
-- 图片与文本编辑、PDF 查看不依赖浏览器运行时。
-- PDF 页面编辑依赖随包提供的 `pdfium.dll`（Windows x64）。
+- 需要 **Microsoft Edge WebView2 Runtime**（Windows 11 默认自带；部分 Windows 10 系统如缺少请先安装）。
 
 **关于 SmartScreen 与文件校验**
 
-当前发布包尚未进行 Authenticode 代码签名，首次运行时 Windows 可能提示“已保护你的电脑”。可点击“更多信息 → 仍要运行”，或先按下面的方式校验下载文件：
+当前发布包尚未进行 Authenticode 代码签名，首次运行时 Windows 可能提示“已保护你的电脑”。可点击“更多信息 → 仍要运行”，或先按以下方式核对官方发布的 `SHA256SUMS.txt`：
 
 ```powershell
-# 将文件与官方 SHA256SUMS.txt 放在同一目录后执行
-Get-FileHash .\Stxt-win64-v0.6.8.zip -Algorithm SHA256
+# 将下载文件与 SHA256SUMS.txt 放在同一目录后执行
+Get-FileHash .\Stxt-win64-v2.0.13.zip -Algorithm SHA256
+Get-FileHash .\Stxt.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
-哈希一致再运行；应用内自动更新也会强制校验 `SHA256SUMS.txt`，校验失败会中止更新。
-
 ## 核心特性
 
-- **极速秒开**：无启动画面、无登录、无后台常驻、无 LSP / 插件膨胀；WebView2 与独立 PDF 子进程均采用懒加载机制。
-- **中文零乱码**：DirectWrite 原生中文字体渲染；内置 `chardetng` 自动识别 UTF-8 / UTF-8 BOM / UTF-16 / GBK / GB18030 / Big5 / Shift_JIS，支持状态栏一键“重新以…编码打开”，并内置微信/QQ 常见**文件名乱码一键修复**。
-- **文本编辑与防丢**：基于 `ropey` 大文本零拷贝缓冲 + 虚拟滚动渲染，支持中文输入法（IME）、自动缩进、括号/引号自动配对、按词移动、选区缩进/反缩进、多标签页瞬时切换、撤销/重做、会话恢复（路径/光标/滚动/分屏比例/页码/缩放）、定时与失焦自动草稿崩溃恢复。
-- **查找与替换**：支持大小写敏感、全词匹配、正则表达式与 `$1` 捕获组替换，正则错误会在查找栏直接提示。
-- **MD / HTML 双栏实时预览**：Markdown（`pulldown-cmark` GFM）与 HTML（完整执行 CSS/JS）双栏分屏，300ms 后台防抖刷新，可拖动分隔条调比例、切换仅编辑/双栏/仅预览，且全应用仅复用单个懒加载 WebView2 实例；明暗切换时预览区自动跟随。
-- **图片与独立进程 PDF 查看**：
-  - 图片（PNG/JPG/GIF/WebP/BMP）：GPUI 原生 GPU 渲染，支持适应窗口、1:1、缩放、左右旋转 90°。
-  - PDF：由独立隔离的 `Stxt-pdf-worker.exe` 子进程负责解析与光栅化（优先调用 MuPDF `mutool`，内置纯 Rust `hayro` 引擎兜底），支持**连续滚动/单页切换、页码跳转（Ctrl+G）、适宽/100% 缩放、Ctrl+滚轮缩放**，配合 LRU 页面缓存与前后页预取，界面线程永不阻塞。
-  - **PDF 页面编辑**：工具栏“编辑”模式支持页面左转/右转、删除、上移/下移、撤销/重做；修改直接保存，首次编辑前自动生成 `.stxt-bak` 原文件备份。基于 PDFium（`pdfium.dll`），编辑操作在后台线程执行。
-- **Windows 系统集成**：单实例运行、拖放打开文件、一键安装/移除当前用户右键菜单“用 Stxt 打开”与轻量格式关联（显式跳过 `.doc/.docx/.xls/.xlsx/.ppt/.pptx`，保留给 WPS 处理）。
-- **主题与字体**：支持跟随系统 / 浅色 / 深色三态切换，内置常用中文字体并支持导入外部 `.ttf/.otf/.ttc` 字体文件并持久化。
+- **一体化轻量界面与多主题风格**：无边框集成标签栏、Notepad-- 风格顶部菜单栏（文件/编辑/搜索/视图）与紧凑工具栏；内置三套界面风格（**云母 Fluent** / **纸墨 Editorial** / **极客 Geek**），支持浅色 / 深色切换与窗口置顶。
+- **CodeMirror 6 文本与代码编辑**：支持多标签页、行号、自动换行、语法高亮（Markdown / JSON / HTML / CSS / JavaScript / TypeScript 等）、查找与替换、跳转指定行、撤销/重做、可调延迟自动保存与会话恢复。
+- **五色文本荧光笔**：支持青 / 黄 / 绿 / 粉 / 橙五色对选区或当前行添加荧光笔高亮标记，按文件路径自动持久化保存，下次打开自动还原。
+- **Markdown 阅读模式、双栏预览与目录大纲**：基于 `marked` 渲染，支持**编辑 / 阅读 / 双栏实时预览**三种模式切换（可设置打开 `.md` 时默认进入阅读模式）、侧边 **TOC 目录大纲**跳转，以及预览图片点击灯箱放大查看。
+- **中文零乱码与编码切换**：Rust 后端集成 `chardetng` + `encoding_rs`，自动识别 UTF-8（含 BOM）、GBK、GB18030 等常见中文编码，并支持状态栏一键按指定编码重新读取或保存。
+- **内置图片查看器**：支持 `PNG / JPG / JPEG / GIF / WebP / BMP / SVG / ICO / AVIF`（单图上限 50 MB），支持滚轮缩放、拖拽平移、90° 旋转、水平翻转、适应窗口/1:1、棋盘格/深色/浅色画布背景切换，以及同目录图片前后翻页。
+- **自定义字体与本地导入**：可自由调整编辑器字体、字号与行高，支持在设置中心导入 `.ttf / .otf / .woff2 / .woff` 本地字体（单文件上限 30 MB，存放于程序目录 `fonts/` 下）。
+- **Windows 系统集成与断点续传更新**：
+  - 支持单实例运行、命令行/拖放打开文件，以及设置中心一键注册或移除当前用户右键菜单“用 Stxt 打开”。
+  - 内置应用内更新器，支持实时进度/网速显示、**暂停 / 继续 / 取消与断点续传**，并提供“自动（镜像优先 + GitHub 直连回退）/ 仅镜像 / 仅直连”线路选择。
 
 ## 常用快捷键
 
+### 文件、编辑与视图
+
 | 操作 | 快捷键 |
 |---|---|
-| 保存 / 另存为 | `Ctrl+S` / `Ctrl+Shift+S` |
-| 撤销 / 重做 | `Ctrl+Z` / `Ctrl+Y` 或 `Ctrl+Shift+Z` |
-| 编辑位置后退 / 前进 | `Alt+←` / `Alt+→`（也支持鼠标侧键） |
-| 上一个 / 下一个标签 | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
 | 新建 / 打开 / 关闭标签 | `Ctrl+N` / `Ctrl+O` / `Ctrl+W` |
-| 查找 / 替换 / 跳转行 | `Ctrl+F` / `Ctrl+H` / `Ctrl+G` |
-| 按词移动 / 选择 | `Ctrl+←/→` / `Ctrl+Shift+←/→` |
-| 文档开头 / 结尾 | `Ctrl+Home` / `Ctrl+End` |
-| 缩进 / 反缩进 | `Tab` / `Shift+Tab`（有选区时作用于整段） |
-| 自动配对 | 输入 `(` `[` `{` `"` 自动补全；在配对中间按 `Backspace` 成对删除 |
-| 打印 / 导出 PDF | `Ctrl+P` |
-| PDF 上一页 / 下一页 | `PageUp` / `PageDown` |
-| PDF 跳转页码 | `Ctrl+G` |
+| 保存 / 另存为 | `Ctrl+S` / `Ctrl+Shift+S` |
+| 撤销 / 重做 | `Ctrl+Z` / `Ctrl+Y` |
+| 查找与替换 | `Ctrl+F` |
+| 跳转到指定行 | `Ctrl+G` |
+| 荧光笔标记选区或当前行 | `Ctrl+Shift+H` |
+| 取消光标/选区荧光笔标记 | `Ctrl+Alt+H` |
+| 增大 / 减小 / 重置字号 | `Ctrl++` / `Ctrl+-` / `Ctrl+0` |
+| 打开顶部菜单（文件/编辑/搜索/视图） | `Alt+F` / `Alt+E` / `Alt+S` / `Alt+V` |
+| 关闭弹窗、菜单或图片灯箱 | `Esc` |
+
+### 图片查看模式
+
+| 操作 | 快捷键 |
+|---|---|
+| 同目录上一张 / 下一张 | `←` / `→` |
+| 顺时针旋转 90° | `R` |
+| 放大 / 缩小 / 适应窗口 | `+` / `-` / `0` |
 
 ## 从源码构建
 
-需要 Rust stable 工具链与 MSVC 构建环境（Visual Studio Build Tools，含 Windows SDK）。
+需要 **Node.js 20+**、**Rust stable** 工具链与 MSVC 构建环境（Visual Studio Build Tools，含 Windows SDK）。
 
 ```powershell
-# 运行单元测试
-cargo test --workspace
+# 进入 v2 项目目录
+cd stxt-v2
 
-# 编译 Release 优化版（生成 Stxt.exe 与同目录 Stxt-pdf-worker.exe）
-cargo build --release --workspace
+# 安装前端依赖
+npm install
+
+# 启动本地开发预览
+npm run tauri dev
+
+# 构建 Release 版本
+npm run tauri build
 ```
 
-产物位于 Cargo 默认的 `target\release\`（也可通过 `CARGO_TARGET_DIR` 环境变量指定）：
+构建产物位于：
 
-- `Stxt.exe`（主程序）
-- `Stxt-pdf-worker.exe`（独立 PDF 渲染子进程，需与主程序位于同一目录）
+- 单文件可执行程序：`stxt-v2/src-tauri/target/release/stxt-v2.exe`
+- NSIS 安装包：`stxt-v2/src-tauri/target/release/bundle/nsis/`
 
-仓库不再提交机器相关的 `.cargo/config.toml`。如果希望把构建缓存放到其他磁盘、避免同步盘产生大量临时文件，请在本机创建该文件（已被 `.gitignore` 忽略）：
+## 项目结构
 
-```toml
-[build]
-target-dir = "D:/cargo-target/Stxt"
+```text
+Stxt/
+├── stxt-v2/                 # Stxt v2 主工程（Tauri 2 + TypeScript + CodeMirror 6）
+│   ├── src/                 # 前端编辑器、荧光笔、图片查看器与样式
+│   ├── src-tauri/           # Rust 后端（文件编解码、字体管理、右键菜单、断点续传更新）
+│   └── package.json
+├── assets/                  # 应用与文件类型图标资源
+├── docs/                    # 测试与参考文档
+└── .github/workflows/       # Windows CI 构建与自动发布流程
 ```
 
-## 数据持久化路径
+## 数据与存储位置
 
-- 配置文件（主题/字体/字号）：`%APPDATA%\Stxt\config.json`
-- 会话恢复（标签/光标/滚动/窗口位置）：`%APPDATA%\Stxt\session.json`
-- 崩溃恢复草稿：`%APPDATA%\Stxt\drafts\`
-
-## 安全与更新
-
-- 应用内更新仅下载 GitHub Release 中的便携 ZIP，并用同版本的 `SHA256SUMS.txt` 校验；哈希不匹配会立即中止。
-- 更新脚本会在当前进程退出后替换 `Stxt.exe` / `Stxt-pdf-worker.exe` 并自动重启。
-- 代码签名尚未启用（需要维护者配置证书 secrets），因此暂不提供签名校验链。
+- **偏好设置、会话与荧光笔记录**：存储在应用 WebView2 本地存储（`localStorage`）中。
+- **自定义导入字体**：`Stxt.exe` 同目录下的 `fonts/` 文件夹。
+- **右键菜单注册表路径**（仅当前用户）：`HKCU\Software\Classes\*\shell\OpenWithStxt`。
 
 ## 许可证
 
