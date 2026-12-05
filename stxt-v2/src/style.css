@@ -1552,8 +1552,9 @@ input:focus-visible {
   transition: transform var(--motion) ease;
 }
 
-/* 状态栏编码切换按钮与向上弹出菜单 */
-.encoding-wrap {
+/* 状态栏编码 / 文件类型切换按钮与向上弹出菜单 */
+.encoding-wrap,
+.filetype-wrap {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -1577,6 +1578,58 @@ input:focus-visible {
   left: auto;
   right: 0;
   min-width: 176px;
+}
+
+/* 新建标签文件类型选择浮层（CPUI Popover） */
+.new-tab-type-menu {
+  position: fixed;
+  top: 0;
+  left: 0;
+  min-width: 224px;
+  padding: 5px;
+  z-index: 140;
+}
+
+.filetype-item-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.filetype-ext-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 38px;
+  padding: 1px 5px;
+  border-radius: var(--radius-sm);
+  background: var(--muted-bg);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-family: "Cascadia Code", "Consolas", monospace;
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.dropdown-item.kbd-active {
+  background: var(--muted-bg);
+  color: var(--text);
+}
+
+.dropdown-item.kbd-active .filetype-ext-badge {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.dropdown-item.selected-type {
+  color: var(--accent);
+  font-weight: 550;
+}
+
+.dropdown-item.selected-type .filetype-ext-badge {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent);
 }
 
 /* 拖放文件全屏提示遮罩 */

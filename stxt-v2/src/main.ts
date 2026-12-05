@@ -2,17 +2,22 @@ import { EditorState, Compartment } from "@codemirror/state";
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, undo, redo, selectAll } from "@codemirror/commands";
 import { searchKeymap, openSearchPanel, findNext, findPrevious } from "@codemirror/search";
-import { markdown } from "@codemirror/lang-markdown";
-import { json } from "@codemirror/lang-json";
-import { html } from "@codemirror/lang-html";
-import { css } from "@codemirror/lang-css";
-import { javascript } from "@codemirror/lang-javascript";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { marked } from "marked";
+import {
+  FileTypeId,
+  buildSaveFilters,
+  buildUntitledTitle,
+  detectFileTypeFromName,
+  getFileTypeDef,
+  isFileTypeId,
+  langExtensionForFileType,
+  replaceUntitledExtension,
+} from "./fileTypes";
 import {
   HIGHLIGHT_COLORS,
   HighlightColor,
@@ -52,6 +57,7 @@ interface TabItem {
   title: string;
   path: string | null;
   encoding: string;
+  fileType: FileTypeId;
   dirty: boolean;
   viewMode: ViewMode;
   state: EditorState;
@@ -86,6 +92,12 @@ const imagePane = document.getElementById("image-pane")!;
 const statusPath = document.getElementById("status-path")!;
 const statusMode = document.getElementById("status-mode")!;
 const statusCursor = document.getElementById("status-cursor")!;
+const statusFileTypeWrap = document.getElementById("status-filetype-wrap")!;
+const statusFileType = document.getElementById("status-filetype")!;
+const filetypeMenu = document.getElementById("filetype-menu")!;
+const newTabTypeMenu = document.getElementById("new-tab-type-menu")!;
+const btnNewTab = document.getElementById("btn-new-tab")!;
+const btnToolbarNew = document.getElementById("btn-toolbar-new")!;
 const statusEncoding = document.getElementById("status-encoding")!;
 const statusLines = document.getElementById("status-lines")!;
 const btnPreview = document.getElementById("btn-preview")!;
@@ -161,37 +173,11 @@ document.getElementById("btn-font-inc")!.onclick = () => {
 };
 applyFontSettings();
 
-function langExtensionForPath(path: string | null) {
-  if (!path) return [];
-  const ext = path.split(".").pop()?.toLowerCase() ?? "";
-  switch (ext) {
-    case "md":
-    case "markdown":
-      return markdown();
-    case "json":
-    case "jsonl":
-      return json();
-    case "html":
-    case "htm":
-      return html();
-    case "css":
-      return css();
-    case "js":
-    case "ts":
-    case "jsx":
-    case "tsx":
-      return javascript({ typescript: ext.startsWith("t") });
-    default:
-      return [];
-  }
-}
-
 function isMarkdownFile(path: string | null, title?: string): boolean {
-  const name = (path || title || "").toLowerCase();
-  return name.endsWith(".md") || name.endsWith(".markdown");
+  return detectFileTypeFromName(path || title) === "md";
 }
 
-function createEditorState(content: string, path: string | null): EditorState {
+function createEditorState(content: string, path: string | null, fileType: FileTypeId = detectFileTypeFromName(path)): EditorState {
   const baseState = EditorState.create({
     doc: content,
     extensions: [
@@ -201,7 +187,7 @@ function createEditorState(content: string, path: string | null): EditorState {
       highlightField,
       history(),
       keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
-      langCompartment.of(langExtensionForPath(path)),
+      langCompartment.of(langExtensionForFileType(fileType)),
       wrapCompartment.of(wordWrapEnabled ? EditorView.lineWrapping : []),
       themeCompartment.of(isDark ? oneDark : []),
       EditorView.updateListener.of((update) => {
@@ -230,7 +216,7 @@ function createEditorState(content: string, path: string | null): EditorState {
 }
 
 const editorView = new EditorView({
-  state: createEditorState("", null),
+  state: createEditorState("", null, "txt"),
   parent: editorPane,
 });
 
@@ -351,6 +337,7 @@ function updateStatusBar() {
     const img = tab.imageData;
     statusMode.textContent = "看图模式";
     statusMode.classList.remove("hidden");
+    statusFileTypeWrap.classList.add("hidden");
     if (img && img.naturalWidth > 0) {
       statusCursor.textContent = `${img.naturalWidth} × ${img.naturalHeight}`;
     } else {
@@ -361,6 +348,12 @@ function updateStatusBar() {
     return;
   }
 
+  statusFileTypeWrap.classList.remove("hidden");
+  const typeDef = getFileTypeDef(tab.fileType);
+  statusFileType.textContent = typeDef.label;
+  for (const item of Array.from(filetypeMenu.querySelectorAll<HTMLButtonElement>("[data-switch-filetype]"))) {
+    item.classList.toggle("selected-type", item.dataset.switchFiletype === tab.fileType);
+  }
   statusEncoding.textContent = tab.encoding;
   const state = editorView.state;
   const pos = state.selection.main.head;
@@ -507,10 +500,11 @@ function applyViewMode(mode: ViewMode, focusEditor = false) {
 function toggleSplitView() {
   const tab = getActiveTab();
   if (!tab || tab.kind === "image") return;
+  const isMd = tab.fileType === "md" || isMarkdownFile(tab.path, tab.title);
   if (tab.viewMode === "md-read") {
     applyViewMode("md-split", true);
   } else if (tab.viewMode === "md-split") {
-    applyViewMode(isMarkdownFile(tab.path, tab.title) ? "md-read" : "edit", !isMarkdownFile(tab.path, tab.title));
+    applyViewMode(isMd ? "md-read" : "edit", !isMd);
   } else {
     applyViewMode("md-split", true);
   }
@@ -607,16 +601,57 @@ function switchTab(id: number) {
 }
 
 function createNewTab(
-  title = "未命名",
+  title?: string,
   path: string | null = null,
   content = "",
-  encoding = defaultNewEncoding
+  encoding = defaultNewEncoding,
+  fileType?: FileTypeId,
+  initialViewMode?: ViewMode
 ) {
   const id = nextTabId++;
-  const state = createEditorState(content, path);
-  const viewMode: ViewMode = isMarkdownFile(path, title) && mdDefaultReader ? "md-read" : "edit";
-  tabs.push({ id, kind: "text", title, path, encoding, dirty: false, viewMode, state });
+  const resolvedType: FileTypeId = fileType ?? detectFileTypeFromName(path || title);
+  const resolvedTitle = title ?? buildUntitledTitle(resolvedType, tabs.map((t) => t.title));
+  const state = createEditorState(content, path, resolvedType);
+  const viewMode: ViewMode =
+    initialViewMode ??
+    (resolvedType === "md" && path !== null && mdDefaultReader ? "md-read" : "edit");
+  tabs.push({
+    id,
+    kind: "text",
+    title: resolvedTitle,
+    path,
+    encoding,
+    fileType: resolvedType,
+    dirty: false,
+    viewMode,
+    state,
+  });
   switchTab(id);
+}
+
+function createNewTabByType(typeId: FileTypeId) {
+  const title = buildUntitledTitle(typeId, tabs.map((t) => t.title));
+  const viewMode: ViewMode = typeId === "md" ? "md-split" : "edit";
+  createNewTab(title, null, "", defaultNewEncoding, typeId, viewMode);
+}
+
+function setActiveTabFileType(typeId: FileTypeId) {
+  const tab = getActiveTab();
+  if (!tab || tab.kind !== "text") return;
+  tab.fileType = typeId;
+  if (!tab.path) {
+    const otherTitles = tabs.filter((t) => t.id !== tab.id).map((t) => t.title);
+    tab.title = replaceUntitledExtension(tab.title, typeId, otherTitles);
+  }
+  editorView.dispatch({
+    effects: langCompartment.reconfigure(langExtensionForFileType(typeId)),
+  });
+  tab.state = editorView.state;
+  renderTabs();
+  updateStatusBar();
+  if (tab.viewMode !== "edit") {
+    updatePreview();
+  }
 }
 
 function createImageTab(
@@ -633,9 +668,10 @@ function createImageTab(
     title,
     path,
     encoding: "IMG",
+    fileType: "txt",
     dirty: false,
     viewMode: "edit",
-    state: createEditorState("", null),
+    state: createEditorState("", null, "txt"),
     imageData,
   };
   tabs.push(tab);
@@ -657,7 +693,7 @@ function forceCloseTab(id: number) {
   if (idx === -1) return;
   tabs.splice(idx, 1);
   if (tabs.length === 0) {
-    createNewTab();
+    createNewTabByType("txt");
     return;
   }
   if (activeTabId === id) {
@@ -767,7 +803,10 @@ async function saveCurrentTab(forceSaveAs = false) {
   if (!tab || tab.kind === "image") return;
   let targetPath = tab.path;
   if (!targetPath || forceSaveAs) {
-    const chosen = await save({ defaultPath: tab.title });
+    const chosen = await save({
+      defaultPath: tab.title,
+      filters: buildSaveFilters(tab.fileType),
+    });
     if (!chosen) return;
     targetPath = chosen;
   }
@@ -779,9 +818,10 @@ async function saveCurrentTab(forceSaveAs = false) {
   });
   tab.path = targetPath;
   tab.title = targetPath.split(/[\\/]/).pop() || targetPath;
+  tab.fileType = detectFileTypeFromName(targetPath);
   tab.dirty = false;
   editorView.dispatch({
-    effects: langCompartment.reconfigure(langExtensionForPath(targetPath)),
+    effects: langCompartment.reconfigure(langExtensionForFileType(tab.fileType)),
   });
   renderTabs();
   updateStatusBar();
@@ -815,9 +855,82 @@ function ensureEditableModeForAction() {
   }
 }
 
+// 新建标签文件类型选择浮层（+ / 工具栏新建 / Ctrl+N 共用）
+const newTabTypeItems = Array.from(
+  newTabTypeMenu.querySelectorAll<HTMLButtonElement>("[data-pick-filetype]")
+);
+let newTabMenuActiveIdx = 0;
+let newTabMenuAnchor: HTMLElement | null = null;
+
+function isNewTabTypeMenuOpen(): boolean {
+  return !newTabTypeMenu.classList.contains("hidden");
+}
+
+function syncNewTabMenuHighlight() {
+  newTabTypeItems.forEach((btn, idx) => {
+    btn.classList.toggle("kbd-active", idx === newTabMenuActiveIdx);
+  });
+}
+
+function closeNewTabTypeMenu() {
+  newTabTypeMenu.classList.add("hidden");
+  newTabMenuAnchor = null;
+}
+
+function openNewTabTypeMenu(anchorEl: HTMLElement = btnNewTab, allowToggle = false) {
+  if (allowToggle && isNewTabTypeMenuOpen() && newTabMenuAnchor === anchorEl) {
+    closeNewTabTypeMenu();
+    return;
+  }
+  closeMenubar();
+  hlPaletteMenu.classList.add("hidden");
+  encodingMenu.classList.add("hidden");
+  filetypeMenu.classList.add("hidden");
+
+  newTabMenuAnchor = anchorEl;
+  newTabMenuActiveIdx = 0;
+  syncNewTabMenuHighlight();
+
+  newTabTypeMenu.classList.remove("hidden");
+  const rect = anchorEl.getBoundingClientRect();
+  const menuWidth = newTabTypeMenu.offsetWidth || 224;
+  const menuHeight = newTabTypeMenu.offsetHeight || 260;
+  const left = Math.max(8, Math.min(rect.left, window.innerWidth - menuWidth - 8));
+  const top = Math.min(rect.bottom + 5, window.innerHeight - menuHeight - 8);
+  newTabTypeMenu.style.left = `${left}px`;
+  newTabTypeMenu.style.top = `${Math.max(8, top)}px`;
+}
+
+newTabTypeItems.forEach((btn, idx) => {
+  btn.addEventListener("mouseenter", () => {
+    newTabMenuActiveIdx = idx;
+    syncNewTabMenuHighlight();
+  });
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    const typeId = btn.dataset.pickFiletype;
+    closeNewTabTypeMenu();
+    if (isFileTypeId(typeId)) {
+      createNewTabByType(typeId);
+    }
+  };
+});
+
+document.addEventListener("click", (e) => {
+  if (isNewTabTypeMenuOpen() && !newTabTypeMenu.contains(e.target as Node)) {
+    closeNewTabTypeMenu();
+  }
+});
+
 // 绑定按钮事件
-document.getElementById("btn-new-tab")!.onclick = () => createNewTab();
-document.getElementById("btn-toolbar-new")!.onclick = () => createNewTab();
+btnNewTab.onclick = (e) => {
+  e.stopPropagation();
+  openNewTabTypeMenu(btnNewTab, true);
+};
+btnToolbarNew.onclick = (e) => {
+  e.stopPropagation();
+  openNewTabTypeMenu(btnToolbarNew, true);
+};
 document.getElementById("btn-toolbar-open")!.onclick = () => openFileDialog();
 document.getElementById("btn-save")!.onclick = () => saveCurrentTab(false);
 document.getElementById("btn-undo")!.onclick = () => {
@@ -931,6 +1044,58 @@ document.getElementById("btn-theme")!.onclick = () => {
   });
 };
 
+// 新建标签类型菜单键盘导航（捕获阶段拦截，避免按键泄露到编辑器）
+window.addEventListener(
+  "keydown",
+  (e) => {
+    if (!isNewTabTypeMenuOpen()) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeNewTabTypeMenu();
+      return;
+    }
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      e.stopPropagation();
+      newTabMenuActiveIdx = (newTabMenuActiveIdx + 1) % newTabTypeItems.length;
+      syncNewTabMenuHighlight();
+      return;
+    }
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      e.stopPropagation();
+      newTabMenuActiveIdx =
+        (newTabMenuActiveIdx - 1 + newTabTypeItems.length) % newTabTypeItems.length;
+      syncNewTabMenuHighlight();
+      return;
+    }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      e.stopPropagation();
+      const target = newTabTypeItems[newTabMenuActiveIdx];
+      const typeId = target?.dataset.pickFiletype;
+      closeNewTabTypeMenu();
+      if (isFileTypeId(typeId)) {
+        createNewTabByType(typeId);
+      }
+      return;
+    }
+    if (!e.ctrlKey && !e.altKey && !e.metaKey && /^[1-7]$/.test(e.key)) {
+      const idx = Number(e.key) - 1;
+      const target = newTabTypeItems[idx];
+      const typeId = target?.dataset.pickFiletype;
+      if (isFileTypeId(typeId)) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeNewTabTypeMenu();
+        createNewTabByType(typeId);
+      }
+    }
+  },
+  true
+);
+
 // 全局快捷键
 window.addEventListener("keydown", (e) => {
   const key = e.key.toLowerCase();
@@ -942,7 +1107,7 @@ window.addEventListener("keydown", (e) => {
     openFileDialog();
   } else if (e.ctrlKey && !e.altKey && key === "n") {
     e.preventDefault();
-    createNewTab();
+    openNewTabTypeMenu(btnNewTab, false);
   } else if (e.ctrlKey && !e.altKey && key === "w") {
     e.preventDefault();
     if (activeTabId !== null) closeTab(activeTabId);
@@ -1557,7 +1722,7 @@ async function initStartup() {
   }
 
   if (tabs.length === 0) {
-    createNewTab();
+    createNewTabByType("txt");
   }
   saveSession();
 }
@@ -1579,6 +1744,9 @@ function closeMenubar() {
 
 function openMenubarByName(name: string) {
   hlPaletteMenu.classList.add("hidden");
+  closeNewTabTypeMenu();
+  filetypeMenu.classList.add("hidden");
+  encodingMenu.classList.add("hidden");
   openMenuName = name;
   for (const item of menubarItems) {
     const isTarget = item.dataset.menu === name;
@@ -1701,7 +1869,17 @@ gotoLineInput.addEventListener("keydown", (e) => {
 });
 
 // 1) 文件(F) 菜单项
-bindMenuAction("menu-file-new", () => createNewTab());
+bindMenuAction("menu-file-new", () => openNewTabTypeMenu(btnToolbarNew, false));
+for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>("#new-tab-submenu [data-new-filetype]"))) {
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    closeMenubar();
+    const typeId = btn.dataset.newFiletype;
+    if (isFileTypeId(typeId)) {
+      createNewTabByType(typeId);
+    }
+  };
+}
 bindMenuAction("menu-file-open", () => openFileDialog());
 bindMenuAction("menu-file-save", () => saveCurrentTab(false));
 bindMenuAction("menu-file-save-as", () => saveCurrentTab(true));
@@ -1896,6 +2074,29 @@ bindMenuAction("menu-view-settings", () => {
   document.getElementById("btn-settings")!.click();
 });
 
+// 状态栏文件类型切换菜单
+statusFileType.onclick = (e) => {
+  e.stopPropagation();
+  const tab = getActiveTab();
+  if (!tab || tab.kind === "image") return;
+  closeMenubar();
+  closeNewTabTypeMenu();
+  hlPaletteMenu.classList.add("hidden");
+  encodingMenu.classList.add("hidden");
+  filetypeMenu.classList.toggle("hidden");
+};
+
+for (const btn of Array.from(filetypeMenu.querySelectorAll<HTMLButtonElement>("[data-switch-filetype]"))) {
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    filetypeMenu.classList.add("hidden");
+    const typeId = btn.dataset.switchFiletype;
+    if (isFileTypeId(typeId)) {
+      setActiveTabFileType(typeId);
+    }
+  };
+}
+
 // 状态栏编码切换菜单（重读 / 转换保存编码）
 const encodingMenu = document.getElementById("encoding-menu")!;
 statusEncoding.onclick = (e) => {
@@ -1903,11 +2104,14 @@ statusEncoding.onclick = (e) => {
   const tab = getActiveTab();
   if (!tab || tab.kind === "image") return;
   closeMenubar();
+  closeNewTabTypeMenu();
   hlPaletteMenu.classList.add("hidden");
+  filetypeMenu.classList.add("hidden");
   encodingMenu.classList.toggle("hidden");
 };
 document.addEventListener("click", () => {
   encodingMenu.classList.add("hidden");
+  filetypeMenu.classList.add("hidden");
 });
 
 for (const btn of Array.from(encodingMenu.querySelectorAll<HTMLButtonElement>("[data-enc-reopen]"))) {
@@ -1924,7 +2128,7 @@ for (const btn of Array.from(encodingMenu.querySelectorAll<HTMLButtonElement>("[
       });
       tab.encoding = res.encoding;
       tab.dirty = false;
-      tab.state = createEditorState(res.content, tab.path);
+      tab.state = createEditorState(res.content, tab.path, tab.fileType);
       editorView.setState(tab.state);
       renderTabs();
       updateStatusBar();
@@ -1990,7 +2194,7 @@ window.addEventListener("drop", async (e) => {
       });
     } else {
       const text = await file.text();
-      createNewTab(file.name, null, text, "UTF-8");
+      createNewTab(file.name, null, text, "UTF-8", detectFileTypeFromName(file.name));
     }
   }
 });
@@ -2004,8 +2208,10 @@ window.addEventListener("keydown", (e) => {
       return;
     }
     closeMenubar();
+    closeNewTabTypeMenu();
     hlPaletteMenu.classList.add("hidden");
     encodingMenu.classList.add("hidden");
+    filetypeMenu.classList.add("hidden");
     gotoModal.classList.add("hidden");
     settingsModal.classList.add("hidden");
     cancelConfirmClose();

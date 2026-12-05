@@ -2,7 +2,7 @@
 
 基于 **Tauri 2（Rust）+ TypeScript + CodeMirror 6** 打造的 Windows 轻量桌面文本编辑器，兼顾秒开体验、Markdown 沉浸阅读与便捷看图。
 
-当前版本：**v2.0.14**（Windows 10/11 x64）。欢迎通过 [Issues](https://github.com/seerking/Stxt/issues) 反馈问题或提出建议。
+当前版本：**v2.0.15**（Windows 10/11 x64）。欢迎通过 [Issues](https://github.com/seerking/Stxt/issues) 反馈问题或提出建议。
 
 ## 下载与安装
 
@@ -20,7 +20,7 @@
 
 ```powershell
 # 将下载文件与 SHA256SUMS.txt 放在同一目录后执行
-Get-FileHash .\Stxt-win64-v2.0.14.zip -Algorithm SHA256
+Get-FileHash .\Stxt-win64-v2.0.15.zip -Algorithm SHA256
 Get-FileHash .\Stxt.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```

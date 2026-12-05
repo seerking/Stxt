@@ -43,7 +43,18 @@
         <div class="menubar-item" data-menu="file">
           <button class="menubar-trigger" type="button">文件(<u>F</u>)</button>
           <div class="dropdown-menu menubar-dropdown hidden" role="menu">
-            <button id="menu-file-new" class="dropdown-item" type="button"><span>新建标签</span><kbd>Ctrl+N</kbd></button>
+            <div class="dropdown-submenu-wrap">
+              <button id="menu-file-new" class="dropdown-item" type="button"><span>新建标签</span><kbd>Ctrl+N ▸</kbd></button>
+              <div id="new-tab-submenu" class="dropdown-menu dropdown-submenu hidden">
+                <button class="dropdown-item" data-new-filetype="txt" type="button"><span>纯文本</span><kbd>.txt</kbd></button>
+                <button class="dropdown-item" data-new-filetype="md" type="button"><span>Markdown</span><kbd>.md</kbd></button>
+                <button class="dropdown-item" data-new-filetype="json" type="button"><span>JSON</span><kbd>.json</kbd></button>
+                <button class="dropdown-item" data-new-filetype="html" type="button"><span>HTML</span><kbd>.html</kbd></button>
+                <button class="dropdown-item" data-new-filetype="css" type="button"><span>CSS</span><kbd>.css</kbd></button>
+                <button class="dropdown-item" data-new-filetype="js" type="button"><span>JavaScript</span><kbd>.js</kbd></button>
+                <button class="dropdown-item" data-new-filetype="ts" type="button"><span>TypeScript</span><kbd>.ts</kbd></button>
+              </div>
+            </div>
             <button id="menu-file-open" class="dropdown-item" type="button"><span>打开文件 / 图片...</span><kbd>Ctrl+O</kbd></button>
             <div class="dropdown-submenu-wrap">
               <button class="dropdown-item" type="button"><span>最近打开</span><kbd>▸</kbd></button>
@@ -359,6 +370,19 @@
         <div class="status-right">
           <span id="status-mode" class="status-pill hidden">Markdown 阅读</span>
           <span id="status-cursor">行 1, 列 1</span>
+          <div id="status-filetype-wrap" class="filetype-wrap">
+            <button id="status-filetype" class="status-pill status-pill-btn" type="button" title="点击切换当前标签文件类型与语法高亮">纯文本</button>
+            <div id="filetype-menu" class="dropdown-menu encoding-menu hidden" role="menu">
+              <div class="hl-palette-title">切换文件类型</div>
+              <button class="dropdown-item" data-switch-filetype="txt" type="button"><span class="filetype-item-main"><span class="filetype-ext-badge">.txt</span><span>纯文本</span></span></button>
+              <button class="dropdown-item" data-switch-filetype="md" type="button"><span class="filetype-item-main"><span class="filetype-ext-badge">.md</span><span>Markdown</span></span></button>
+              <button class="dropdown-item" data-switch-filetype="json" type="button"><span class="filetype-item-main"><span class="filetype-ext-badge">.json</span><span>JSON</span></span></button>
+              <button class="dropdown-item" data-switch-filetype="html" type="button"><span class="filetype-item-main"><span class="filetype-ext-badge">.html</span><span>HTML</span></span></button>
+              <button class="dropdown-item" data-switch-filetype="css" type="button"><span class="filetype-item-main"><span class="filetype-ext-badge">.css</span><span>CSS</span></span></button>
+              <button class="dropdown-item" data-switch-filetype="js" type="button"><span class="filetype-item-main"><span class="filetype-ext-badge">.js</span><span>JavaScript</span></span></button>
+              <button class="dropdown-item" data-switch-filetype="ts" type="button"><span class="filetype-item-main"><span class="filetype-ext-badge">.ts</span><span>TypeScript</span></span></button>
+            </div>
+          </div>
           <div class="encoding-wrap">
             <button id="status-encoding" class="status-pill status-pill-btn" type="button" title="点击切换编码或按指定编码重读">UTF-8</button>
             <div id="encoding-menu" class="dropdown-menu encoding-menu hidden">
@@ -376,6 +400,18 @@
           <span id="status-lines">共 1 行</span>
         </div>
       </footer>
+
+      <!-- 新建标签文件类型选择浮层（+ / 工具栏新建 / Ctrl+N 共用） -->
+      <div id="new-tab-type-menu" class="dropdown-menu new-tab-type-menu hidden" role="menu">
+        <div class="hl-palette-title">新建文件类型</div>
+        <button class="dropdown-item" data-pick-filetype="txt" type="button"><span class="filetype-item-main"><span class="filetype-ext-badge">.txt</span><span>纯文本</span></span><kbd>1</kbd></button>
+        <button class="dropdown-item" data-pick-filetype="md" type="button"><span class="filetype-item-main"><span class="filetype-ext-badge">.md</span><span>Markdown</span></span><kbd>2</kbd></button>
+        <button class="dropdown-item" data-pick-filetype="json" type="button"><span class="filetype-item-main"><span class="filetype-ext-badge">.json</span><span>JSON</span></span><kbd>3</kbd></button>
+        <button class="dropdown-item" data-pick-filetype="html" type="button"><span class="filetype-item-main"><span class="filetype-ext-badge">.html</span><span>HTML</span></span><kbd>4</kbd></button>
+        <button class="dropdown-item" data-pick-filetype="css" type="button"><span class="filetype-item-main"><span class="filetype-ext-badge">.css</span><span>CSS</span></span><kbd>5</kbd></button>
+        <button class="dropdown-item" data-pick-filetype="js" type="button"><span class="filetype-item-main"><span class="filetype-ext-badge">.js</span><span>JavaScript</span></span><kbd>6</kbd></button>
+        <button class="dropdown-item" data-pick-filetype="ts" type="button"><span class="filetype-item-main"><span class="filetype-ext-badge">.ts</span><span>TypeScript</span></span><kbd>7</kbd></button>
+      </div>
 
       <!-- 拖放文件提示遮罩 -->
       <div id="drop-overlay" class="drop-overlay hidden">
@@ -708,7 +744,7 @@
                   <div class="settings-group-title">软件更新（支持 HTTP 断点续传）</div>
                   <div class="setting-row">
                     <div class="setting-info">
-                      <div class="setting-name">当前版本：<strong id="app-version">v2.0.14</strong></div>
+                      <div class="setting-name">当前版本：<strong id="app-version">v2.0.15</strong></div>
                       <div class="setting-desc">支持暂停续传与断线自动切换加速镜像</div>
                     </div>
                     <button id="btn-check-update" class="tool-btn primary" type="button">检查更新</button>
