@@ -91,11 +91,14 @@ const statusLines = document.getElementById("status-lines")!;
 const btnPreview = document.getElementById("btn-preview")!;
 const btnToc = document.getElementById("btn-toc")!;
 const btnPin = document.getElementById("btn-pin")!;
-const fontFamilySelect = document.getElementById("font-family") as HTMLSelectElement;
 const fontSizeLabel = document.getElementById("font-size-label")!;
 
+const DEFAULT_EDITOR_FONT = '"Cascadia Code", "Microsoft YaHei UI", monospace';
 let editorFontSize = Number(localStorage.getItem("stxt_font_size") || "14");
-let editorFontFamily = localStorage.getItem("stxt_font_family") || fontFamilySelect.value;
+let editorFontFamily = localStorage.getItem("stxt_font_family") || DEFAULT_EDITOR_FONT;
+if (editorFontFamily.includes("Maple Mono CN") || editorFontFamily.includes("OpenMono Nerd")) {
+  editorFontFamily = DEFAULT_EDITOR_FONT;
+}
 let editorLineHeight = Number(localStorage.getItem("stxt_line_height") || "1.65");
 let restoreSessionEnabled = localStorage.getItem("stxt_restore_session") !== "false";
 let mdDefaultReader = localStorage.getItem("stxt_md_reader") !== "false";
@@ -142,18 +145,12 @@ function applyFontSettings() {
   document.documentElement.style.setProperty("--editor-font", editorFontFamily);
   document.documentElement.style.setProperty("--editor-line-height", String(editorLineHeight));
   fontSizeLabel.textContent = `${editorFontSize}px`;
-  fontFamilySelect.value = editorFontFamily;
   const setFontEl = document.getElementById("set-font-family") as HTMLSelectElement | null;
   if (setFontEl) setFontEl.value = editorFontFamily;
   localStorage.setItem("stxt_font_size", String(editorFontSize));
   localStorage.setItem("stxt_font_family", editorFontFamily);
   localStorage.setItem("stxt_line_height", String(editorLineHeight));
 }
-
-fontFamilySelect.onchange = () => {
-  editorFontFamily = fontFamilySelect.value;
-  applyFontSettings();
-};
 document.getElementById("btn-font-dec")!.onclick = () => {
   editorFontSize -= 1;
   applyFontSettings();
@@ -1063,7 +1060,7 @@ const fontImportStatus = document.getElementById("font-import-status")!;
 const customFontsListEl = document.getElementById("custom-fonts-list")!;
 
 function syncCustomFontOptions() {
-  const selects = [fontFamilySelect, setFontFamily];
+  const selects = [setFontFamily];
   for (const sel of selects) {
     sel.querySelector('optgroup[data-custom-fonts="1"]')?.remove();
     if (customFonts.length > 0) {
