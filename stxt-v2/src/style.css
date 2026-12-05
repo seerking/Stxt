@@ -16,134 +16,205 @@
 
 /* ==========================================================================
    1. 主题变量系统：3 套风格 (editorial / fluent / geek) × 明暗双色
+      核心原则：清晰区分 顶部标签栏 / 工具栏 / 行号栏 / 内容页画布 四层色彩
    ========================================================================== */
 
 /* 默认 & 云母现代风 (Fluent - Light) */
 :root,
 :root[data-style="fluent"] {
-  --bg: #f3f3f3;
-  --panel: rgba(255, 255, 255, 0.78);
+  --bg: #ffffff;
+  --editor-bg: #ffffff;
+  --editor-gutter-bg: #f4f6f9;
+  --tabbar-bg: #dfe4ec;
+  --toolbar-bg: #f1f4f8;
+  --panel: #f1f4f8;
   --panel-solid: #ffffff;
-  --panel-alt: #eaeaea;
-  --tab-active: #ffffff;
-  --tab-hover: rgba(0, 0, 0, 0.045);
-  --border: rgba(0, 0, 0, 0.08);
-  --border-strong: rgba(0, 0, 0, 0.14);
-  --text: #1b1b1b;
-  --muted: #616161;
+  --panel-alt: #e6ebf2;
+  --tab-active: #f1f4f8;
+  --tab-hover: rgba(15, 23, 42, 0.06);
+  --border: rgba(15, 23, 42, 0.11);
+  --border-strong: rgba(15, 23, 42, 0.2);
+  --toolbar-border: #cfd7e3;
+  --text: #1b1f24;
+  --muted: #5c6573;
   --accent: #0067c0;
   --accent-text: #ffffff;
   --accent-soft: rgba(0, 103, 192, 0.1);
+  --btn-hover-bg: #e2effc;
+  --btn-hover-border: #9ac6f5;
+  --btn-active-bg: #cde6ff;
+  --btn-active-border: #5da9f6;
   --danger: #c42b1c;
   --radius: 6px;
   --tab-radius: 6px 6px 0 0;
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.06);
-  --shadow-modal: 0 16px 40px rgba(0, 0, 0, 0.18);
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.07);
+  --shadow-modal: 0 16px 40px rgba(15, 23, 42, 0.18);
   --font-ui: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+
+  /* 荧光高亮色（亮色模式） */
+  --hl-cyan: #7ef9ff;
+  --hl-yellow: #fff176;
+  --hl-green: #b2f78f;
+  --hl-pink: #ffc0df;
+  --hl-orange: #ffd08a;
+  --hl-text: #111827;
 }
 
 :root[data-theme="dark"],
 :root[data-style="fluent"][data-theme="dark"] {
-  --bg: #202020;
-  --panel: rgba(44, 44, 44, 0.78);
-  --panel-solid: #2c2c2c;
-  --panel-alt: #1a1a1a;
-  --tab-active: #2c2c2c;
-  --tab-hover: rgba(255, 255, 255, 0.06);
-  --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.14);
-  --text: #f3f3f3;
-  --muted: #a0a0a0;
+  --bg: #16181d;
+  --editor-bg: #16181d;
+  --editor-gutter-bg: #1c1f26;
+  --tabbar-bg: #22262e;
+  --toolbar-bg: #2b303a;
+  --panel: #2b303a;
+  --panel-solid: #262b34;
+  --panel-alt: #22262e;
+  --tab-active: #2b303a;
+  --tab-hover: rgba(255, 255, 255, 0.08);
+  --border: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --toolbar-border: #3d4452;
+  --text: #eef1f6;
+  --muted: #9aa3b2;
   --accent: #4cc2ff;
-  --accent-text: #000000;
-  --accent-soft: rgba(76, 194, 255, 0.14);
+  --accent-text: #0b111a;
+  --accent-soft: rgba(76, 194, 255, 0.16);
+  --btn-hover-bg: rgba(76, 194, 255, 0.16);
+  --btn-hover-border: rgba(76, 194, 255, 0.45);
+  --btn-active-bg: rgba(76, 194, 255, 0.28);
+  --btn-active-border: #4cc2ff;
   --danger: #ff99a4;
-  --shadow-sm: 0 1px 4px rgba(0, 0, 0, 0.28);
-  --shadow-modal: 0 20px 48px rgba(0, 0, 0, 0.48);
+  --shadow-sm: 0 1px 4px rgba(0, 0, 0, 0.34);
+  --shadow-modal: 0 20px 48px rgba(0, 0, 0, 0.52);
+
+  /* 荧光高亮色（暗色模式：柔和高对比，保证浅色文字可读） */
+  --hl-cyan: rgba(34, 211, 238, 0.36);
+  --hl-yellow: rgba(250, 204, 21, 0.34);
+  --hl-green: rgba(74, 222, 128, 0.32);
+  --hl-pink: rgba(244, 114, 182, 0.34);
+  --hl-orange: rgba(251, 146, 60, 0.36);
+  --hl-text: #f8fafc;
 }
 
 /* 极简纸墨风 (Editorial - Light / Dark) */
 :root[data-style="editorial"] {
-  --bg: #faf8f5;
-  --panel: #f4f0ea;
-  --panel-solid: #faf8f5;
-  --panel-alt: #ede7de;
-  --tab-active: #faf8f5;
-  --tab-hover: rgba(44, 38, 32, 0.05);
-  --border: rgba(44, 38, 32, 0.1);
-  --border-strong: rgba(44, 38, 32, 0.18);
+  --bg: #fffdf9;
+  --editor-bg: #fffdf9;
+  --editor-gutter-bg: #f5f0e6;
+  --tabbar-bg: #e1d9cc;
+  --toolbar-bg: #efe9de;
+  --panel: #efe9de;
+  --panel-solid: #fffdf9;
+  --panel-alt: #e6dfd2;
+  --tab-active: #efe9de;
+  --tab-hover: rgba(44, 38, 32, 0.06);
+  --border: rgba(44, 38, 32, 0.12);
+  --border-strong: rgba(44, 38, 32, 0.22);
+  --toolbar-border: #d3c9b8;
   --text: #2c2620;
-  --muted: #7a7066;
+  --muted: #756a5e;
   --accent: #a34e18;
   --accent-text: #ffffff;
-  --accent-soft: rgba(163, 78, 24, 0.11);
+  --accent-soft: rgba(163, 78, 24, 0.12);
+  --btn-hover-bg: rgba(163, 78, 24, 0.11);
+  --btn-hover-border: rgba(163, 78, 24, 0.35);
+  --btn-active-bg: rgba(163, 78, 24, 0.2);
+  --btn-active-border: #a34e18;
   --danger: #b83227;
   --radius: 5px;
   --tab-radius: 5px 5px 0 0;
-  --shadow-sm: 0 1px 2px rgba(44, 38, 32, 0.05);
-  --shadow-modal: 0 16px 36px rgba(44, 38, 32, 0.14);
+  --shadow-sm: 0 1px 2px rgba(44, 38, 32, 0.06);
+  --shadow-modal: 0 16px 36px rgba(44, 38, 32, 0.16);
   --font-ui: "Georgia", "Noto Serif SC", "Microsoft YaHei UI", serif;
 }
 
 :root[data-style="editorial"][data-theme="dark"] {
-  --bg: #191816;
-  --panel: #211f1c;
-  --panel-solid: #211f1c;
-  --panel-alt: #141311;
-  --tab-active: #191816;
-  --tab-hover: rgba(235, 227, 213, 0.06);
-  --border: rgba(235, 227, 213, 0.09);
-  --border-strong: rgba(235, 227, 213, 0.16);
+  --bg: #141311;
+  --editor-bg: #141311;
+  --editor-gutter-bg: #1b1916;
+  --tabbar-bg: #221f1b;
+  --toolbar-bg: #2c2823;
+  --panel: #2c2823;
+  --panel-solid: #24211d;
+  --panel-alt: #221f1b;
+  --tab-active: #2c2823;
+  --tab-hover: rgba(235, 227, 213, 0.08);
+  --border: rgba(235, 227, 213, 0.11);
+  --border-strong: rgba(235, 227, 213, 0.2);
+  --toolbar-border: #3f3932;
   --text: #ebe3d5;
-  --muted: #988f82;
+  --muted: #9e9487;
   --accent: #d97736;
   --accent-text: #191816;
-  --accent-soft: rgba(217, 119, 54, 0.15);
+  --accent-soft: rgba(217, 119, 54, 0.18);
+  --btn-hover-bg: rgba(217, 119, 54, 0.16);
+  --btn-hover-border: rgba(217, 119, 54, 0.45);
+  --btn-active-bg: rgba(217, 119, 54, 0.28);
+  --btn-active-border: #d97736;
   --danger: #e06c60;
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.32);
-  --shadow-modal: 0 20px 44px rgba(0, 0, 0, 0.52);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --shadow-modal: 0 20px 44px rgba(0, 0, 0, 0.55);
 }
 
 /* 极客效率风 (Geek / Linear - Light / Dark) */
 :root[data-style="geek"] {
-  --bg: #f8f9fb;
-  --panel: #ffffff;
+  --bg: #ffffff;
+  --editor-bg: #ffffff;
+  --editor-gutter-bg: #f5f7fb;
+  --tabbar-bg: #dfe4f0;
+  --toolbar-bg: #eef1f8;
+  --panel: #eef1f8;
   --panel-solid: #ffffff;
-  --panel-alt: #eff1f5;
-  --tab-active: #ffffff;
-  --tab-hover: rgba(94, 106, 210, 0.06);
-  --border: #e2e5ec;
-  --border-strong: #cdd2df;
+  --panel-alt: #e5e9f3;
+  --tab-active: #eef1f8;
+  --tab-hover: rgba(94, 106, 210, 0.08);
+  --border: #d5dbe8;
+  --border-strong: #bcc5d9;
+  --toolbar-border: #c8d0e2;
   --text: #111318;
-  --muted: #646b78;
+  --muted: #5b6373;
   --accent: #5e6ad2;
   --accent-text: #ffffff;
   --accent-soft: rgba(94, 106, 210, 0.12);
+  --btn-hover-bg: rgba(94, 106, 210, 0.12);
+  --btn-hover-border: rgba(94, 106, 210, 0.38);
+  --btn-active-bg: rgba(94, 106, 210, 0.22);
+  --btn-active-border: #5e6ad2;
   --danger: #e5484d;
   --radius: 4px;
   --tab-radius: 4px 4px 0 0;
-  --shadow-sm: 0 1px 2px rgba(17, 19, 24, 0.05);
-  --shadow-modal: 0 16px 40px rgba(17, 19, 24, 0.16);
+  --shadow-sm: 0 1px 2px rgba(17, 19, 24, 0.06);
+  --shadow-modal: 0 16px 40px rgba(17, 19, 24, 0.18);
   --font-ui: "Inter", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
 }
 
 :root[data-style="geek"][data-theme="dark"] {
-  --bg: #0f1115;
-  --panel: #161920;
-  --panel-solid: #161920;
-  --panel-alt: #0b0c10;
-  --tab-active: #0f1115;
-  --tab-hover: rgba(255, 255, 255, 0.05);
-  --border: #232732;
-  --border-strong: #323846;
+  --bg: #0b0d12;
+  --editor-bg: #0b0d12;
+  --editor-gutter-bg: #11151e;
+  --tabbar-bg: #151a25;
+  --toolbar-bg: #1e2433;
+  --panel: #1e2433;
+  --panel-solid: #191e2b;
+  --panel-alt: #151a25;
+  --tab-active: #1e2433;
+  --tab-hover: rgba(255, 255, 255, 0.07);
+  --border: #2a3142;
+  --border-strong: #3a4358;
+  --toolbar-border: #323b50;
   --text: #e6e8ec;
-  --muted: #7d8596;
-  --accent: #5e6ad2;
+  --muted: #8690a6;
+  --accent: #6c79e0;
   --accent-text: #ffffff;
-  --accent-soft: rgba(94, 106, 210, 0.2);
+  --accent-soft: rgba(108, 121, 224, 0.22);
+  --btn-hover-bg: rgba(108, 121, 224, 0.18);
+  --btn-hover-border: rgba(108, 121, 224, 0.48);
+  --btn-active-bg: rgba(108, 121, 224, 0.3);
+  --btn-active-border: #6c79e0;
   --danger: #f25f5c;
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.4);
-  --shadow-modal: 0 24px 56px rgba(0, 0, 0, 0.65);
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.45);
+  --shadow-modal: 0 24px 56px rgba(0, 0, 0, 0.68);
 }
 
 /* ==========================================================================
@@ -181,9 +252,9 @@ body,
 .tab-bar {
   display: flex;
   align-items: flex-end;
-  height: 38px;
-  background: var(--panel-alt);
-  border-bottom: 1px solid var(--border);
+  height: 36px;
+  background: var(--tabbar-bg);
+  border-bottom: 1px solid var(--toolbar-border);
   padding: 4px 0 0 8px;
   user-select: none;
   -webkit-app-region: drag;
@@ -323,71 +394,214 @@ body,
 }
 
 /* ==========================================================================
-   4. 工具栏
+   3.5 Notepad-- 风格顶部菜单栏：文件(F) 编辑(E) 查找(S) 视图(V)
+   ========================================================================== */
+
+.menu-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  padding: 0 8px;
+  background: var(--toolbar-bg);
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+  position: relative;
+  z-index: 60;
+}
+
+.menubar-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.menubar-trigger {
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  border-radius: 4px;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.1s ease, border-color 0.1s ease;
+}
+
+.menubar-trigger u {
+  text-underline-offset: 2px;
+}
+
+.menubar-trigger:hover,
+.menubar-item.open .menubar-trigger {
+  background: var(--btn-hover-bg);
+  border-color: var(--btn-hover-border);
+}
+
+.menubar-dropdown {
+  top: calc(100% + 2px);
+  left: 0;
+  min-width: 220px;
+  z-index: 120;
+}
+
+.menu-check {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+  min-width: 16px;
+  text-align: right;
+}
+
+/* ==========================================================================
+   4. Notepad-- 风格精致工具栏
    ========================================================================== */
 
 .toolbar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 42px;
-  padding: 0 12px;
-  background: var(--panel);
-  backdrop-filter: blur(16px);
-  border-bottom: 1px solid var(--border);
+  gap: 6px;
+  height: 38px;
+  padding: 0 10px;
+  background: var(--toolbar-bg);
+  border-bottom: 1px solid var(--toolbar-border);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
   user-select: none;
+  position: relative;
+  z-index: 40;
 }
 
 .toolbar-group {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
 }
 
 .toolbar-sep {
   width: 1px;
-  height: 18px;
-  background: var(--border);
-  margin: 0 2px;
+  height: 20px;
+  background: var(--toolbar-border);
+  margin: 0 4px;
+  flex-shrink: 0;
 }
 
 .toolbar-spacer {
   flex: 1;
 }
 
-.toolbar-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 32px;
-  padding: 0 6px;
-  background: var(--panel-alt);
-  border: 1px solid var(--border);
-  border-radius: 999px;
-}
-
-.file-menu-wrap {
+.file-menu-wrap,
+.hl-combo-wrap {
   position: relative;
-}
-
-.file-menu-btn {
   display: inline-flex;
   align-items: center;
+}
+
+/* Notepad-- 风格精致图标按钮 */
+.ndd-btn {
+  height: 30px;
+  min-width: 30px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text);
+  border-radius: 5px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   gap: 5px;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  transition: background 0.12s ease, border-color 0.12s ease, transform 0.08s ease, box-shadow 0.12s ease;
+}
+
+.ndd-btn:hover {
+  background: var(--btn-hover-bg);
+  border-color: var(--btn-hover-border);
+}
+
+.ndd-btn:active {
+  transform: scale(0.96);
+}
+
+.ndd-btn.active {
+  background: var(--btn-active-bg);
+  border-color: var(--btn-active-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.ndd-menu-btn {
   padding: 0 9px;
-  border-radius: 999px;
   font-weight: 500;
+}
+
+/* 荧光笔组合按钮（主按钮 + 颜色下拉箭头） */
+.hl-main-btn {
+  border-top-right-radius: 2px;
+  border-bottom-right-radius: 2px;
+  padding: 0 5px;
+}
+
+.hl-caret-btn {
+  min-width: 16px;
+  width: 16px;
+  padding: 0;
+  margin-left: -1px;
+  border-top-left-radius: 2px;
+  border-bottom-left-radius: 2px;
+  color: var(--muted);
+}
+
+.hl-palette-menu {
+  min-width: 184px;
+  padding: 8px;
+}
+
+.hl-palette-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  padding: 0 4px 6px;
+}
+
+.hl-swatches {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 4px 6px;
+}
+
+.hl-swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid rgba(0, 0, 0, 0.14);
+  background: var(--swatch);
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, border-color 0.12s ease;
+}
+
+.hl-swatch:hover {
+  transform: scale(1.12);
+}
+
+.hl-swatch.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .dropdown-menu {
   position: absolute;
-  top: calc(100% + 6px);
+  top: calc(100% + 5px);
   left: 0;
   min-width: 190px;
   padding: 5px;
   background: var(--panel-solid);
   border: 1px solid var(--border-strong);
-  border-radius: calc(var(--radius) + 4px);
+  border-radius: calc(var(--radius) + 3px);
   box-shadow: var(--shadow-modal);
   z-index: 80;
   display: flex;
@@ -428,53 +642,6 @@ body,
   margin: 3px 6px;
 }
 
-.autosave-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 6px;
-  cursor: pointer;
-}
-
-.autosave-label {
-  font-size: 12px;
-  color: var(--text);
-  white-space: nowrap;
-}
-
-.switch-input {
-  display: none;
-}
-
-.switch-track {
-  position: relative;
-  width: 30px;
-  height: 17px;
-  border-radius: 999px;
-  background: var(--border-strong);
-  transition: background 0.16s ease;
-}
-
-.switch-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 13px;
-  height: 13px;
-  border-radius: 50%;
-  background: #ffffff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-  transition: transform 0.16s ease;
-}
-
-.switch-input:checked + .switch-track {
-  background: var(--accent);
-}
-
-.switch-input:checked + .switch-track .switch-thumb {
-  transform: translateX(13px);
-}
-
 .tool-btn {
   height: 28px;
   padding: 0 10px;
@@ -511,39 +678,20 @@ body,
   font-weight: 600;
 }
 
-.icon-tool-btn {
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text);
-  border-radius: var(--radius);
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: background 0.12s ease, border-color 0.12s ease;
-}
-
-.icon-tool-btn:hover {
-  background: var(--tab-hover);
-  border-color: var(--border);
-}
-
 .font-select,
 .theme-select {
   height: 28px;
   padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  margin: 0 2px;
+  border: 1px solid var(--toolbar-border);
+  border-radius: 5px;
   background: var(--panel-solid);
   color: var(--text);
   font-family: var(--font-ui);
   font-size: 12px;
   outline: none;
   cursor: pointer;
-  transition: border-color 0.12s ease;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
 }
 
 .font-select:hover,
@@ -554,22 +702,23 @@ body,
 }
 
 .font-size-label {
-  min-width: 36px;
+  min-width: 34px;
   text-align: center;
   color: var(--muted);
   font-size: 12px;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
 /* ==========================================================================
-   5. 主工作区与 CodeMirror 6 / Markdown 预览
+   5. 主工作区与 CodeMirror 6 / Markdown 预览 / 荧光高亮
    ========================================================================== */
 
 .workspace {
   flex: 1;
   display: flex;
   min-height: 0;
-  background: var(--bg);
+  background: var(--editor-bg);
 }
 
 .editor-pane {
@@ -577,19 +726,20 @@ body,
   min-width: 0;
   height: 100%;
   overflow: hidden;
+  background: var(--editor-bg);
 }
 
 .editor-pane .cm-editor {
   height: 100%;
-  background: var(--bg) !important;
+  background: var(--editor-bg) !important;
   color: var(--text);
   font-family: var(--editor-font, "Cascadia Code", "Microsoft YaHei UI", monospace) !important;
   font-size: var(--editor-size, 14px) !important;
 }
 
 .editor-pane .cm-gutters {
-  background: var(--bg) !important;
-  border-right: 1px solid var(--border) !important;
+  background: var(--editor-gutter-bg) !important;
+  border-right: 1px solid var(--toolbar-border) !important;
   color: var(--muted);
 }
 
@@ -600,6 +750,7 @@ body,
 .editor-pane .cm-activeLineGutter {
   background: var(--accent-soft) !important;
   color: var(--text);
+  font-weight: 600;
 }
 
 .editor-pane .cm-scroller {
@@ -610,31 +761,136 @@ body,
   font-size: var(--editor-size, 14px) !important;
 }
 
+/* 5 色荧光高亮条样式（Notepad-- 风格） */
+.editor-pane .cm-hl-cyan,
+.editor-pane .cm-hl-yellow,
+.editor-pane .cm-hl-green,
+.editor-pane .cm-hl-pink,
+.editor-pane .cm-hl-orange {
+  border-radius: 2px;
+  padding: 1px 0;
+  color: var(--hl-text) !important;
+}
+
+.editor-pane .cm-hl-cyan {
+  background-color: var(--hl-cyan) !important;
+}
+
+.editor-pane .cm-hl-yellow {
+  background-color: var(--hl-yellow) !important;
+}
+
+.editor-pane .cm-hl-green {
+  background-color: var(--hl-green) !important;
+}
+
+.editor-pane .cm-hl-pink {
+  background-color: var(--hl-pink) !important;
+}
+
+.editor-pane .cm-hl-orange {
+  background-color: var(--hl-orange) !important;
+}
+
 .preview-pane {
   flex: 1;
   min-width: 0;
   height: 100%;
   overflow-y: auto;
   padding: 28px 36px;
-  border-left: 1px solid var(--border);
-  background: var(--panel-solid);
+  border-left: 1px solid var(--toolbar-border);
+  background: var(--editor-bg);
+  color: var(--text);
   line-height: 1.78;
+  font-size: calc(var(--editor-size, 14px) + 1px);
 }
 
-.preview-pane.hidden {
+.preview-pane.reader-only {
+  border-left: none;
+  padding: 36px max(40px, calc(50% - 430px));
+}
+
+.preview-pane.hidden,
+.editor-pane.hidden {
   display: none;
 }
 
 .preview-pane h1,
 .preview-pane h2,
-.preview-pane h3 {
-  margin: 18px 0 10px;
+.preview-pane h3,
+.preview-pane h4 {
+  margin: 20px 0 10px;
   color: var(--text);
   font-weight: 650;
+  line-height: 1.35;
+}
+
+.preview-pane h1 {
+  font-size: 1.85em;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.preview-pane h2 {
+  font-size: 1.45em;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
 }
 
 .preview-pane p {
-  margin: 8px 0;
+  margin: 10px 0;
+}
+
+.preview-pane ul,
+.preview-pane ol {
+  margin: 10px 0;
+  padding-left: 24px;
+}
+
+.preview-pane li {
+  margin: 4px 0;
+}
+
+.preview-pane blockquote {
+  margin: 12px 0;
+  padding: 8px 14px;
+  border-left: 4px solid var(--accent);
+  background: var(--panel-alt);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  color: var(--muted);
+}
+
+.preview-pane table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 14px 0;
+}
+
+.preview-pane th,
+.preview-pane td {
+  padding: 7px 12px;
+  border: 1px solid var(--border-strong);
+  text-align: left;
+}
+
+.preview-pane th {
+  background: var(--panel-alt);
+  font-weight: 600;
+}
+
+.preview-pane hr {
+  border: none;
+  border-top: 1px solid var(--border-strong);
+  margin: 18px 0;
+}
+
+.preview-pane a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.preview-pane a:hover {
+  text-decoration: underline;
 }
 
 .preview-pane code {
@@ -652,6 +908,32 @@ body,
   border: 1px solid var(--border);
   overflow-x: auto;
   margin: 12px 0;
+}
+
+.preview-pane pre code {
+  padding: 0;
+  background: transparent;
+}
+
+.modal-card-sm {
+  width: 320px;
+}
+
+.goto-input {
+  flex: 1;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--editor-bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  outline: none;
+}
+
+.goto-input:focus {
+  border-color: var(--accent);
 }
 
 /* ==========================================================================

@@ -37,70 +37,215 @@
         </div>
       </header>
 
-      <!-- WPS 风格紧凑胶囊工具栏 -->
-      <nav id="toolbar" class="toolbar">
-        <div class="toolbar-pill">
-          <div class="file-menu-wrap">
-            <button id="btn-file-menu" class="tool-btn file-menu-btn" title="文件菜单">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
-                <path d="M4 7h16M4 12h16M4 17h16"/>
-              </svg>
-              <span>文件</span>
-            </button>
-            <div id="file-dropdown" class="dropdown-menu hidden">
-              <button id="btn-menu-new" class="dropdown-item"><span>新建标签</span><kbd>Ctrl+N</kbd></button>
-              <button id="btn-open" class="dropdown-item"><span>打开文件...</span><kbd>Ctrl+O</kbd></button>
-              <div class="dropdown-sep"></div>
-              <button id="btn-menu-save" class="dropdown-item"><span>保存</span><kbd>Ctrl+S</kbd></button>
-              <button id="btn-save-as" class="dropdown-item"><span>另存为...</span><kbd>Ctrl+Shift+S</kbd></button>
-            </div>
+      <!-- Notepad-- 风格顶部菜单栏 -->
+      <nav id="menu-bar" class="menu-bar" role="menubar">
+        <!-- 文件(F) -->
+        <div class="menubar-item" data-menu="file">
+          <button class="menubar-trigger" type="button">文件(<u>F</u>)</button>
+          <div class="dropdown-menu menubar-dropdown hidden" role="menu">
+            <button id="menu-file-new" class="dropdown-item" type="button"><span>新建标签</span><kbd>Ctrl+N</kbd></button>
+            <button id="menu-file-open" class="dropdown-item" type="button"><span>打开文件...</span><kbd>Ctrl+O</kbd></button>
+            <div class="dropdown-sep"></div>
+            <button id="menu-file-save" class="dropdown-item" type="button"><span>保存</span><kbd>Ctrl+S</kbd></button>
+            <button id="menu-file-save-as" class="dropdown-item" type="button"><span>另存为...</span><kbd>Ctrl+Shift+S</kbd></button>
+            <button id="menu-file-save-all" class="dropdown-item" type="button"><span>全部保存</span><kbd></kbd></button>
+            <div class="dropdown-sep"></div>
+            <button id="menu-file-autosave" class="dropdown-item" type="button"><span>自动保存</span><span id="check-autosave" class="menu-check"></span></button>
+            <div class="dropdown-sep"></div>
+            <button id="menu-file-close" class="dropdown-item" type="button"><span>关闭当前标签</span><kbd>Ctrl+W</kbd></button>
+            <button id="menu-file-close-others" class="dropdown-item" type="button"><span>关闭其他标签</span><kbd></kbd></button>
+            <div class="dropdown-sep"></div>
+            <button id="menu-file-exit" class="dropdown-item" type="button"><span>退出</span><kbd>Alt+F4</kbd></button>
           </div>
+        </div>
 
-          <div class="toolbar-sep"></div>
+        <!-- 编辑(E) -->
+        <div class="menubar-item" data-menu="edit">
+          <button class="menubar-trigger" type="button">编辑(<u>E</u>)</button>
+          <div class="dropdown-menu menubar-dropdown hidden" role="menu">
+            <button id="menu-edit-undo" class="dropdown-item" type="button"><span>撤销</span><kbd>Ctrl+Z</kbd></button>
+            <button id="menu-edit-redo" class="dropdown-item" type="button"><span>重做</span><kbd>Ctrl+Y</kbd></button>
+            <div class="dropdown-sep"></div>
+            <button id="menu-edit-cut" class="dropdown-item" type="button"><span>剪切</span><kbd>Ctrl+X</kbd></button>
+            <button id="menu-edit-copy" class="dropdown-item" type="button"><span>复制</span><kbd>Ctrl+C</kbd></button>
+            <button id="menu-edit-paste" class="dropdown-item" type="button"><span>粘贴</span><kbd>Ctrl+V</kbd></button>
+            <button id="menu-edit-select-all" class="dropdown-item" type="button"><span>全选</span><kbd>Ctrl+A</kbd></button>
+            <div class="dropdown-sep"></div>
+            <button id="menu-edit-hl" class="dropdown-item" type="button"><span>荧光高亮选中/当前行</span><kbd>Ctrl+Shift+H</kbd></button>
+            <button id="menu-edit-unhl" class="dropdown-item" type="button"><span>取消选中/光标处高亮</span><kbd>Ctrl+Alt+H</kbd></button>
+            <button id="menu-edit-clear-hl" class="dropdown-item" type="button"><span>清除当前文档全部高亮</span><kbd></kbd></button>
+          </div>
+        </div>
 
-          <label class="autosave-wrap" title="编辑后自动保存已命名文件">
-            <span class="autosave-label">自动保存</span>
-            <input type="checkbox" id="auto-save-toggle" class="switch-input" />
-            <span class="switch-track"><span class="switch-thumb"></span></span>
-          </label>
+        <!-- 查找(S) -->
+        <div class="menubar-item" data-menu="search">
+          <button class="menubar-trigger" type="button">查找(<u>S</u>)</button>
+          <div class="dropdown-menu menubar-dropdown hidden" role="menu">
+            <button id="menu-search-find" class="dropdown-item" type="button"><span>查找...</span><kbd>Ctrl+F</kbd></button>
+            <button id="menu-search-replace" class="dropdown-item" type="button"><span>替换...</span><kbd>Ctrl+H</kbd></button>
+            <div class="dropdown-sep"></div>
+            <button id="menu-search-next" class="dropdown-item" type="button"><span>查找下一个</span><kbd>F3</kbd></button>
+            <button id="menu-search-prev" class="dropdown-item" type="button"><span>查找上一个</span><kbd>Shift+F3</kbd></button>
+            <div class="dropdown-sep"></div>
+            <button id="menu-search-goto" class="dropdown-item" type="button"><span>跳转到指定行...</span><kbd>Ctrl+G</kbd></button>
+          </div>
+        </div>
 
-          <button id="btn-save" class="icon-tool-btn" title="保存 (Ctrl+S)">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/>
-              <path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/>
-              <path d="M7 3v4a1 1 0 0 0 1 1h7"/>
+        <!-- 视图(V) -->
+        <div class="menubar-item" data-menu="view">
+          <button class="menubar-trigger" type="button">视图(<u>V</u>)</button>
+          <div class="dropdown-menu menubar-dropdown hidden" role="menu">
+            <button id="menu-view-md-read" class="dropdown-item" type="button"><span>Markdown 纯阅读模式</span><span id="check-view-read" class="menu-check"></span></button>
+            <button id="menu-view-md-split" class="dropdown-item" type="button"><span>双栏编辑与预览</span><span id="check-view-split" class="menu-check"></span></button>
+            <button id="menu-view-edit" class="dropdown-item" type="button"><span>纯文本编辑模式</span><span id="check-view-edit" class="menu-check"></span></button>
+            <div class="dropdown-sep"></div>
+            <button id="menu-view-wrap" class="dropdown-item" type="button"><span>自动换行</span><span id="check-word-wrap" class="menu-check"></span></button>
+            <div class="dropdown-sep"></div>
+            <button id="menu-view-zoom-in" class="dropdown-item" type="button"><span>放大字号</span><kbd>Ctrl+=</kbd></button>
+            <button id="menu-view-zoom-out" class="dropdown-item" type="button"><span>缩小字号</span><kbd>Ctrl+-</kbd></button>
+            <button id="menu-view-zoom-reset" class="dropdown-item" type="button"><span>重置字号 (14px)</span><kbd>Ctrl+0</kbd></button>
+            <div class="dropdown-sep"></div>
+            <button id="menu-view-theme" class="dropdown-item" type="button"><span>切换明暗主题</span><kbd></kbd></button>
+            <button id="menu-view-settings" class="dropdown-item" type="button"><span>设置与更新...</span><kbd></kbd></button>
+          </div>
+        </div>
+      </nav>
+
+      <!-- Notepad-- 风格精致彩色工具栏 -->
+      <nav id="toolbar" class="toolbar">
+        <!-- 文件组 -->
+        <div class="toolbar-group">
+          <button id="btn-toolbar-new" class="ndd-btn" title="新建标签 (Ctrl+N)">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <path d="M6 3h8l4 4v13a1.5 1.5 0 0 1-1.5 1.5h-10.5A1.5 1.5 0 0 1 4.5 20V4.5A1.5 1.5 0 0 1 6 3Z" fill="#ffffff" stroke="#8a96a8" stroke-width="1.4"/>
+              <path d="M14 3v4h4" fill="#e5eaf1" stroke="#8a96a8" stroke-width="1.3" stroke-linejoin="round"/>
+              <circle cx="17.5" cy="17.5" r="4.8" fill="#43a047" stroke="#2e7d32" stroke-width="1.1"/>
+              <path d="M17.5 15v5M15 17.5h5" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round"/>
             </svg>
           </button>
-          <button id="btn-find" class="icon-tool-btn" title="查找替换 (Ctrl+F)">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="11" cy="11" r="7"/>
-              <path d="m21 21-4.3-4.3"/>
-            </svg>
-          </button>
-          <button id="btn-preview" class="icon-tool-btn" title="Markdown 预览">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="3" y="4" width="18" height="16" rx="2"/>
-              <path d="M12 4v16"/>
+
+          <button id="btn-toolbar-open" class="ndd-btn" title="打开文件 (Ctrl+O)">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <path d="M11 3.5h6.2l2.8 2.8v9.2H11V3.5Z" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.3" stroke-linejoin="round"/>
+              <path d="M3 8.5a1.5 1.5 0 0 1 1.5-1.5h4.3l1.7 1.8H18a1.5 1.5 0 0 1 1.5 1.5v8.2A1.5 1.5 0 0 1 18 20H4.5A1.5 1.5 0 0 1 3 18.5v-10Z" fill="#fcd34d" stroke="#d97706" stroke-width="1.3" stroke-linejoin="round"/>
+              <path d="M3.5 12h15.5l-1.2 7.5H4.7L3.5 12Z" fill="#fde68a" stroke="#d97706" stroke-width="1.2" stroke-linejoin="round"/>
             </svg>
           </button>
 
-          <div class="toolbar-sep"></div>
-
-          <button id="btn-undo" class="icon-tool-btn" title="撤销 (Ctrl+Z)">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M9 10H5V6"/>
-              <path d="M5 10c2.2-3 5.2-4.5 8.5-4.5A7.5 7.5 0 0 1 21 13a7.5 7.5 0 0 1-7.5 7.5"/>
+          <button id="btn-save" class="ndd-btn" title="保存 (Ctrl+S)">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <path d="M4.5 3.5h12.2l3.3 3.3v12.7a1.5 1.5 0 0 1-1.5 1.5h-14A1.5 1.5 0 0 1 3 19.5v-14.5A1.5 1.5 0 0 1 4.5 3.5Z" fill="#5b8def" stroke="#3461c1" stroke-width="1.3" stroke-linejoin="round"/>
+              <rect x="7" y="3.5" width="8.5" height="5.5" rx="0.8" fill="#eef4ff" stroke="#3461c1" stroke-width="1.1"/>
+              <rect x="12.2" y="4.7" width="1.8" height="3.1" rx="0.4" fill="#3461c1"/>
+              <rect x="6.5" y="12.5" width="11" height="7.5" rx="1" fill="#ffffff" stroke="#3461c1" stroke-width="1.1"/>
+              <path d="M8.8 15.2h6.4M8.8 17.6h4.4" stroke="#64748b" stroke-width="1.3" stroke-linecap="round"/>
             </svg>
           </button>
-          <button id="btn-redo" class="icon-tool-btn" title="重做 (Ctrl+Y)">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M15 10h4V6"/>
-              <path d="M19 10c-2.2-3-5.2-4.5-8.5-4.5A7.5 7.5 0 0 0 3 13a7.5 7.5 0 0 0 7.5 7.5"/>
+
+          <button id="btn-auto-save" class="ndd-btn" title="自动保存：已关闭（点击切换）">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <rect x="3" y="3" width="18" height="18" rx="4.5" fill="#1e88e5"/>
+              <path d="M16.2 9.5A5.2 5.2 0 0 0 7.4 8.6" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round"/>
+              <path d="M16.6 6.8v3h-3" stroke="#ffffff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M7.8 14.5a5.2 5.2 0 0 0 8.8.9" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round"/>
+              <path d="M7.4 17.2v-3h3" stroke="#ffffff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
             </svg>
           </button>
         </div>
 
-        <div class="toolbar-pill">
+        <div class="toolbar-sep"></div>
+
+        <!-- 编辑组：撤销 / 重做 -->
+        <div class="toolbar-group">
+          <button id="btn-undo" class="ndd-btn" title="撤销 (Ctrl+Z)">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <path d="M9.5 7.5 4.8 11.8l4.7 4.3v-2.7h4.2c2.1 0 3.7 1.2 3.7 3.1 0 1.4-.9 2.5-2.3 3 2.7-.4 4.7-2.4 4.7-5.1 0-3-2.4-5.2-5.7-5.2H9.5V7.5Z" fill="#64b5f6" stroke="#1e6bb8" stroke-width="1.3" stroke-linejoin="round"/>
+            </svg>
+          </button>
+          <button id="btn-redo" class="ndd-btn" title="重做 (Ctrl+Y)">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <path d="M14.5 7.5 19.2 11.8l-4.7 4.3v-2.7h-4.2c-2.1 0-3.7 1.2-3.7 3.1 0 1.4.9 2.5 2.3 3-2.7-.4-4.7-2.4-4.7-5.1 0-3 2.4-5.2 5.7-5.2h4.6V7.5Z" fill="#64b5f6" stroke="#1e6bb8" stroke-width="1.3" stroke-linejoin="round"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="toolbar-sep"></div>
+
+        <!-- 查找与高亮组（还原 Notepad-- 核心图标） -->
+        <div class="toolbar-group">
+          <button id="btn-find" class="ndd-btn" title="查找替换 (Ctrl+F)">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <rect x="4" y="6.5" width="6.2" height="11.5" rx="2" fill="#64748b" stroke="#334155" stroke-width="1.3"/>
+              <rect x="13.8" y="6.5" width="6.2" height="11.5" rx="2" fill="#64748b" stroke="#334155" stroke-width="1.3"/>
+              <path d="M10.2 10h3.6v3.2h-3.6V10Z" fill="#94a3b8" stroke="#334155" stroke-width="1.2"/>
+              <rect x="5.3" y="4.2" width="3.6" height="2.6" rx="0.8" fill="#cbd5e1" stroke="#334155" stroke-width="1.1"/>
+              <rect x="15.1" y="4.2" width="3.6" height="2.6" rx="0.8" fill="#cbd5e1" stroke="#334155" stroke-width="1.1"/>
+              <circle cx="7.1" cy="14.2" r="1.5" fill="#93c5fd"/>
+              <circle cx="16.9" cy="14.2" r="1.5" fill="#93c5fd"/>
+            </svg>
+          </button>
+
+          <!-- 荧光高亮笔 + 调色盘下拉 -->
+          <div class="hl-combo-wrap">
+            <button id="btn-highlight" class="ndd-btn hl-main-btn" title="高亮选中文本或当前行 (Ctrl+Shift+H)">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+                <path d="M15.6 4.2 19.8 8.4 10.6 17.6 6.4 13.4 15.6 4.2Z" fill="#ef5350" stroke="#991b1b" stroke-width="1.3" stroke-linejoin="round"/>
+                <path d="M6.4 13.4 10.6 17.6 7.5 18.8 5.2 16.5 6.4 13.4Z" fill="#e2e8f0" stroke="#475569" stroke-width="1.2" stroke-linejoin="round"/>
+                <path d="M5.2 16.5 7.5 18.8 4.4 19.8 5.2 16.5Z" fill="#334155"/>
+                <rect id="hl-color-bar" x="3.5" y="20.4" width="17" height="2.4" rx="1.1" fill="#7ef9ff" stroke="#0e7490" stroke-width="0.6"/>
+              </svg>
+            </button>
+            <button id="btn-highlight-palette" class="ndd-btn hl-caret-btn" title="选择高亮颜色 / 清除全部高亮">
+              <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
+                <path d="M3 4.5 6 7.8 9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </button>
+            <div id="hl-palette-menu" class="dropdown-menu hl-palette-menu hidden">
+              <div class="hl-palette-title">荧光笔颜色</div>
+              <div class="hl-swatches">
+                <button class="hl-swatch active" data-hl-color="cyan" title="青色（默认）" style="--swatch:#7ef9ff"></button>
+                <button class="hl-swatch" data-hl-color="yellow" title="明黄" style="--swatch:#fff066"></button>
+                <button class="hl-swatch" data-hl-color="green" title="浅绿" style="--swatch:#a6f77b"></button>
+                <button class="hl-swatch" data-hl-color="pink" title="浅粉" style="--swatch:#ffb3d9"></button>
+                <button class="hl-swatch" data-hl-color="orange" title="浅橙" style="--swatch:#ffcc80"></button>
+              </div>
+              <div class="dropdown-sep"></div>
+              <button id="btn-clear-all-highlights" class="dropdown-item">
+                <span>清除当前文档全部高亮</span>
+              </button>
+            </div>
+          </div>
+
+          <button id="btn-unhighlight" class="ndd-btn" title="取消选中或光标处高亮 (Ctrl+Alt+H)">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <path d="M15.6 4.2 19.8 8.4 10.6 17.6 6.4 13.4 15.6 4.2Z" fill="#f8fafc" stroke="#64748b" stroke-width="1.3" stroke-linejoin="round"/>
+              <path d="M15.6 4.2 19.8 8.4 17.7 10.5 13.5 6.3 15.6 4.2Z" fill="#e2e8f0" stroke="#64748b" stroke-width="1.1" stroke-linejoin="round"/>
+              <path d="M6.4 13.4 10.6 17.6 7.5 18.8 5.2 16.5 6.4 13.4Z" fill="#cbd5e1" stroke="#475569" stroke-width="1.2" stroke-linejoin="round"/>
+              <path d="M4.5 19.6 19.5 4.6" stroke="#ef4444" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="toolbar-sep"></div>
+
+        <!-- 字号与视图组 -->
+        <div class="toolbar-group">
+          <button id="btn-font-inc" class="ndd-btn" title="放大字号">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <circle cx="10.5" cy="10.5" r="6.3" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.5"/>
+              <path d="M15.2 15.2 20 20" stroke="#b45309" stroke-width="2.4" stroke-linecap="round"/>
+              <path d="M10.5 7.5v6M7.5 10.5h6" stroke="#16a34a" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+          </button>
+          <span id="font-size-label" class="font-size-label" title="当前字号">14px</span>
+          <button id="btn-font-dec" class="ndd-btn" title="缩小字号">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <circle cx="10.5" cy="10.5" r="6.3" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.5"/>
+              <path d="M15.2 15.2 20 20" stroke="#b45309" stroke-width="2.4" stroke-linecap="round"/>
+              <path d="M7.5 10.5h6" stroke="#dc2626" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+          </button>
+
           <select id="font-family" class="font-select" title="编辑器字体">
             <option value='"Cascadia Code", "Microsoft YaHei UI", monospace'>Cascadia Code</option>
             <option value='"Maple Mono CN", "Maple Mono", "Microsoft YaHei UI", monospace'>Maple Mono CN</option>
@@ -110,25 +255,49 @@
             <option value='"SimSun", "NSimSun", serif'>宋体</option>
             <option value='"JetBrains Mono", "Cascadia Code", monospace'>JetBrains Mono</option>
           </select>
-          <button id="btn-font-dec" class="tool-btn" title="减小字号">A-</button>
-          <span id="font-size-label" class="font-size-label">14px</span>
-          <button id="btn-font-inc" class="tool-btn" title="增大字号">A+</button>
+
+          <button id="btn-preview" class="ndd-btn" title="双栏编辑与 Markdown 预览">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <rect x="3" y="4.5" width="18" height="15" rx="2" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.4"/>
+              <path d="M12 4.5v15" stroke="#3b82f6" stroke-width="1.4"/>
+              <path d="M5.6 9h3.8M5.6 12h3.8M5.6 15h2.6" stroke="#64748b" stroke-width="1.3" stroke-linecap="round"/>
+              <rect x="14.2" y="8.2" width="4.4" height="3.2" rx="0.6" fill="#60a5fa"/>
+              <path d="M14.2 14.4h4.4" stroke="#3b82f6" stroke-width="1.4" stroke-linecap="round"/>
+            </svg>
+          </button>
         </div>
 
         <div class="toolbar-spacer"></div>
 
-        <div class="toolbar-pill">
+        <!-- 右侧外观与设置组 -->
+        <div class="toolbar-group">
           <select id="theme-style" class="theme-select" title="切换界面风格">
             <option value="editorial">纸墨 Editorial</option>
             <option value="fluent">云母 Fluent</option>
             <option value="geek">极客 Geek</option>
           </select>
-          <button id="btn-theme" class="tool-btn" title="切换明暗主题">主题</button>
-          <button id="btn-settings" class="tool-btn" title="设置与更新">设置</button>
+
+          <button id="btn-theme" class="ndd-btn" title="切换明暗主题">
+            <svg id="icon-theme-sun" width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="12" r="4.5" fill="#fbbf24" stroke="#d97706" stroke-width="1.4"/>
+              <path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6" stroke="#f59e0b" stroke-width="1.7" stroke-linecap="round"/>
+            </svg>
+            <svg id="icon-theme-moon" class="hidden" width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10Z" fill="#fde68a" stroke="#d97706" stroke-width="1.4" stroke-linejoin="round"/>
+            </svg>
+          </button>
+
+          <button id="btn-settings" class="ndd-btn" title="设置与更新">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <path d="M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8Z" fill="#ffffff" stroke="#475569" stroke-width="1.4"/>
+              <path d="M19.4 13.5a7.6 7.6 0 0 0 .06-3l2-1.5-1.9-3.3-2.4.9a7.5 7.5 0 0 0-2.6-1.5L14.1 2.6h-4.2l-.5 2.5a7.5 7.5 0 0 0-2.6 1.5l-2.4-.9-1.9 3.3 2 1.5a7.6 7.6 0 0 0 0 3l-2 1.5 1.9 3.3 2.4-.9a7.5 7.5 0 0 0 2.6 1.5l.5 2.5h4.2l.5-2.5a7.5 7.5 0 0 0 2.6-1.5l2.4.9 1.9-3.3-2-1.5Z" fill="#94a3b8" fill-opacity="0.35" stroke="#475569" stroke-width="1.4" stroke-linejoin="round"/>
+              <circle cx="12" cy="12" r="2.6" fill="#60a5fa" stroke="#2563eb" stroke-width="1.2"/>
+            </svg>
+          </button>
         </div>
       </nav>
 
-      <!-- 主编辑区 + 可选 Markdown 预览 -->
+      <!-- 主编辑区 + Markdown 阅读/双栏预览 -->
       <main id="workspace" class="workspace">
         <div id="editor-pane" class="editor-pane"></div>
         <div id="preview-pane" class="preview-pane hidden"></div>
@@ -140,11 +309,27 @@
           <span id="status-path">未命名</span>
         </div>
         <div class="status-right">
+          <span id="status-mode" class="status-pill hidden">Markdown 阅读</span>
           <span id="status-cursor">行 1, 列 1</span>
           <span id="status-encoding" class="status-pill" title="当前文件编码">UTF-8</span>
           <span id="status-lines">共 1 行</span>
         </div>
       </footer>
+      <!-- 跳转到指定行弹窗 -->
+      <div id="goto-modal" class="modal-backdrop hidden">
+        <div class="modal-card modal-card-sm">
+          <div class="modal-header">
+            <span>跳转到指定行</span>
+            <button id="btn-goto-close" class="tab-close" type="button">×</button>
+          </div>
+          <div class="modal-body">
+            <div class="setting-row">
+              <input id="goto-line-input" class="goto-input" type="number" min="1" placeholder="输入行号..." />
+              <button id="btn-goto-confirm" class="tool-btn primary" type="button">跳转</button>
+            </div>
+          </div>
+        </div>
+      </div>
       <!-- 设置弹窗 -->
       <div id="settings-modal" class="modal-backdrop hidden">
         <div class="modal-card">
@@ -158,7 +343,7 @@
               <button id="btn-win-assoc" class="tool-btn primary">注册“用 Stxt 打开”</button>
             </div>
             <div class="setting-row">
-              <span>当前版本：<strong id="app-version">v2.0.9</strong></span>
+              <span>当前版本：<strong id="app-version">v2.0.10</strong></span>
               <button id="btn-check-update" class="tool-btn primary">检查更新</button>
             </div>
             <div id="update-status" class="update-status"></div>
