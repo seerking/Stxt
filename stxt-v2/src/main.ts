@@ -9,6 +9,7 @@ import { css } from "@codemirror/lang-css";
 import { javascript } from "@codemirror/lang-javascript";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { marked } from "marked";
@@ -37,6 +38,8 @@ let isDark = localStorage.getItem("stxt_theme") !== "light";
 if (isDark) {
   document.documentElement.setAttribute("data-theme", "dark");
 }
+let themeStyle = localStorage.getItem("stxt_style") || "fluent";
+document.documentElement.setAttribute("data-style", themeStyle);
 let showPreview = false;
 
 const tabsContainer = document.getElementById("tabs-container")!;
@@ -121,6 +124,7 @@ function createEditorState(content: string, path: string | null): EditorState {
           tab.state = update.state;
           renderTabs();
           if (showPreview) updatePreview();
+          scheduleAutoSave();
         } else if (update.selectionSet) {
           tab.state = update.state;
         }
@@ -295,6 +299,14 @@ btnPreview.onclick = () => {
   btnPreview.classList.toggle("active", showPreview);
   if (showPreview) updatePreview();
 };
+const themeStyleSelect = document.getElementById("theme-style") as HTMLSelectElement;
+themeStyleSelect.value = themeStyle;
+themeStyleSelect.onchange = () => {
+  themeStyle = themeStyleSelect.value;
+  localStorage.setItem("stxt_style", themeStyle);
+  document.documentElement.setAttribute("data-style", themeStyle);
+};
+
 document.getElementById("btn-theme")!.onclick = () => {
   isDark = !isDark;
   localStorage.setItem("stxt_theme", isDark ? "dark" : "light");
@@ -390,12 +402,62 @@ btnDoUpdate.onclick = async () => {
 const appWindow = getCurrentWindow();
 document.getElementById("win-min")!.onclick = () => appWindow.minimize();
 document.getElementById("win-max")!.onclick = () => appWindow.toggleMaximize();
-document.getElementById("win-close")!.onclick = () => appWindow.close();
+document.getElementById("win-close")!.onclick = () => {
+  saveSession();
+  appWindow.close();
+};
+
+function saveSession() {
+  const files = tabs.map((t) => t.path).filter((p): p is string => Boolean(p));
+  const activeTab = tabs.find((t) => t.id === activeTabId);
+  localStorage.setItem(
+    "stxt_session",
+    JSON.stringify({
+      files,
+      activePath: activeTab?.path ?? null,
+    })
+  );
+}
+
+window.addEventListener("beforeunload", saveSession);
 
 async function initStartup() {
+  await listen<string[]>("single-instance-files", async (event) => {
+    for (const p of event.payload) {
+      try {
+        await openFileByPath(p);
+      } catch (e) {
+        console.error("单实例打开文件失败:", p, e);
+      }
+    }
+    saveSession();
+  });
+
+  // 1. 恢复上次会话打开的文件
+  let restoredActivePath: string | null = null;
+  try {
+    const raw = localStorage.getItem("stxt_session");
+    if (raw) {
+      const session = JSON.parse(raw) as { files?: string[]; activePath?: string | null };
+      restoredActivePath = session.activePath ?? null;
+      for (const p of session.files ?? []) {
+        try {
+          await openFileByPath(p);
+        } catch (e) {
+          console.warn("恢复上次文件失败（可能已被移动或删除）:", p, e);
+        }
+      }
+    }
+  } catch (e) {
+    console.error("读取会话失败:", e);
+  }
+
+  // 2. 打开命令行传入的文件（如双击关联文件）
+  let hasCliFiles = false;
   try {
     const cliFiles = await invoke<string[]>("get_cli_files");
     for (const p of cliFiles) {
+      hasCliFiles = true;
       try {
         await openFileByPath(p);
       } catch (e) {
@@ -405,9 +467,57 @@ async function initStartup() {
   } catch (e) {
     console.error("获取启动参数失败:", e);
   }
+
+  // 若无新 CLI 文件，则恢复上次激活的标签页
+  if (!hasCliFiles && restoredActivePath) {
+    const target = tabs.find((t) => t.path === restoredActivePath);
+    if (target) switchTab(target.id);
+  }
+
   if (tabs.length === 0) {
     createNewTab();
   }
+  saveSession();
+}
+
+const fileMenuBtn = document.getElementById("btn-file-menu")!;
+const fileDropdown = document.getElementById("file-dropdown")!;
+fileMenuBtn.onclick = (e) => {
+  e.stopPropagation();
+  fileDropdown.classList.toggle("hidden");
+};
+document.addEventListener("click", () => {
+  fileDropdown.classList.add("hidden");
+});
+document.getElementById("btn-menu-new")!.onclick = () => {
+  fileDropdown.classList.add("hidden");
+  createNewTab();
+};
+document.getElementById("btn-menu-save")!.onclick = () => {
+  fileDropdown.classList.add("hidden");
+  saveCurrentTab(false);
+};
+
+let autoSaveEnabled = localStorage.getItem("stxt_autosave") === "true";
+const autoSaveToggle = document.getElementById("auto-save-toggle") as HTMLInputElement;
+autoSaveToggle.checked = autoSaveEnabled;
+autoSaveToggle.onchange = () => {
+  autoSaveEnabled = autoSaveToggle.checked;
+  localStorage.setItem("stxt_autosave", String(autoSaveEnabled));
+};
+
+let autoSaveTimer: number | null = null;
+function scheduleAutoSave() {
+  if (!autoSaveEnabled) return;
+  const tab = getActiveTab();
+  if (!tab || !tab.path) return;
+  if (autoSaveTimer) window.clearTimeout(autoSaveTimer);
+  autoSaveTimer = window.setTimeout(() => {
+    const current = getActiveTab();
+    if (autoSaveEnabled && current?.path && current.dirty) {
+      saveCurrentTab(false);
+    }
+  }, 800);
 }
 
 initStartup();

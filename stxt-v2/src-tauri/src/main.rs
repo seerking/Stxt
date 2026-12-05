@@ -177,7 +177,22 @@ fn install_windows_integration() -> Result<String, String> {
 }
 
 fn main() {
+    use tauri::{Emitter, Manager};
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            let files: Vec<String> = argv
+                .into_iter()
+                .skip(1)
+                .filter(|arg| !arg.starts_with('-') && std::path::Path::new(arg).is_file())
+                .collect();
+            if !files.is_empty() {
+                let _ = app.emit("single-instance-files", files);
+            }
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             get_app_version,
