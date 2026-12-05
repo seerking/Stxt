@@ -583,6 +583,8 @@ body,
   height: 100%;
   background: var(--bg) !important;
   color: var(--text);
+  font-family: var(--editor-font, "Cascadia Code", "Microsoft YaHei UI", monospace) !important;
+  font-size: var(--editor-size, 14px) !important;
 }
 
 .editor-pane .cm-gutters {
@@ -604,6 +606,8 @@ body,
   overflow: auto;
   line-height: 1.65;
   padding: 8px 0;
+  font-family: var(--editor-font, "Cascadia Code", "Microsoft YaHei UI", monospace) !important;
+  font-size: var(--editor-size, 14px) !important;
 }
 
 .preview-pane {
