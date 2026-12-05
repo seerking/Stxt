@@ -212,6 +212,140 @@ fn list_sibling_images(path: String) -> Result<Vec<String>, String> {
     Ok(items)
 }
 
+#[derive(Serialize)]
+struct CustomFontInfo {
+    name: String,
+    file_name: String,
+    ext: String,
+}
+
+fn font_mime_for_ext(ext: &str) -> Option<&'static str> {
+    match ext {
+        "ttf" => Some("font/ttf"),
+        "otf" => Some("font/otf"),
+        "woff2" => Some("font/woff2"),
+        "woff" => Some("font/woff"),
+        _ => None,
+    }
+}
+
+fn custom_fonts_dir() -> Result<std::path::PathBuf, String> {
+    let exe_dir = std::env::current_exe()
+        .map_err(|e| e.to_string())?
+        .parent()
+        .map(|p| p.to_path_buf())
+        .ok_or_else(|| "无法定位程序目录".to_string())?;
+    let dir = exe_dir.join("fonts");
+    fs::create_dir_all(&dir).map_err(|e| format!("创建字体目录失败: {e}"))?;
+    Ok(dir)
+}
+
+#[tauri::command]
+fn import_custom_font(source_path: String) -> Result<CustomFontInfo, String> {
+    let src = std::path::Path::new(&source_path);
+    let ext = src
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .ok_or_else(|| "不支持的字体文件格式".to_string())?;
+    if font_mime_for_ext(&ext).is_none() {
+        return Err("仅支持 .ttf / .otf / .woff2 / .woff 字体文件".to_string());
+    }
+    let meta = fs::metadata(src).map_err(|e| format!("读取字体信息失败: {e}"))?;
+    if meta.len() > 30 * 1024 * 1024 {
+        return Err("单个字体文件不能超过 30MB".to_string());
+    }
+    let file_name = src
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "无效的字体文件名".to_string())?
+        .to_string();
+    let stem = src
+        .file_stem()
+        .and_then(|n| n.to_str())
+        .unwrap_or(&file_name)
+        .to_string();
+    let dir = custom_fonts_dir()?;
+    let dest = dir.join(&file_name);
+    if dest != src {
+        fs::copy(src, &dest).map_err(|e| format!("导入字体失败: {e}"))?;
+    }
+    Ok(CustomFontInfo {
+        name: stem,
+        file_name,
+        ext,
+    })
+}
+
+#[tauri::command]
+fn list_custom_fonts() -> Result<Vec<CustomFontInfo>, String> {
+    let dir = match custom_fonts_dir() {
+        Ok(d) => d,
+        Err(_) => return Ok(Vec::new()),
+    };
+    let mut list = Vec::new();
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            let ext = match p.extension().and_then(|e| e.to_str()) {
+                Some(e) => e.to_ascii_lowercase(),
+                None => continue,
+            };
+            if font_mime_for_ext(&ext).is_none() {
+                continue;
+            }
+            if let Some(file_name) = p.file_name().and_then(|n| n.to_str()) {
+                let name = p
+                    .file_stem()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(file_name)
+                    .to_string();
+                list.push(CustomFontInfo {
+                    name,
+                    file_name: file_name.to_string(),
+                    ext,
+                });
+            }
+        }
+    }
+    list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(list)
+}
+
+#[tauri::command]
+fn read_custom_font_data(file_name: String) -> Result<String, String> {
+    if file_name.contains('/') || file_name.contains('\\') || file_name.contains("..") {
+        return Err("非法字体文件名".to_string());
+    }
+    let dir = custom_fonts_dir()?;
+    let p = dir.join(&file_name);
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .ok_or_else(|| "不支持的字体格式".to_string())?;
+    let mime = font_mime_for_ext(&ext).ok_or_else(|| "不支持的字体格式".to_string())?;
+    let bytes = fs::read(&p).map_err(|e| format!("读取字体失败: {e}"))?;
+    let b64 = encode_base64(&bytes);
+    Ok(format!("data:{mime};base64,{b64}"))
+}
+
+#[tauri::command]
+fn delete_custom_font(file_name: String) -> Result<(), String> {
+    if file_name.contains('/') || file_name.contains('\\') || file_name.contains("..") {
+        return Err("非法字体文件名".to_string());
+    }
+    let dir = custom_fonts_dir()?;
+    let p = dir.join(&file_name);
+    if p.exists() {
+        fs::remove_file(&p).map_err(|e| format!("删除字体失败: {e}"))?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn check_update() -> Result<UpdateInfo, String> {
     let current = env!("CARGO_PKG_VERSION").to_string();
@@ -653,6 +787,10 @@ fn main() {
             write_text_file,
             read_image_file,
             list_sibling_images,
+            import_custom_font,
+            list_custom_fonts,
+            read_custom_font_data,
+            delete_custom_font,
             check_update,
             get_pending_update_progress,
             pause_update,

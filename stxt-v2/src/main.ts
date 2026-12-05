@@ -104,14 +104,47 @@ let defaultNewEncoding = localStorage.getItem("stxt_default_encoding") || "UTF-8
 let defaultImageBg = (localStorage.getItem("stxt_image_bg") || "checker") as "checker" | "dark" | "light";
 let updateRouteMode = localStorage.getItem("stxt_update_route") || "auto";
 
+interface CustomFontInfo {
+  name: string;
+  file_name: string;
+  ext: string;
+}
+
+let customFonts: CustomFontInfo[] = [];
+const loadedCustomFontNames = new Set<string>();
+
+function customFontCssValue(name: string): string {
+  const safe = name.replace(/"/g, "");
+  return `"${safe}", "Microsoft YaHei UI", monospace`;
+}
+
+async function ensureCustomFontLoaded(fontFamilyCss: string) {
+  const hit = customFonts.find((f) => customFontCssValue(f.name) === fontFamilyCss);
+  if (!hit || loadedCustomFontNames.has(hit.name)) return;
+  try {
+    const dataUrl = await invoke<string>("read_custom_font_data", {
+      fileName: hit.file_name,
+    });
+    const face = new FontFace(hit.name, `url("${dataUrl}")`);
+    const loaded = await face.load();
+    document.fonts.add(loaded);
+    loadedCustomFontNames.add(hit.name);
+  } catch (e) {
+    console.error("加载自定义字体失败:", hit.file_name, e);
+  }
+}
+
 function applyFontSettings() {
   editorFontSize = Math.max(10, Math.min(28, editorFontSize));
   editorLineHeight = Math.max(1.35, Math.min(2.1, Number(editorLineHeight.toFixed(2))));
+  void ensureCustomFontLoaded(editorFontFamily);
   document.documentElement.style.setProperty("--editor-size", `${editorFontSize}px`);
   document.documentElement.style.setProperty("--editor-font", editorFontFamily);
   document.documentElement.style.setProperty("--editor-line-height", String(editorLineHeight));
   fontSizeLabel.textContent = `${editorFontSize}px`;
   fontFamilySelect.value = editorFontFamily;
+  const setFontEl = document.getElementById("set-font-family") as HTMLSelectElement | null;
+  if (setFontEl) setFontEl.value = editorFontFamily;
   localStorage.setItem("stxt_font_size", String(editorFontSize));
   localStorage.setItem("stxt_font_family", editorFontFamily);
   localStorage.setItem("stxt_line_height", String(editorLineHeight));
@@ -880,14 +913,6 @@ document.getElementById("btn-clear-all-highlights")!.onclick = () => {
   editorView.focus();
 };
 
-const themeStyleSelect = document.getElementById("theme-style") as HTMLSelectElement;
-themeStyleSelect.value = themeStyle;
-themeStyleSelect.onchange = () => {
-  themeStyle = themeStyleSelect.value;
-  localStorage.setItem("stxt_style", themeStyle);
-  document.documentElement.setAttribute("data-style", themeStyle);
-};
-
 const iconThemeSun = document.getElementById("icon-theme-sun")!;
 const iconThemeMoon = document.getElementById("icon-theme-moon")!;
 function syncThemeIcon() {
@@ -1008,7 +1033,6 @@ function syncSettingsPanelValues() {
 
 setThemeStyle.onchange = () => {
   themeStyle = setThemeStyle.value;
-  themeStyleSelect.value = themeStyle;
   localStorage.setItem("stxt_style", themeStyle);
   document.documentElement.setAttribute("data-style", themeStyle);
 };
@@ -1033,6 +1057,129 @@ setShowToc.onchange = () => {
 setFontFamily.onchange = () => {
   editorFontFamily = setFontFamily.value;
   applyFontSettings();
+};
+
+const fontImportStatus = document.getElementById("font-import-status")!;
+const customFontsListEl = document.getElementById("custom-fonts-list")!;
+
+function syncCustomFontOptions() {
+  const selects = [fontFamilySelect, setFontFamily];
+  for (const sel of selects) {
+    sel.querySelector('optgroup[data-custom-fonts="1"]')?.remove();
+    if (customFonts.length > 0) {
+      const group = document.createElement("optgroup");
+      group.label = "已导入字体";
+      group.dataset.customFonts = "1";
+      for (const f of customFonts) {
+        const opt = document.createElement("option");
+        opt.value = customFontCssValue(f.name);
+        opt.textContent = f.name;
+        group.appendChild(opt);
+      }
+      sel.appendChild(group);
+    }
+    sel.value = editorFontFamily;
+  }
+}
+
+function renderCustomFontsList() {
+  customFontsListEl.innerHTML = "";
+  if (customFonts.length === 0) {
+    customFontsListEl.classList.add("hidden");
+    return;
+  }
+  customFontsListEl.classList.remove("hidden");
+  for (const f of customFonts) {
+    const row = document.createElement("div");
+    row.className = "custom-font-item";
+
+    const meta = document.createElement("div");
+    meta.className = "custom-font-meta";
+    const nameEl = document.createElement("span");
+    nameEl.className = "custom-font-name";
+    nameEl.textContent = f.name;
+    nameEl.title = f.file_name;
+    const extEl = document.createElement("span");
+    extEl.className = "custom-font-ext";
+    extEl.textContent = f.ext;
+    meta.append(nameEl, extEl);
+
+    const actions = document.createElement("div");
+    actions.className = "custom-font-actions";
+
+    const useBtn = document.createElement("button");
+    useBtn.className = "tool-btn primary";
+    useBtn.type = "button";
+    const cssVal = customFontCssValue(f.name);
+    useBtn.textContent = editorFontFamily === cssVal ? "使用中" : "使用";
+    useBtn.onclick = () => {
+      editorFontFamily = cssVal;
+      applyFontSettings();
+      renderCustomFontsList();
+    };
+
+    const delBtn = document.createElement("button");
+    delBtn.className = "tool-btn";
+    delBtn.type = "button";
+    delBtn.textContent = "删除";
+    delBtn.onclick = async () => {
+      try {
+        await invoke("delete_custom_font", { fileName: f.file_name });
+        loadedCustomFontNames.delete(f.name);
+        if (editorFontFamily === cssVal) {
+          editorFontFamily = '"Cascadia Code", "Microsoft YaHei UI", monospace';
+          applyFontSettings();
+        }
+        await refreshCustomFonts();
+        fontImportStatus.textContent = `已删除字体：${f.name}`;
+        fontImportStatus.classList.remove("hidden");
+      } catch (e) {
+        fontImportStatus.textContent = `删除失败: ${e}`;
+        fontImportStatus.classList.remove("hidden");
+      }
+    };
+
+    actions.append(useBtn, delBtn);
+    row.append(meta, actions);
+    customFontsListEl.appendChild(row);
+  }
+}
+
+async function refreshCustomFonts() {
+  try {
+    customFonts = await invoke<CustomFontInfo[]>("list_custom_fonts");
+  } catch {
+    customFonts = [];
+  }
+  syncCustomFontOptions();
+  renderCustomFontsList();
+  await ensureCustomFontLoaded(editorFontFamily);
+}
+
+document.getElementById("btn-import-font")!.onclick = async () => {
+  try {
+    const selected = await open({
+      multiple: true,
+      filters: [{ name: "字体文件", extensions: ["ttf", "otf", "woff2", "woff"] }],
+    });
+    if (!selected) return;
+    const paths = Array.isArray(selected) ? selected : [selected];
+    let lastImported: CustomFontInfo | null = null;
+    for (const p of paths) {
+      lastImported = await invoke<CustomFontInfo>("import_custom_font", { sourcePath: p });
+    }
+    await refreshCustomFonts();
+    if (lastImported) {
+      editorFontFamily = customFontCssValue(lastImported.name);
+      applyFontSettings();
+      renderCustomFontsList();
+      fontImportStatus.textContent = `已导入并应用字体：${lastImported.name}`;
+      fontImportStatus.classList.remove("hidden");
+    }
+  } catch (e) {
+    fontImportStatus.textContent = `导入字体失败: ${e}`;
+    fontImportStatus.classList.remove("hidden");
+  }
 };
 setFontSize.oninput = () => {
   editorFontSize = Number(setFontSize.value);
@@ -1331,6 +1478,7 @@ window.addEventListener("beforeunload", saveSession);
 
 async function initStartup() {
   renderRecentMenu();
+  void refreshCustomFonts();
   try {
     await listen<string[]>("single-instance-files", async (event) => {
       for (const p of event.payload) {
