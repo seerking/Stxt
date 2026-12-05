@@ -71,7 +71,7 @@ if (isDark) {
 } else {
   document.documentElement.setAttribute("data-theme", "light");
 }
-let themeStyle = localStorage.getItem("stxt_style") || "fluent";
+let themeStyle = localStorage.getItem("stxt_style") || "cpui";
 document.documentElement.setAttribute("data-style", themeStyle);
 let wordWrapEnabled = localStorage.getItem("stxt_word_wrap") === "true";
 let showToc = localStorage.getItem("stxt_show_toc") === "true";
@@ -252,12 +252,15 @@ function renderTabs() {
     }
 
     const title = document.createElement("span");
+    title.className = "tab-title";
     title.textContent = tab.title;
     el.appendChild(title);
 
     const closeBtn = document.createElement("button");
     closeBtn.className = "tab-close";
-    closeBtn.textContent = "×";
+    closeBtn.title = "关闭标签";
+    closeBtn.innerHTML =
+      '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
     closeBtn.onclick = (e) => {
       e.stopPropagation();
       closeTab(tab.id);

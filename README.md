@@ -2,7 +2,7 @@
 
 基于 **Tauri 2（Rust）+ TypeScript + CodeMirror 6** 打造的 Windows 轻量桌面文本编辑器，兼顾秒开体验、Markdown 沉浸阅读与便捷看图。
 
-当前版本：**v2.0.13**（Windows 10/11 x64）。欢迎通过 [Issues](https://github.com/seerking/Stxt/issues) 反馈问题或提出建议。
+当前版本：**v2.0.14**（Windows 10/11 x64）。欢迎通过 [Issues](https://github.com/seerking/Stxt/issues) 反馈问题或提出建议。
 
 ## 下载与安装
 
@@ -20,14 +20,14 @@
 
 ```powershell
 # 将下载文件与 SHA256SUMS.txt 放在同一目录后执行
-Get-FileHash .\Stxt-win64-v2.0.13.zip -Algorithm SHA256
+Get-FileHash .\Stxt-win64-v2.0.14.zip -Algorithm SHA256
 Get-FileHash .\Stxt.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
 ## 核心特性
 
-- **一体化轻量界面与多主题风格**：无边框集成标签栏、Notepad-- 风格顶部菜单栏（文件/编辑/搜索/视图）与紧凑工具栏；内置三套界面风格（**云母 Fluent** / **纸墨 Editorial** / **极客 Geek**），支持浅色 / 深色切换与窗口置顶。
+- **一体化轻量界面与多主题风格**：无边框浮动标签栏、极简顶部菜单栏与统一线性图标工具栏；内置四套界面风格（默认 **极简 CPUI** / **云母 Fluent** / **纸墨 Editorial** / **极客 Geek**），支持浅色 / 深色切换与窗口置顶。
 - **CodeMirror 6 文本与代码编辑**：支持多标签页、行号、自动换行、语法高亮（Markdown / JSON / HTML / CSS / JavaScript / TypeScript 等）、查找与替换、跳转指定行、撤销/重做、可调延迟自动保存与会话恢复。
 - **五色文本荧光笔**：支持青 / 黄 / 绿 / 粉 / 橙五色对选区或当前行添加荧光笔高亮标记，按文件路径自动持久化保存，下次打开自动还原。
 - **Markdown 阅读模式、双栏预览与目录大纲**：基于 `marked` 渲染，支持**编辑 / 阅读 / 双栏实时预览**三种模式切换（可设置打开 `.md` 时默认进入阅读模式）、侧边 **TOC 目录大纲**跳转，以及预览图片点击灯箱放大查看。

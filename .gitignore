@@ -1,5 +1,8 @@
 /target/
 /pdf-worker/target/
+/stxt-v2/node_modules/
+/stxt-v2/dist/
+/stxt-v2/src-tauri/target/
 # 本机 cargo 配置（如自定义 target-dir），不要提交
 /.cargo/config.toml
 **/*.rs.bk
