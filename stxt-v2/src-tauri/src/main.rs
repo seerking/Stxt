@@ -122,14 +122,49 @@ fn check_update() -> Result<UpdateInfo, String> {
 fn install_update(download_url: String) -> Result<String, String> {
     let exe_path = std::env::current_exe().map_err(|e| e.to_string())?;
     let tmp_exe = exe_path.with_extension("exe.new");
-    let resp = ureq::get(&download_url)
-        .set("User-Agent", "Stxt-Updater")
-        .call()
-        .map_err(|e| format!("下载更新失败: {e}"))?;
+
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(10))
+        .timeout_read(std::time::Duration::from_secs(60))
+        .build();
+
+    let candidates = vec![
+        format!("https://ghfast.top/{download_url}"),
+        format!("https://ghproxy.net/{download_url}"),
+        download_url.clone(),
+    ];
+
     let mut buf = Vec::new();
-    resp.into_reader()
-        .read_to_end(&mut buf)
-        .map_err(|e| format!("读取更新包失败: {e}"))?;
+    let mut last_err = String::new();
+    let mut downloaded = false;
+
+    for url in candidates {
+        match agent.get(&url).set("User-Agent", "Stxt-Updater").call() {
+            Ok(resp) => {
+                buf.clear();
+                match resp.into_reader().read_to_end(&mut buf) {
+                    Ok(_) if buf.len() > 1_000_000 => {
+                        downloaded = true;
+                        break;
+                    }
+                    Ok(_) => {
+                        last_err = format!("下载内容异常（大小仅 {} 字节）", buf.len());
+                    }
+                    Err(e) => {
+                        last_err = format!("读取更新包失败: {e}");
+                    }
+                }
+            }
+            Err(e) => {
+                last_err = format!("{e}");
+            }
+        }
+    }
+
+    if !downloaded {
+        return Err(format!("下载更新失败（已尝试加速镜像与直连）: {last_err}"));
+    }
+
     fs::write(&tmp_exe, &buf).map_err(|e| format!("写入临时文件失败: {e}"))?;
 
     #[cfg(target_os = "windows")]
