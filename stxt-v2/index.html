@@ -44,7 +44,11 @@
           <button class="menubar-trigger" type="button">文件(<u>F</u>)</button>
           <div class="dropdown-menu menubar-dropdown hidden" role="menu">
             <button id="menu-file-new" class="dropdown-item" type="button"><span>新建标签</span><kbd>Ctrl+N</kbd></button>
-            <button id="menu-file-open" class="dropdown-item" type="button"><span>打开文件...</span><kbd>Ctrl+O</kbd></button>
+            <button id="menu-file-open" class="dropdown-item" type="button"><span>打开文件 / 图片...</span><kbd>Ctrl+O</kbd></button>
+            <div class="dropdown-submenu-wrap">
+              <button class="dropdown-item" type="button"><span>最近打开</span><kbd>▸</kbd></button>
+              <div id="recent-submenu" class="dropdown-menu dropdown-submenu hidden"></div>
+            </div>
             <div class="dropdown-sep"></div>
             <button id="menu-file-save" class="dropdown-item" type="button"><span>保存</span><kbd>Ctrl+S</kbd></button>
             <button id="menu-file-save-as" class="dropdown-item" type="button"><span>另存为...</span><kbd>Ctrl+Shift+S</kbd></button>
@@ -99,7 +103,9 @@
             <button id="menu-view-md-split" class="dropdown-item" type="button"><span>双栏编辑与预览</span><span id="check-view-split" class="menu-check"></span></button>
             <button id="menu-view-edit" class="dropdown-item" type="button"><span>纯文本编辑模式</span><span id="check-view-edit" class="menu-check"></span></button>
             <div class="dropdown-sep"></div>
+            <button id="menu-view-toc" class="dropdown-item" type="button"><span>Markdown 大纲目录</span><span id="check-toc" class="menu-check"></span></button>
             <button id="menu-view-wrap" class="dropdown-item" type="button"><span>自动换行</span><span id="check-word-wrap" class="menu-check"></span></button>
+            <button id="menu-view-pin" class="dropdown-item" type="button"><span>窗口置顶</span><span id="check-pin" class="menu-check"></span></button>
             <div class="dropdown-sep"></div>
             <button id="menu-view-zoom-in" class="dropdown-item" type="button"><span>放大字号</span><kbd>Ctrl+=</kbd></button>
             <button id="menu-view-zoom-out" class="dropdown-item" type="button"><span>缩小字号</span><kbd>Ctrl+-</kbd></button>
@@ -265,6 +271,15 @@
               <path d="M14.2 14.4h4.4" stroke="#3b82f6" stroke-width="1.4" stroke-linecap="round"/>
             </svg>
           </button>
+
+          <button id="btn-toc" class="ndd-btn" title="Markdown 大纲目录 (TOC)">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+              <rect x="3.5" y="4" width="17" height="16" rx="2" fill="#f8fafc" stroke="#64748b" stroke-width="1.3"/>
+              <path d="M7 8.5h10M9.5 12h7.5M9.5 15.5h6" stroke="#3b82f6" stroke-width="1.6" stroke-linecap="round"/>
+              <circle cx="7.2" cy="12" r="1" fill="#64748b"/>
+              <circle cx="7.2" cy="15.5" r="1" fill="#64748b"/>
+            </svg>
+          </button>
         </div>
 
         <div class="toolbar-spacer"></div>
@@ -287,6 +302,13 @@
             </svg>
           </button>
 
+          <button id="btn-pin" class="ndd-btn" title="窗口置顶：未开启（点击切换）">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none">
+              <path d="M9 4h6l-1 5 3 3v1.5H7V12l3-3-1-5Z" fill="#93c5fd" stroke="#2563eb" stroke-width="1.4" stroke-linejoin="round"/>
+              <path d="M12 13.5V21" stroke="#475569" stroke-width="1.8" stroke-linecap="round"/>
+            </svg>
+          </button>
+
           <button id="btn-settings" class="ndd-btn" title="设置与更新">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
               <path d="M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8Z" fill="#ffffff" stroke="#475569" stroke-width="1.4"/>
@@ -297,10 +319,38 @@
         </div>
       </nav>
 
-      <!-- 主编辑区 + Markdown 阅读/双栏预览 -->
+      <!-- 主工作区：左侧大纲 + 编辑区 + Markdown 阅读/双栏预览 + 看图画布 -->
       <main id="workspace" class="workspace">
+        <aside id="toc-pane" class="toc-pane hidden">
+          <div class="toc-header">
+            <span>大纲目录</span>
+            <button id="btn-toc-close" class="tab-close" type="button" title="收起大纲">×</button>
+          </div>
+          <div id="toc-list" class="toc-list"></div>
+        </aside>
         <div id="editor-pane" class="editor-pane"></div>
         <div id="preview-pane" class="preview-pane hidden"></div>
+        <div id="image-pane" class="image-pane hidden">
+          <div id="image-stage" class="image-stage" data-bg="checker">
+            <img id="image-viewer-img" class="image-viewer-img" alt="" draggable="false" />
+          </div>
+          <div class="image-hud">
+            <button id="btn-img-prev" class="hud-btn" type="button" title="上一张 (←)">◀</button>
+            <span id="img-nav-label" class="hud-label">1 / 1</span>
+            <button id="btn-img-next" class="hud-btn" type="button" title="下一张 (→)">▶</button>
+            <div class="hud-sep"></div>
+            <button id="btn-img-zoom-out" class="hud-btn" type="button" title="缩小 (-)">－</button>
+            <span id="img-zoom-label" class="hud-label">100%</span>
+            <button id="btn-img-zoom-in" class="hud-btn" type="button" title="放大 (+)">＋</button>
+            <button id="btn-img-fit" class="hud-btn" type="button" title="适应窗口 (0)">适应</button>
+            <button id="btn-img-actual" class="hud-btn" type="button" title="原始 1:1 尺寸 (双击)">1:1</button>
+            <div class="hud-sep"></div>
+            <button id="btn-img-rot-l" class="hud-btn" type="button" title="逆时针旋转 90°">↺</button>
+            <button id="btn-img-rot-r" class="hud-btn" type="button" title="顺时针旋转 90° (R)">↻</button>
+            <button id="btn-img-flip" class="hud-btn" type="button" title="水平翻转">⇄</button>
+            <button id="btn-img-bg" class="hud-btn" type="button" title="切换背景（棋盘格 / 深色 / 浅色）">底色</button>
+          </div>
+        </div>
       </main>
 
       <!-- 底部状态栏 -->
@@ -311,10 +361,61 @@
         <div class="status-right">
           <span id="status-mode" class="status-pill hidden">Markdown 阅读</span>
           <span id="status-cursor">行 1, 列 1</span>
-          <span id="status-encoding" class="status-pill" title="当前文件编码">UTF-8</span>
+          <div class="encoding-wrap">
+            <button id="status-encoding" class="status-pill status-pill-btn" type="button" title="点击切换编码或按指定编码重读">UTF-8</button>
+            <div id="encoding-menu" class="dropdown-menu encoding-menu hidden">
+              <div class="hl-palette-title">按编码重新打开</div>
+              <button class="dropdown-item" data-enc-reopen="UTF-8" type="button"><span>UTF-8 重新读取</span></button>
+              <button class="dropdown-item" data-enc-reopen="GBK" type="button"><span>GBK 重新读取</span></button>
+              <button class="dropdown-item" data-enc-reopen="GB18030" type="button"><span>GB18030 重新读取</span></button>
+              <div class="dropdown-sep"></div>
+              <div class="hl-palette-title">转换保存编码</div>
+              <button class="dropdown-item" data-enc-convert="UTF-8" type="button"><span>转为 UTF-8</span></button>
+              <button class="dropdown-item" data-enc-convert="GBK" type="button"><span>转为 GBK</span></button>
+              <button class="dropdown-item" data-enc-convert="GB18030" type="button"><span>转为 GB18030</span></button>
+            </div>
+          </div>
           <span id="status-lines">共 1 行</span>
         </div>
       </footer>
+
+      <!-- 拖放文件提示遮罩 -->
+      <div id="drop-overlay" class="drop-overlay hidden">
+        <div class="drop-overlay-card">松开鼠标即可在 Stxt 中打开文本、Markdown 或图片</div>
+      </div>
+
+      <!-- Markdown 图片灯箱 -->
+      <div id="image-lightbox" class="lightbox-backdrop hidden">
+        <div class="lightbox-toolbar">
+          <span id="lightbox-caption" class="lightbox-caption">图片预览</span>
+          <div class="lightbox-actions">
+            <button id="btn-lightbox-zoom-out" class="hud-btn" type="button" title="缩小">－</button>
+            <button id="btn-lightbox-zoom-in" class="hud-btn" type="button" title="放大">＋</button>
+            <button id="btn-lightbox-rotate" class="hud-btn" type="button" title="旋转 90°">↻</button>
+            <button id="btn-lightbox-close" class="hud-btn" type="button" title="关闭 (Esc)">✕</button>
+          </div>
+        </div>
+        <img id="lightbox-img" class="lightbox-img" alt="" draggable="false" />
+      </div>
+
+      <!-- 未保存关闭确认弹窗 -->
+      <div id="confirm-close-modal" class="modal-backdrop hidden">
+        <div class="modal-card modal-card-sm">
+          <div class="modal-header">
+            <span>文档尚未保存</span>
+            <button id="btn-confirm-cancel-x" class="tab-close" type="button">×</button>
+          </div>
+          <div class="modal-body">
+            <p id="confirm-close-text" class="confirm-text">是否保存对当前文档的更改？</p>
+            <div class="confirm-actions">
+              <button id="btn-confirm-save" class="tool-btn primary" type="button">保存并关闭</button>
+              <button id="btn-confirm-discard" class="tool-btn" type="button">不保存</button>
+              <button id="btn-confirm-cancel" class="tool-btn" type="button">取消</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- 跳转到指定行弹窗 -->
       <div id="goto-modal" class="modal-backdrop hidden">
         <div class="modal-card modal-card-sm">
@@ -330,24 +431,291 @@
           </div>
         </div>
       </div>
-      <!-- 设置弹窗 -->
+      <!-- 现代四分区设置中心 -->
       <div id="settings-modal" class="modal-backdrop hidden">
-        <div class="modal-card">
+        <div class="modal-card settings-modal-card">
           <div class="modal-header">
-            <span>设置与更新</span>
-            <button id="btn-settings-close" class="tab-close">×</button>
+            <div class="settings-title-wrap">
+              <span>设置中心</span>
+              <span class="settings-subtitle">Stxt 极速文本 / Markdown / 看图工具</span>
+            </div>
+            <button id="btn-settings-close" class="tab-close" type="button" title="关闭 (Esc)">×</button>
           </div>
-          <div class="modal-body">
-            <div class="setting-row">
-              <span>系统右键菜单</span>
-              <button id="btn-win-assoc" class="tool-btn primary">注册“用 Stxt 打开”</button>
-            </div>
-            <div class="setting-row">
-              <span>当前版本：<strong id="app-version">v2.0.10</strong></span>
-              <button id="btn-check-update" class="tool-btn primary">检查更新</button>
-            </div>
-            <div id="update-status" class="update-status"></div>
-            <button id="btn-do-update" class="tool-btn primary hidden">立即下载并重启更新</button>
+          <div class="settings-layout">
+            <!-- 左侧导航 -->
+            <aside class="settings-nav" role="tablist">
+              <button class="settings-nav-btn active" data-settings-tab="general" type="button">
+                <span>🎨</span><span>常规与外观</span>
+              </button>
+              <button class="settings-nav-btn" data-settings-tab="editor" type="button">
+                <span>✏️</span><span>编辑器与高亮</span>
+              </button>
+              <button class="settings-nav-btn" data-settings-tab="system" type="button">
+                <span>🖼️</span><span>系统与看图</span>
+              </button>
+              <button class="settings-nav-btn" data-settings-tab="update" type="button">
+                <span>🚀</span><span>更新与关于</span>
+              </button>
+            </aside>
+
+            <!-- 右侧配置内容区 -->
+            <section class="settings-content">
+              <!-- 1. 常规与外观 -->
+              <div class="settings-panel" data-settings-panel="general">
+                <div class="settings-group">
+                  <div class="settings-group-title">界面外观</div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">界面风格</div>
+                      <div class="setting-desc">切换标签栏、工具栏与画布的整体视觉风格</div>
+                    </div>
+                    <select id="set-theme-style" class="theme-select">
+                      <option value="editorial">纸墨 Editorial</option>
+                      <option value="fluent">云母 Fluent</option>
+                      <option value="geek">极客 Geek</option>
+                    </select>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">深色模式</div>
+                      <div class="setting-desc">开启护眼深邃暗色画布与高对比高亮</div>
+                    </div>
+                    <label class="toggle-switch">
+                      <input type="checkbox" id="set-dark-mode" />
+                      <span class="toggle-slider"></span>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="settings-group">
+                  <div class="settings-group-title">启动与阅读偏好</div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">启动时恢复上次打开的标签页</div>
+                      <div class="setting-desc">后台图片标签页采用懒加载，不拖慢启动速度</div>
+                    </div>
+                    <label class="toggle-switch">
+                      <input type="checkbox" id="set-restore-session" />
+                      <span class="toggle-slider"></span>
+                    </label>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">Markdown 文件默认纯阅读模式</div>
+                      <div class="setting-desc">打开 .md 文件直接渲染阅读，点击双栏即可编辑</div>
+                    </div>
+                    <label class="toggle-switch">
+                      <input type="checkbox" id="set-md-reader" />
+                      <span class="toggle-slider"></span>
+                    </label>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">默认展开 Markdown 大纲目录</div>
+                      <div class="setting-desc">阅读长文档时在左侧显示可跳转标题导航</div>
+                    </div>
+                    <label class="toggle-switch">
+                      <input type="checkbox" id="set-show-toc" />
+                      <span class="toggle-slider"></span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 2. 编辑器与高亮 -->
+              <div class="settings-panel hidden" data-settings-panel="editor">
+                <div class="settings-group">
+                  <div class="settings-group-title">字体与排版</div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">编辑器字体</div>
+                    </div>
+                    <select id="set-font-family" class="font-select">
+                      <option value='"Cascadia Code", "Microsoft YaHei UI", monospace'>Cascadia Code</option>
+                      <option value='"Maple Mono CN", "Maple Mono", "Microsoft YaHei UI", monospace'>Maple Mono CN</option>
+                      <option value='"OpenMono Nerd", "OpenMono Nerd Font", "Microsoft YaHei UI", monospace'>OpenMono Nerd</option>
+                      <option value='"Consolas", "Microsoft YaHei UI", monospace'>Consolas</option>
+                      <option value='"Microsoft YaHei UI", "Segoe UI", sans-serif'>微软雅黑</option>
+                      <option value='"SimSun", "NSimSun", serif'>宋体</option>
+                      <option value='"JetBrains Mono", "Cascadia Code", monospace'>JetBrains Mono</option>
+                    </select>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">字号大小</div>
+                    </div>
+                    <div class="range-control">
+                      <input type="range" id="set-font-size" min="10" max="28" step="1" />
+                      <span id="set-font-size-val" class="range-val">14px</span>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">行高倍数</div>
+                    </div>
+                    <div class="range-control">
+                      <input type="range" id="set-line-height" min="1.35" max="2.1" step="0.05" />
+                      <span id="set-line-height-val" class="range-val">1.65</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="settings-group">
+                  <div class="settings-group-title">编辑、保存与荧光高亮</div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">自动换行</div>
+                    </div>
+                    <label class="toggle-switch">
+                      <input type="checkbox" id="set-word-wrap" />
+                      <span class="toggle-slider"></span>
+                    </label>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">编辑后自动保存</div>
+                      <div class="setting-desc">仅对已命名的本地文本文件生效</div>
+                    </div>
+                    <div class="inline-controls">
+                      <select id="set-autosave-delay" class="theme-select" title="自动保存延迟">
+                        <option value="500">0.5 秒</option>
+                        <option value="800">0.8 秒</option>
+                        <option value="1500">1.5 秒</option>
+                        <option value="3000">3.0 秒</option>
+                      </select>
+                      <label class="toggle-switch">
+                        <input type="checkbox" id="set-autosave" />
+                        <span class="toggle-slider"></span>
+                      </label>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">新建文件默认编码</div>
+                    </div>
+                    <select id="set-default-encoding" class="theme-select">
+                      <option value="UTF-8">UTF-8</option>
+                      <option value="GBK">GBK</option>
+                      <option value="GB18030">GB18030</option>
+                    </select>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">默认荧光笔颜色</div>
+                    </div>
+                    <div class="hl-swatches settings-hl-swatches">
+                      <button class="hl-swatch set-hl-swatch" data-set-hl="cyan" title="青色" style="--swatch:#7ef9ff" type="button"></button>
+                      <button class="hl-swatch set-hl-swatch" data-set-hl="yellow" title="明黄" style="--swatch:#fff066" type="button"></button>
+                      <button class="hl-swatch set-hl-swatch" data-set-hl="green" title="浅绿" style="--swatch:#a6f77b" type="button"></button>
+                      <button class="hl-swatch set-hl-swatch" data-set-hl="pink" title="浅粉" style="--swatch:#ffb3d9" type="button"></button>
+                      <button class="hl-swatch set-hl-swatch" data-set-hl="orange" title="浅橙" style="--swatch:#ffcc80" type="button"></button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 3. 系统与看图 -->
+              <div class="settings-panel hidden" data-settings-panel="system">
+                <div class="settings-group">
+                  <div class="settings-group-title">Windows 系统集成</div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">资源管理器右键菜单</div>
+                      <div class="setting-desc">支持对任意文本、Markdown 或图片右键「用 Stxt 打开」</div>
+                    </div>
+                    <div class="inline-controls">
+                      <button id="btn-win-assoc" class="tool-btn primary" type="button">注册菜单</button>
+                      <button id="btn-win-unassoc" class="tool-btn" type="button">移除菜单</button>
+                    </div>
+                  </div>
+                  <div id="sys-action-status" class="update-status"></div>
+                </div>
+
+                <div class="settings-group">
+                  <div class="settings-group-title">看图与本地缓存</div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">默认看图画布背景</div>
+                    </div>
+                    <select id="set-image-bg" class="theme-select">
+                      <option value="checker">透明棋盘格</option>
+                      <option value="dark">纯黑深色</option>
+                      <option value="light">纯白浅色</option>
+                    </select>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">清理最近打开历史</div>
+                      <div class="setting-desc">清除文件菜单中保存的最近路径记录</div>
+                    </div>
+                    <button id="btn-clear-recent" class="tool-btn" type="button">立即清理</button>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">清理全部荧光高亮缓存</div>
+                      <div class="setting-desc">仅清除本地高亮记录，不影响原文件内容</div>
+                    </div>
+                    <button id="btn-clear-hl-cache" class="tool-btn" type="button">立即清理</button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 4. 更新与关于（断点续传 + 实时进度条） -->
+              <div class="settings-panel hidden" data-settings-panel="update">
+                <div class="settings-group">
+                  <div class="settings-group-title">软件更新（支持 HTTP 断点续传）</div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">当前版本：<strong id="app-version">v2.0.11</strong></div>
+                      <div class="setting-desc">支持暂停续传与断线自动切换加速镜像</div>
+                    </div>
+                    <button id="btn-check-update" class="tool-btn primary" type="button">检查更新</button>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">下载线路策略</div>
+                    </div>
+                    <select id="set-update-route" class="theme-select">
+                      <option value="auto">自动优选（加速镜像优先 + 直连回退）</option>
+                      <option value="mirror">仅使用国内加速镜像</option>
+                      <option value="direct">仅 GitHub 官方直连</option>
+                    </select>
+                  </div>
+
+                  <div id="update-status" class="update-status">点击“检查更新”获取最新版本信息</div>
+
+                  <div id="update-notes" class="update-notes hidden"></div>
+
+                  <!-- 断点续传实时进度面板 -->
+                  <div id="update-progress-box" class="update-progress-box hidden">
+                    <div class="update-progress-head">
+                      <span id="update-progress-pct" class="update-pct">0%</span>
+                      <span id="update-progress-meta" class="update-meta">准备下载...</span>
+                    </div>
+                    <div class="update-progress-track">
+                      <div id="update-progress-fill" class="update-progress-fill" style="width: 0%"></div>
+                    </div>
+                    <div class="update-progress-foot">
+                      <span id="update-progress-source">线路：待连接</span>
+                      <span id="update-progress-speed">0 KB/s</span>
+                    </div>
+                  </div>
+
+                  <div class="update-actions">
+                    <button id="btn-do-update" class="tool-btn primary hidden" type="button">开始下载并更新</button>
+                    <button id="btn-pause-update" class="tool-btn hidden" type="button">暂停</button>
+                    <button id="btn-cancel-update" class="tool-btn hidden" type="button">取消</button>
+                  </div>
+                </div>
+
+                <div class="settings-group">
+                  <div class="settings-group-title">关于 Stxt</div>
+                  <div class="about-desc">
+                    基于 Tauri 2 + CodeMirror 6 构建的极速轻量桌面编辑器，支持纯文本、Markdown 阅读与双栏编辑、5 色荧光高亮及内置看图。
+                  </div>
+                </div>
+              </div>
+            </section>
           </div>
         </div>
       </div>
