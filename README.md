@@ -2,7 +2,7 @@
 
 基于 **Tauri 2（Rust）+ TypeScript + CodeMirror 6** 打造的 Windows 轻量桌面文本编辑器，兼顾秒开体验、Markdown 沉浸阅读与便捷看图。
 
-当前版本：**v2.0.15**（Windows 10/11 x64）。欢迎通过 [Issues](https://github.com/seerking/Stxt/issues) 反馈问题或提出建议。
+当前版本：**v2.0.16**（Windows 10/11 x64）。欢迎通过 [Issues](https://github.com/seerking/Stxt/issues) 反馈问题或提出建议。
 
 ## 下载与安装
 
@@ -20,7 +20,7 @@
 
 ```powershell
 # 将下载文件与 SHA256SUMS.txt 放在同一目录后执行
-Get-FileHash .\Stxt-win64-v2.0.15.zip -Algorithm SHA256
+Get-FileHash .\Stxt-win64-v2.0.16.zip -Algorithm SHA256
 Get-FileHash .\Stxt.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
@@ -101,8 +101,8 @@ Stxt/
 
 ## 数据与存储位置
 
-- **偏好设置、会话与荧光笔记录**：存储在应用 WebView2 本地存储（`localStorage`）中。
-- **自定义导入字体**：`Stxt.exe` 同目录下的 `fonts/` 文件夹。
+- **偏好设置、会话、荧光笔记录与崩溃草稿**：优先存储在 `Stxt.exe` 同目录的 `data/` 下（`stxt-store.json` 与 `drafts/`，支持便携迁移）；若程序目录只读（如 `Program Files`），自动回退至 `%APPDATA%` 应用数据目录。
+- **自定义导入字体**：优先保存在 `Stxt.exe` 同目录 `fonts/` 文件夹（只读时自动回退至 `%APPDATA%`）。
 - **右键菜单注册表路径**（仅当前用户）：`HKCU\Software\Classes\*\shell\OpenWithStxt`。
 
 ## 许可证
