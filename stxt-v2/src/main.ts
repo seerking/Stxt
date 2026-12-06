@@ -59,6 +59,16 @@ import {
 } from "./persistence";
 import { formatError, showToast } from "./toast";
 import { initUpdaterUi } from "./updaterUi";
+import { sftpApi } from "./sftpClient";
+import { SftpWorkspaceController, createInitialSftpTabState } from "./sftpPanel";
+import {
+  RemoteTabSource,
+  SftpDoubleClickAction,
+  SftpTabState,
+  clampSftpConcurrency,
+  isRemoteVirtualPath,
+  makeRemoteVirtualPath,
+} from "./sftpTypes";
 
 type EolMode = "CRLF" | "LF";
 
@@ -87,7 +97,7 @@ type ViewMode = "edit" | "md-read" | "md-split";
 interface TabItem {
   id: number;
   draftId: string;
-  kind: "text" | "image";
+  kind: "text" | "image" | "sftp";
   title: string;
   path: string | null;
   encoding: string;
@@ -100,6 +110,8 @@ interface TabItem {
   diskSizeBytes: number | null;
   externalAlertedMtimeMs: number | null;
   imageData?: ImageTabData;
+  remote?: RemoteTabSource;
+  sftpState?: SftpTabState;
 }
 
 function isTauriRuntime(): boolean {
@@ -144,6 +156,7 @@ const tocList = document.getElementById("toc-list")!;
 const editorPane = document.getElementById("editor-pane")!;
 const previewPane = document.getElementById("preview-pane")!;
 const imagePane = document.getElementById("image-pane")!;
+const sftpPane = document.getElementById("sftp-pane")!;
 const statusPath = document.getElementById("status-path")!;
 const statusMode = document.getElementById("status-mode")!;
 const statusCursor = document.getElementById("status-cursor")!;
@@ -172,6 +185,9 @@ let defaultNewEncoding = initialSettings.defaultEncoding;
 let defaultImageBg = initialSettings.defaultImageBg;
 let updateRouteMode = initialSettings.updateRouteMode;
 let activeHighlightColor: HighlightColor = initialSettings.highlightColor;
+let sftpDoubleClickAction: SftpDoubleClickAction = initialSettings.sftpDoubleClickAction;
+let sftpMaxConcurrency = initialSettings.sftpMaxConcurrency;
+let sftpShowHidden = initialSettings.sftpShowHidden;
 
 function saveAllSettings() {
   persistSettings({
@@ -190,6 +206,9 @@ function saveAllSettings() {
     defaultImageBg,
     updateRouteMode,
     highlightColor: activeHighlightColor,
+    sftpDoubleClickAction,
+    sftpMaxConcurrency,
+    sftpShowHidden,
   });
   schedulePortableStoreSync();
 }
@@ -343,7 +362,7 @@ function renderTabs() {
   tabsContainer.innerHTML = "";
   for (const tab of tabs) {
     const el = document.createElement("div");
-    el.className = `tab-item${tab.id === activeTabId ? " active" : ""}`;
+    el.className = `tab-item${tab.id === activeTabId ? " active" : ""}${tab.kind === "sftp" ? " tab-sftp" : ""}${tab.remote ? " tab-remote" : ""}`;
     el.onclick = () => switchTab(tab.id);
     el.onmousedown = (e) => {
       if (e.button === 1) {
@@ -352,10 +371,22 @@ function renderTabs() {
       }
     };
 
-    if (tab.dirty) {
+    if (tab.kind === "sftp") {
+      const dot = document.createElement("span");
+      dot.className = `sftp-tab-dot ${tab.sftpState?.connected ? "connected" : "disconnected"}`;
+      el.appendChild(dot);
+    } else if (tab.dirty) {
       const dot = document.createElement("span");
       dot.className = "tab-dirty";
       el.appendChild(dot);
+    }
+
+    if (tab.remote) {
+      const badge = document.createElement("span");
+      badge.className = "tab-remote-badge";
+      badge.textContent = "SFTP";
+      badge.title = `${tab.remote.siteLabel}:${tab.remote.remotePath}`;
+      el.appendChild(badge);
     }
 
     const title = document.createElement("span");
@@ -401,6 +432,28 @@ const markdownPreview = new MarkdownPreviewController({
   },
 });
 
+const sftpController = new SftpWorkspaceController({
+  isTauriRuntime,
+  getDoubleClickAction: () => sftpDoubleClickAction,
+  getDefaultShowHidden: () => sftpShowHidden,
+  onOpenLocalFile: async (localPath) => {
+    await openFileByPath(localPath);
+    saveSession();
+  },
+  onOpenRemoteFile: async (sessionId, siteLabel, remotePath, name) => {
+    await openRemoteFile(sessionId, siteLabel, remotePath, name);
+  },
+  onTabMetaChanged: (st) => {
+    const tab = tabs.find((t) => t.kind === "sftp" && t.sftpState?.sessionId === st.sessionId);
+    if (tab) {
+      tab.title = st.connected ? `SFTP: ${st.siteLabel}` : st.host ? `SFTP (已断开)` : "SFTP 管理器";
+      renderTabs();
+      if (activeTabId === tab.id) updateStatusBar();
+    }
+  },
+  onStatusChanged: () => updateStatusBar(),
+});
+
 // 最近打开历史（最多 10 条）
 const RECENT_STORAGE_KEY = "stxt_recent_files_v1";
 const recentSubmenu = document.getElementById("recent-submenu")!;
@@ -417,6 +470,7 @@ function getRecentFiles(): string[] {
 }
 
 function recordRecentFile(filePath: string) {
+  if (isRemoteVirtualPath(filePath)) return;
   const list = getRecentFiles().filter((p) => p !== filePath);
   list.unshift(filePath);
   localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(list.slice(0, 10)));
@@ -469,11 +523,29 @@ function renderRecentMenu() {
 function updateStatusBar() {
   const tab = getActiveTab();
   if (!tab) return;
-  statusPath.textContent = tab.path ?? tab.title;
+
+  if (tab.kind === "sftp") {
+    const st = tab.sftpState;
+    statusPath.textContent = st?.connected
+      ? `[SFTP: ${st.siteLabel}] ${st.remoteDir}`
+      : "SFTP 双栏文件管理器（未连接）";
+    statusMode.textContent = st?.connected ? "SFTP 已连接" : "SFTP";
+    statusMode.classList.remove("hidden");
+    statusFileTypeWrap.classList.add("hidden");
+    statusEol.classList.add("hidden");
+    statusCursor.textContent = st?.localDir ? `本地：${st.localDir}` : "";
+    statusEncoding.textContent = "SFTP";
+    statusLines.textContent = st?.connected ? `${st.username}@${st.host}:${st.port}` : "待连接";
+    return;
+  }
+
+  statusPath.textContent = tab.remote
+    ? `[SFTP: ${tab.remote.siteLabel}] ${tab.remote.remotePath}`
+    : tab.path ?? tab.title;
 
   if (tab.kind === "image") {
     const img = tab.imageData;
-    statusMode.textContent = "看图模式";
+    statusMode.textContent = tab.remote ? "远程看图" : "看图模式";
     statusMode.classList.remove("hidden");
     statusFileTypeWrap.classList.add("hidden");
     statusEol.classList.add("hidden");
@@ -515,6 +587,20 @@ function syncTocVisibility() {
 
 function applyViewMode(mode: ViewMode, focusEditor = false) {
   const tab = getActiveTab();
+  if (tab && tab.kind === "sftp") {
+    editorPane.classList.add("hidden");
+    previewPane.classList.add("hidden");
+    imagePane.classList.add("hidden");
+    tocPane.classList.add("hidden");
+    sftpPane.classList.remove("hidden");
+    btnPreview.classList.remove("active");
+    btnToc.classList.remove("active");
+    syncViewMenuChecks(mode);
+    updateStatusBar();
+    return;
+  }
+
+  sftpPane.classList.add("hidden");
   if (tab && tab.kind === "image") {
     editorPane.classList.add("hidden");
     previewPane.classList.add("hidden");
@@ -547,10 +633,13 @@ function applyViewMode(mode: ViewMode, focusEditor = false) {
         : "点击开启双栏编辑与 Markdown 预览";
 
   if (mode === "md-read") {
-    statusMode.textContent = "Markdown 阅读";
+    statusMode.textContent = tab?.remote ? "远程 · Markdown 阅读" : "Markdown 阅读";
     statusMode.classList.remove("hidden");
   } else if (mode === "md-split") {
-    statusMode.textContent = "双栏编辑";
+    statusMode.textContent = tab?.remote ? "远程 · 双栏编辑" : "双栏编辑";
+    statusMode.classList.remove("hidden");
+  } else if (tab?.remote) {
+    statusMode.textContent = "远程编辑";
     statusMode.classList.remove("hidden");
   } else {
     statusMode.classList.add("hidden");
@@ -568,7 +657,7 @@ function applyViewMode(mode: ViewMode, focusEditor = false) {
 
 function toggleSplitView() {
   const tab = getActiveTab();
-  if (!tab || tab.kind === "image") return;
+  if (!tab || tab.kind !== "text") return;
   const isMd = tab.fileType === "md" || isMarkdownFile(tab.path, tab.title);
   if (tab.viewMode === "md-read") {
     applyViewMode("md-split", true);
@@ -587,18 +676,23 @@ async function ensureImageTabLoaded(tab: TabItem) {
     return;
   }
   try {
-    const res = await invoke<ImageMediaResult>("resolve_image_media", { path: tab.path });
+    const res = tab.remote
+      ? await sftpApi.readImageFile(tab.remote.sessionId, tab.remote.remotePath)
+      : await invoke<ImageMediaResult>("resolve_image_media", { path: tab.path });
     tab.imageData.dataUrl = res.url;
     tab.imageData.sizeBytes = res.size_bytes;
     tab.imageData.mime = res.mime;
     try {
-      const siblings = await invoke<string[]>("list_sibling_images", { path: tab.path });
+      const siblings = tab.remote
+        ? await sftpApi.listSiblingImages(tab.remote.sessionId, tab.remote.remotePath)
+        : await invoke<string[]>("list_sibling_images", { path: tab.path });
       tab.imageData.siblings = siblings;
+      const needle = tab.remote ? tab.remote.remotePath : tab.path!;
       tab.imageData.siblingIndex = siblings.findIndex(
-        (s) => normalizePathKey(s) === normalizePathKey(tab.path!)
+        (s) => normalizePathKey(s) === normalizePathKey(needle)
       );
     } catch {
-      tab.imageData.siblings = [tab.path];
+      tab.imageData.siblings = [tab.remote ? tab.remote.remotePath : tab.path];
       tab.imageData.siblingIndex = 0;
     }
     if (activeTabId === tab.id) {
@@ -619,8 +713,17 @@ async function navigateSiblingImage(direction: -1 | 1) {
   const nextIdx = (siblingIndex + direction + siblings.length) % siblings.length;
   const nextPath = siblings[nextIdx];
   try {
-    const res = await invoke<ImageMediaResult>("resolve_image_media", { path: nextPath });
-    tab.path = nextPath;
+    const res = tab.remote
+      ? await sftpApi.readImageFile(tab.remote.sessionId, nextPath)
+      : await invoke<ImageMediaResult>("resolve_image_media", { path: nextPath });
+    if (tab.remote) {
+      tab.remote = { ...tab.remote, remotePath: nextPath };
+      tab.path = makeRemoteVirtualPath(tab.remote.siteLabel, nextPath);
+    } else {
+      tab.path = nextPath;
+      recordRecentFile(nextPath);
+      saveSession();
+    }
     tab.title = nextPath.split(/[\\/]/).pop() || nextPath;
     tab.imageData.dataUrl = res.url;
     tab.imageData.sizeBytes = res.size_bytes;
@@ -634,8 +737,6 @@ async function navigateSiblingImage(direction: -1 | 1) {
     imageViewer.bindTab(tab.imageData);
     renderTabs();
     updateStatusBar();
-    recordRecentFile(nextPath);
-    saveSession();
   } catch (e) {
     console.error("切换图片失败:", e);
     showToast(`切换图片失败：${formatError(e)}`, "error");
@@ -644,9 +745,11 @@ async function navigateSiblingImage(direction: -1 | 1) {
 
 async function reloadTabFromDisk(tabId: number, silent = false) {
   const tab = tabs.find((t) => t.id === tabId);
-  if (!tab || tab.kind !== "text" || !tab.path) return;
+  if (!tab || tab.kind !== "text" || (!tab.path && !tab.remote)) return;
   try {
-    const res = await invoke<FileReadResult>("read_text_file", { path: tab.path });
+    const res = tab.remote
+      ? await sftpApi.readTextFile(tab.remote.sessionId, tab.remote.remotePath)
+      : await invoke<FileReadResult>("read_text_file", { path: tab.path! });
     tab.encoding = res.encoding;
     tab.eol = resolveEol(res.eol);
     tab.dirty = false;
@@ -662,7 +765,7 @@ async function reloadTabFromDisk(tabId: number, silent = false) {
     }
     renderTabs();
     if (!silent) {
-      showToast(`已重新加载磁盘版本：${tab.title}`, "info", 2400);
+      showToast(`已重新加载${tab.remote ? "远端" : "磁盘"}版本：${tab.title}`, "info", 2400);
     }
   } catch (err) {
     showToast(`重新加载失败：${formatError(err)}`, "error");
@@ -670,7 +773,7 @@ async function reloadTabFromDisk(tabId: number, silent = false) {
 }
 
 async function checkExternalModification(tab: TabItem | undefined): Promise<void> {
-  if (!tab || tab.kind !== "text" || !tab.path || !isTauriRuntime()) return;
+  if (!tab || tab.kind !== "text" || !tab.path || tab.remote || !isTauriRuntime()) return;
   if (tab.diskMtimeMs === null) return;
   if (savingTabIds.has(tab.id)) return;
   try {
@@ -708,6 +811,14 @@ function switchTab(id: number) {
   const target = tabs.find((t) => t.id === id);
   if (!target) return;
   activeTabId = id;
+  if (target.kind === "sftp") {
+    renderTabs();
+    applyViewMode("edit", false);
+    if (target.sftpState) {
+      void sftpController.bindTab(target.sftpState);
+    }
+    return;
+  }
   if (target.kind === "image") {
     renderTabs();
     applyViewMode("edit", false);
@@ -738,7 +849,13 @@ function createNewTab(
   fileType?: FileTypeId,
   initialViewMode?: ViewMode,
   eol: EolMode = defaultEolForPlatform(),
-  diskMeta?: { mtimeMs?: number; sizeBytes?: number; draftId?: string; dirty?: boolean }
+  diskMeta?: {
+    mtimeMs?: number;
+    sizeBytes?: number;
+    draftId?: string;
+    dirty?: boolean;
+    remote?: RemoteTabSource;
+  }
 ): TabItem {
   const id = nextTabId++;
   const resolvedType: FileTypeId = fileType ?? detectFileTypeFromName(path || title);
@@ -762,6 +879,7 @@ function createNewTab(
     diskMtimeMs: diskMeta?.mtimeMs ?? null,
     diskSizeBytes: diskMeta?.sizeBytes ?? null,
     externalAlertedMtimeMs: null,
+    remote: diskMeta?.remote,
   };
   tabs.push(tab);
   switchTab(id);
@@ -797,7 +915,8 @@ function createImageTab(
   title: string,
   path: string | null,
   initialData?: Partial<ImageTabData>,
-  activate = true
+  activate = true,
+  remote?: RemoteTabSource
 ): TabItem {
   const id = nextTabId++;
   const imageData = { ...createDefaultImageData(), bgMode: defaultImageBg, ...initialData };
@@ -817,6 +936,7 @@ function createImageTab(
     diskSizeBytes: null,
     externalAlertedMtimeMs: null,
     imageData,
+    remote,
   };
   tabs.push(tab);
   if (activate) {
@@ -825,6 +945,76 @@ function createImageTab(
     renderTabs();
   }
   return tab;
+}
+
+function openSftpTab(autoOpenConnect = true): TabItem {
+  const id = nextTabId++;
+  const sessionId = `sftp_${Date.now()}_${id}`;
+  const sftpState = createInitialSftpTabState(sessionId, sftpShowHidden);
+  sftpController.registerTabState(sftpState);
+  const tab: TabItem = {
+    id,
+    draftId: `sftp_${id}`,
+    kind: "sftp",
+    title: "SFTP 管理器",
+    path: null,
+    encoding: "UTF-8",
+    eol: "LF",
+    fileType: "txt",
+    dirty: false,
+    viewMode: "edit",
+    state: createEditorState("", null, "txt"),
+    diskMtimeMs: null,
+    diskSizeBytes: null,
+    externalAlertedMtimeMs: null,
+    sftpState,
+  };
+  tabs.push(tab);
+  switchTab(id);
+  if (autoOpenConnect) {
+    void sftpController.openConnectModal();
+  }
+  return tab;
+}
+
+async function openRemoteFile(
+  sessionId: string,
+  siteLabel: string,
+  remotePath: string,
+  name: string
+) {
+  const existing = tabs.find(
+    (t) => t.remote?.sessionId === sessionId && t.remote?.remotePath === remotePath
+  );
+  if (existing) {
+    switchTab(existing.id);
+    return;
+  }
+  const virtualPath = makeRemoteVirtualPath(siteLabel, remotePath);
+  const remote: RemoteTabSource = { sessionId, siteLabel, remotePath };
+  if (isImageFile(remotePath, name)) {
+    createImageTab(name, virtualPath, undefined, true, remote);
+    return;
+  }
+  try {
+    const res = await sftpApi.readTextFile(sessionId, remotePath);
+    createNewTab(
+      name,
+      virtualPath,
+      res.content,
+      res.encoding,
+      detectFileTypeFromName(name),
+      undefined,
+      resolveEol(res.eol),
+      {
+        mtimeMs: res.mtime_ms,
+        sizeBytes: res.size_bytes,
+        remote,
+      }
+    );
+  } catch (e) {
+    showToast(`打开远程文件失败 (${name})：${formatError(e)}`, "error");
+  }
 }
 
 // 未保存关闭 / 退出 / 重读 / 外部修改冲突确认弹窗
@@ -922,6 +1112,8 @@ function forceCloseTab(id: number) {
   const [removed] = tabs.splice(idx, 1);
   if (removed.kind === "text") {
     void clearDraft(removed.draftId);
+  } else if (removed.kind === "sftp" && removed.sftpState) {
+    sftpController.unregisterTabState(removed.sftpState.sessionId);
   }
   if (tabs.length === 0) {
     createNewTabByType("txt");
@@ -953,12 +1145,14 @@ function closeTab(id: number) {
 
 async function performReopenWithEncoding(tabId: number, enc: string) {
   const tab = tabs.find((t) => t.id === tabId);
-  if (!tab || tab.kind !== "text" || !tab.path) return;
+  if (!tab || tab.kind !== "text" || (!tab.path && !tab.remote)) return;
   try {
-    const res = await invoke<FileReadResult>("read_text_file_with_encoding", {
-      path: tab.path,
-      encoding: enc,
-    });
+    const res = tab.remote
+      ? await sftpApi.readTextFile(tab.remote.sessionId, tab.remote.remotePath, enc)
+      : await invoke<FileReadResult>("read_text_file_with_encoding", {
+          path: tab.path!,
+          encoding: enc,
+        });
     tab.encoding = res.encoding;
     tab.eol = resolveEol(res.eol);
     tab.dirty = false;
@@ -1041,6 +1235,37 @@ confirmCloseModal.onclick = (e) => {
   if (e.target === confirmCloseModal) cancelConfirmClose();
 };
 
+// 远程文件保存冲突三选一弹窗（强制覆盖 / 重新拉取 / 另存到本地）
+const remoteSaveConflictModal = document.getElementById("sftp-remote-save-conflict-modal")!;
+const remoteSaveConflictDesc = document.getElementById("sftp-rsc-desc")!;
+let pendingRemoteConflictTabId: number | null = null;
+
+function closeRemoteSaveConflictModal() {
+  remoteSaveConflictModal.classList.add("hidden");
+  pendingRemoteConflictTabId = null;
+}
+
+document.getElementById("btn-rsc-close")!.onclick = closeRemoteSaveConflictModal;
+document.getElementById("btn-rsc-cancel")!.onclick = closeRemoteSaveConflictModal;
+remoteSaveConflictModal.onclick = (e) => {
+  if (e.target === remoteSaveConflictModal) closeRemoteSaveConflictModal();
+};
+document.getElementById("btn-rsc-overwrite")!.onclick = () => {
+  const id = pendingRemoteConflictTabId;
+  closeRemoteSaveConflictModal();
+  if (id !== null) void saveTabById(id, false, true);
+};
+document.getElementById("btn-rsc-reload")!.onclick = () => {
+  const id = pendingRemoteConflictTabId;
+  closeRemoteSaveConflictModal();
+  if (id !== null) void reloadTabFromDisk(id, false);
+};
+document.getElementById("btn-rsc-save-local")!.onclick = () => {
+  const id = pendingRemoteConflictTabId;
+  closeRemoteSaveConflictModal();
+  if (id !== null) void saveTabById(id, true, true);
+};
+
 function closeOtherTabs() {
   if (activeTabId === null) return;
   for (let i = tabs.length - 1; i >= 0; i--) {
@@ -1048,6 +1273,8 @@ function closeOtherTabs() {
       clearTabTimers(tabs[i].id);
       if (tabs[i].kind === "text") {
         void clearDraft(tabs[i].draftId);
+      } else if (tabs[i].kind === "sftp" && tabs[i].sftpState) {
+        sftpController.unregisterTabState(tabs[i].sftpState!.sessionId);
       }
       tabs.splice(i, 1);
     }
@@ -1058,7 +1285,7 @@ function closeOtherTabs() {
 
 async function openFileByPath(p: string, lazyIfImage = false) {
   const targetKey = normalizePathKey(p);
-  const existing = tabs.find((t) => t.path !== null && normalizePathKey(t.path) === targetKey);
+  const existing = tabs.find((t) => !t.remote && t.path !== null && normalizePathKey(t.path) === targetKey);
   if (existing) {
     switchTab(existing.id);
     return;
@@ -1115,7 +1342,7 @@ const savingTabIds = new Set<number>();
 
 async function saveTabById(tabId: number, forceSaveAs = false, skipExternalCheck = false): Promise<boolean> {
   const tab = tabs.find((t) => t.id === tabId);
-  if (!tab || tab.kind === "image") return false;
+  if (!tab || tab.kind !== "text") return false;
   if (savingTabIds.has(tabId)) return false;
 
   const isActive = activeTabId === tab.id;
@@ -1123,7 +1350,67 @@ async function saveTabById(tabId: number, forceSaveAs = false, skipExternalCheck
     tab.state = editorView.state;
   }
 
-  let targetPath = tab.path;
+  // 远程 SFTP 文件直接回传保存（另存为则走本地保存对话框）
+  if (tab.remote && !forceSaveAs) {
+    if (!skipExternalCheck && tab.diskMtimeMs !== null && isTauriRuntime()) {
+      try {
+        const remoteMeta = await sftpApi.stat(tab.remote.sessionId, tab.remote.remotePath);
+        if (
+          remoteMeta.exists &&
+          (remoteMeta.mtime_ms !== tab.diskMtimeMs ||
+            (tab.diskSizeBytes !== null && remoteMeta.size_bytes !== tab.diskSizeBytes))
+        ) {
+          pendingRemoteConflictTabId = tab.id;
+          remoteSaveConflictDesc.textContent = `服务器 [${tab.remote.siteLabel}] 上的 “${tab.remote.remotePath}” 自打开后已被他人修改，请选择操作：`;
+          remoteSaveConflictModal.classList.remove("hidden");
+          return false;
+        }
+      } catch {
+        // stat 失败时继续尝试回传（触发自动重连或明确报错）
+      }
+    }
+
+    const savedDoc = tab.state.doc;
+    const content = savedDoc.toString();
+    savingTabIds.add(tabId);
+    try {
+      const newMeta = await sftpApi.writeTextFile(
+        tab.remote.sessionId,
+        tab.remote.remotePath,
+        content,
+        tab.encoding,
+        tab.eol
+      );
+      tab.diskMtimeMs = newMeta?.mtime_ms ?? tab.diskMtimeMs;
+      tab.diskSizeBytes = newMeta?.size_bytes ?? tab.diskSizeBytes;
+      tab.externalAlertedMtimeMs = null;
+
+      const latestState = activeTabId === tab.id ? editorView.state : tab.state;
+      if (latestState.doc === savedDoc) {
+        tab.dirty = false;
+        cancelDraftTimer(tab.id);
+        void clearDraft(tab.draftId);
+      }
+      if (tab.path && hasHighlights(latestState)) {
+        saveHighlightsForPath(tab.path, latestState);
+        schedulePortableStoreSync();
+      }
+      if (activeTabId === tab.id) {
+        updateStatusBar();
+      }
+      renderTabs();
+      showToast(`已回传保存至 [${tab.remote.siteLabel}] ${tab.title}`, "success", 2000);
+      return true;
+    } catch (err) {
+      console.error("保存远程文件失败:", tab.remote.remotePath, err);
+      showToast(`保存远程文件失败：${formatError(err)}`, "error");
+      return false;
+    } finally {
+      savingTabIds.delete(tabId);
+    }
+  }
+
+  let targetPath = tab.remote ? null : tab.path;
   const isSameExistingTarget = Boolean(targetPath && !forceSaveAs);
   if (!targetPath || forceSaveAs) {
     try {
@@ -1179,6 +1466,7 @@ async function saveTabById(tabId: number, forceSaveAs = false, skipExternalCheck
       encoding: tab.encoding,
       eol: tab.eol,
     });
+    tab.remote = undefined;
     tab.path = targetPath;
     tab.title = targetPath.split(/[\\/]/).pop() || targetPath;
     tab.fileType = detectFileTypeFromName(targetPath);
@@ -1221,7 +1509,7 @@ async function saveTabById(tabId: number, forceSaveAs = false, skipExternalCheck
 
 async function saveCurrentTab(forceSaveAs = false): Promise<boolean> {
   const tab = getActiveTab();
-  if (!tab || tab.kind === "image") return false;
+  if (!tab || tab.kind !== "text") return false;
   return saveTabById(tab.id, forceSaveAs);
 }
 
@@ -1326,6 +1614,7 @@ btnToolbarNew.onclick = (e) => {
   openNewTabTypeMenu(btnToolbarNew, true);
 };
 document.getElementById("btn-toolbar-open")!.onclick = () => openFileDialog();
+document.getElementById("btn-sftp")!.onclick = () => openSftpTab(true);
 document.getElementById("btn-save")!.onclick = () => saveCurrentTab(false);
 document.getElementById("btn-undo")!.onclick = () => {
   ensureEditableModeForAction();
@@ -1507,6 +1796,9 @@ window.addEventListener("keydown", (e) => {
   } else if (e.ctrlKey && !e.altKey && key === "o") {
     e.preventDefault();
     void openFileDialog();
+  } else if (e.ctrlKey && e.shiftKey && !e.altKey && key === "u") {
+    e.preventDefault();
+    openSftpTab(true);
   } else if (e.ctrlKey && !e.altKey && key === "n") {
     e.preventDefault();
     openNewTabTypeMenu(btnNewTab, false);
@@ -1549,7 +1841,7 @@ window.addEventListener("keydown", (e) => {
 });
 
 // ==========================================================================
-// 现代四分区设置中心 + 断点续传实时进度更新器
+// 现代五分区设置中心 + 断点续传实时进度更新器
 // ==========================================================================
 
 const settingsModal = document.getElementById("settings-modal")!;
@@ -1572,6 +1864,9 @@ const setAutosaveDelay = document.getElementById("set-autosave-delay") as HTMLSe
 const setDefaultEncoding = document.getElementById("set-default-encoding") as HTMLSelectElement;
 const setImageBg = document.getElementById("set-image-bg") as HTMLSelectElement;
 const setUpdateRoute = document.getElementById("set-update-route") as HTMLSelectElement;
+const setSftpDblClick = document.getElementById("set-sftp-dblclick") as HTMLSelectElement;
+const setSftpConcurrency = document.getElementById("set-sftp-concurrency") as HTMLSelectElement;
+const setSftpShowHidden = document.getElementById("set-sftp-show-hidden") as HTMLInputElement;
 const setHlSwatches = Array.from(document.querySelectorAll<HTMLButtonElement>(".set-hl-swatch"));
 
 const settingsNavBtns = Array.from(document.querySelectorAll<HTMLButtonElement>(".settings-nav-btn"));
@@ -1585,6 +1880,9 @@ for (const btn of settingsNavBtns) {
     }
     for (const p of settingsPanels) {
       p.classList.toggle("hidden", p.dataset.settingsPanel !== target);
+    }
+    if (target === "sftp") {
+      void sftpController.refreshSettingsSection();
     }
   };
 }
@@ -1606,10 +1904,29 @@ function syncSettingsPanelValues() {
   setDefaultEncoding.value = defaultNewEncoding;
   setImageBg.value = defaultImageBg;
   setUpdateRoute.value = updateRouteMode;
+  setSftpDblClick.value = sftpDoubleClickAction;
+  setSftpConcurrency.value = String(sftpMaxConcurrency);
+  setSftpShowHidden.checked = sftpShowHidden;
   for (const sw of setHlSwatches) {
     sw.classList.toggle("active", sw.dataset.setHl === activeHighlightColor);
   }
 }
+
+setSftpDblClick.onchange = () => {
+  sftpDoubleClickAction = setSftpDblClick.value === "transfer" ? "transfer" : "open";
+  saveAllSettings();
+};
+setSftpConcurrency.onchange = () => {
+  sftpMaxConcurrency = clampSftpConcurrency(Number(setSftpConcurrency.value));
+  saveAllSettings();
+  if (isTauriRuntime()) {
+    void sftpApi.setMaxConcurrency(sftpMaxConcurrency).catch(() => {});
+  }
+};
+setSftpShowHidden.onchange = () => {
+  sftpShowHidden = setSftpShowHidden.checked;
+  saveAllSettings();
+};
 
 setThemeStyle.onchange = () => {
   themeStyle = setThemeStyle.value;
@@ -1831,6 +2148,7 @@ document.getElementById("btn-settings")!.onclick = async () => {
   syncSettingsPanelValues();
   sysActionStatus.textContent = "";
   settingsModal.classList.remove("hidden");
+  void sftpController.refreshSettingsSection();
   try {
     const ver = await invoke<string>("get_app_version");
     appVersionEl.textContent = `v${ver}`;
@@ -1885,13 +2203,20 @@ try {
 }
 
 function saveSession() {
-  const files = tabs.map((t) => t.path).filter((p): p is string => Boolean(p));
+  const files = tabs
+    .filter((t) => t.kind !== "sftp" && !t.remote && !isRemoteVirtualPath(t.path))
+    .map((t) => t.path)
+    .filter((p): p is string => Boolean(p));
   const activeTab = tabs.find((t) => t.id === activeTabId);
+  const activeLocalPath =
+    activeTab && activeTab.kind !== "sftp" && !activeTab.remote && !isRemoteVirtualPath(activeTab.path)
+      ? activeTab.path
+      : null;
   localStorage.setItem(
     "stxt_session",
     JSON.stringify({
       files,
-      activePath: activeTab?.path ?? null,
+      activePath: activeLocalPath,
     })
   );
   schedulePortableStoreSync();
@@ -1926,6 +2251,9 @@ function reloadMemorySettingsFromStorage() {
   defaultImageBg = s.defaultImageBg;
   updateRouteMode = s.updateRouteMode;
   activeHighlightColor = s.highlightColor;
+  sftpDoubleClickAction = s.sftpDoubleClickAction;
+  sftpMaxConcurrency = s.sftpMaxConcurrency;
+  sftpShowHidden = s.sftpShowHidden;
   applyHighlightColorUI(activeHighlightColor);
   applyFontSettings();
   syncWordWrapUI();
@@ -1940,6 +2268,23 @@ function restoreCrashDraft(draft: DraftEntry) {
   const fileType: FileTypeId = isFileTypeId(draft.file_type)
     ? draft.file_type
     : detectFileTypeFromName(draft.path || draft.title);
+  // 远程 SFTP 文件异常退出遗留草稿：以未保存本地草稿恢复，提示用户另存到本地
+  if (isRemoteVirtualPath(draft.path)) {
+    const recoveredTitle = draft.title
+      ? `[远端草稿] ${draft.title}`
+      : `[远端草稿].${fileType}`;
+    createNewTab(
+      recoveredTitle,
+      null,
+      draft.content,
+      draft.encoding || defaultNewEncoding,
+      fileType,
+      fileType === "md" ? "md-split" : "edit",
+      resolveEol(draft.eol),
+      { draftId: draft.id, dirty: true }
+    );
+    return;
+  }
   if (draft.path) {
     const key = normalizePathKey(draft.path);
     const existing = tabs.find((t) => t.kind === "text" && t.path !== null && normalizePathKey(t.path) === key);
@@ -1976,6 +2321,9 @@ async function initStartup() {
   if (hydrated) {
     reloadMemorySettingsFromStorage();
   }
+  if (isTauriRuntime()) {
+    void sftpApi.setMaxConcurrency(sftpMaxConcurrency).catch(() => {});
+  }
 
   renderRecentMenu();
   void refreshCustomFonts();
@@ -1991,14 +2339,26 @@ async function initStartup() {
       }
       saveSession();
     });
-    // Tauri v2 原生文件拖放支持
+    // Tauri v2 原生文件拖放支持（若当前在已连接的 SFTP 标签页，则直接上传到远程目录）
+    const dropCard = dropOverlay.querySelector(".drop-overlay-card");
     await getCurrentWindow().onDragDropEvent(async (event) => {
+      const curTab = getActiveTab();
+      const isSftpDrop = Boolean(curTab?.kind === "sftp" && curTab.sftpState?.connected);
       if (event.payload.type === "enter" || event.payload.type === "over") {
+        if (dropCard) {
+          dropCard.textContent = isSftpDrop
+            ? `松开鼠标即可上传到远程目录：${curTab!.sftpState!.remoteDir}`
+            : "松开鼠标即可在 Stxt 中打开文本、Markdown 或图片";
+        }
         dropOverlay.classList.remove("hidden");
       } else if (event.payload.type === "leave") {
         dropOverlay.classList.add("hidden");
       } else if (event.payload.type === "drop") {
         dropOverlay.classList.add("hidden");
+        if (isSftpDrop) {
+          await sftpController.handleExternalDrop(event.payload.paths);
+          return;
+        }
         for (const p of event.payload.paths) {
           try {
             await openFileByPath(p);
@@ -2230,6 +2590,9 @@ for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>("#new-
   };
 }
 bindMenuAction("menu-file-open", () => openFileDialog());
+bindMenuAction("menu-file-sftp", () => {
+  openSftpTab(true);
+});
 bindMenuAction("menu-file-save", async () => {
   await saveCurrentTab(false);
 });
@@ -2428,7 +2791,7 @@ bindMenuAction("menu-view-settings", () => {
 statusFileType.onclick = (e) => {
   e.stopPropagation();
   const tab = getActiveTab();
-  if (!tab || tab.kind === "image") return;
+  if (!tab || tab.kind !== "text") return;
   closeMenubar();
   closeNewTabTypeMenu();
   hlPaletteMenu.classList.add("hidden");
@@ -2466,7 +2829,7 @@ const encodingMenu = document.getElementById("encoding-menu")!;
 statusEncoding.onclick = (e) => {
   e.stopPropagation();
   const tab = getActiveTab();
-  if (!tab || tab.kind === "image") return;
+  if (!tab || tab.kind !== "text") return;
   closeMenubar();
   closeNewTabTypeMenu();
   hlPaletteMenu.classList.add("hidden");
@@ -2484,7 +2847,7 @@ for (const btn of Array.from(encodingMenu.querySelectorAll<HTMLButtonElement>("[
     encodingMenu.classList.add("hidden");
     const enc = btn.dataset.encReopen!;
     const tab = getActiveTab();
-    if (!tab || tab.kind !== "text" || !tab.path) return;
+    if (!tab || tab.kind !== "text" || (!tab.path && !tab.remote)) return;
     if (tab.dirty) {
       openConfirmModal(
         { kind: "reopen", tabId: tab.id, encoding: enc },
@@ -2565,7 +2928,9 @@ function isAnyModalOpen(): boolean {
     imageLightbox.isOpen() ||
     !settingsModal.classList.contains("hidden") ||
     !gotoModal.classList.contains("hidden") ||
-    !confirmCloseModal.classList.contains("hidden")
+    !confirmCloseModal.classList.contains("hidden") ||
+    !remoteSaveConflictModal.classList.contains("hidden") ||
+    sftpController.isAnyModalOpen()
   );
 }
 
@@ -2584,6 +2949,15 @@ window.addEventListener("keydown", (e) => {
       imageLightbox.close();
       return;
     }
+    if (!remoteSaveConflictModal.classList.contains("hidden")) {
+      closeRemoteSaveConflictModal();
+      return;
+    }
+    if (sftpController.isAnyModalOpen()) {
+      sftpController.closeTransientModals();
+      return;
+    }
+    sftpController.closeTransientModals();
     closeMenubar();
     closeNewTabTypeMenu();
     hlPaletteMenu.classList.add("hidden");
@@ -2684,13 +3058,14 @@ function clearTabTimers(tabId: number) {
 function scheduleAutoSave(tabId: number) {
   if (!autoSaveEnabled) return;
   const tab = tabs.find((t) => t.id === tabId);
-  if (!tab || tab.kind !== "text" || !tab.path) return;
+  // 远程 SFTP 文件默认关闭自动保存，需手动 Ctrl+S 回传以防误改线上文件
+  if (!tab || tab.kind !== "text" || !tab.path || tab.remote) return;
   const prev = autoSaveTimers.get(tabId);
   if (prev !== undefined) window.clearTimeout(prev);
   const timer = window.setTimeout(() => {
     autoSaveTimers.delete(tabId);
     const target = tabs.find((t) => t.id === tabId);
-    if (autoSaveEnabled && target?.kind === "text" && target.path && target.dirty) {
+    if (autoSaveEnabled && target?.kind === "text" && target.path && !target.remote && target.dirty) {
       void saveTabById(tabId, false);
     }
   }, autoSaveDelayMs);

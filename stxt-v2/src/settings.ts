@@ -1,5 +1,6 @@
 import { HIGHLIGHT_COLORS, HighlightColor } from "./highlighter";
 import { ImageBgMode } from "./imageViewer";
+import { SftpDoubleClickAction, clampSftpConcurrency } from "./sftpTypes";
 
 export const DEFAULT_EDITOR_FONT = '"Cascadia Code", "Microsoft YaHei UI", monospace';
 
@@ -19,6 +20,9 @@ export interface AppSettings {
   defaultImageBg: ImageBgMode;
   updateRouteMode: string;
   highlightColor: HighlightColor;
+  sftpDoubleClickAction: SftpDoubleClickAction;
+  sftpMaxConcurrency: number;
+  sftpShowHidden: boolean;
 }
 
 const STORAGE_KEYS = {
@@ -37,6 +41,9 @@ const STORAGE_KEYS = {
   imageBg: "stxt_image_bg",
   updateRoute: "stxt_update_route",
   hlColor: "stxt_hl_color",
+  sftpDoubleClick: "stxt_sftp_dblclick",
+  sftpConcurrency: "stxt_sftp_concurrency",
+  sftpShowHidden: "stxt_sftp_show_hidden",
 } as const;
 
 export function clampFontSize(val: number): number {
@@ -65,6 +72,14 @@ export function loadSettings(): AppSettings {
   const rawDelay = Number(localStorage.getItem(STORAGE_KEYS.autoSaveDelay) || "800");
   const autoSaveDelayMs = Number.isFinite(rawDelay) && rawDelay >= 300 ? rawDelay : 800;
 
+  const rawSftpDbl = localStorage.getItem(STORAGE_KEYS.sftpDoubleClick);
+  const sftpDoubleClickAction: SftpDoubleClickAction =
+    rawSftpDbl === "transfer" ? "transfer" : "open";
+  const sftpMaxConcurrency = clampSftpConcurrency(
+    Number(localStorage.getItem(STORAGE_KEYS.sftpConcurrency) || "3")
+  );
+  const sftpShowHidden = localStorage.getItem(STORAGE_KEYS.sftpShowHidden) === "true";
+
   return {
     isDark: localStorage.getItem(STORAGE_KEYS.theme) === "dark",
     themeStyle: localStorage.getItem(STORAGE_KEYS.style) || "cpui",
@@ -81,6 +96,9 @@ export function loadSettings(): AppSettings {
     defaultImageBg,
     updateRouteMode: localStorage.getItem(STORAGE_KEYS.updateRoute) || "auto",
     highlightColor,
+    sftpDoubleClickAction,
+    sftpMaxConcurrency,
+    sftpShowHidden,
   };
 }
 
@@ -101,6 +119,9 @@ export function persistSettings(s: AppSettings): void {
     localStorage.setItem(STORAGE_KEYS.imageBg, s.defaultImageBg);
     localStorage.setItem(STORAGE_KEYS.updateRoute, s.updateRouteMode);
     localStorage.setItem(STORAGE_KEYS.hlColor, s.highlightColor);
+    localStorage.setItem(STORAGE_KEYS.sftpDoubleClick, s.sftpDoubleClickAction);
+    localStorage.setItem(STORAGE_KEYS.sftpConcurrency, String(clampSftpConcurrency(s.sftpMaxConcurrency)));
+    localStorage.setItem(STORAGE_KEYS.sftpShowHidden, String(s.sftpShowHidden));
   } catch {
     // ignore storage quota errors
   }

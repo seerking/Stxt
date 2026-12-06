@@ -2,7 +2,7 @@
 
 基于 **Tauri 2（Rust）+ TypeScript + CodeMirror 6** 打造的 Windows 轻量桌面文本编辑器，兼顾秒开体验、Markdown 沉浸阅读与便捷看图。
 
-当前版本：**v2.0.16**（Windows 10/11 x64）。欢迎通过 [Issues](https://github.com/seerking/Stxt/issues) 反馈问题或提出建议。
+当前版本：**v2.0.18**（Windows 10/11 x64）。欢迎通过 [Issues](https://github.com/seerking/Stxt/issues) 反馈问题或提出建议。
 
 ## 下载与安装
 
@@ -20,7 +20,7 @@
 
 ```powershell
 # 将下载文件与 SHA256SUMS.txt 放在同一目录后执行
-Get-FileHash .\Stxt-win64-v2.0.16.zip -Algorithm SHA256
+Get-FileHash .\Stxt-win64-v2.0.18.zip -Algorithm SHA256
 Get-FileHash .\Stxt.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
@@ -34,6 +34,7 @@ Get-Content .\SHA256SUMS.txt
 - **中文零乱码与编码切换**：Rust 后端集成 `chardetng` + `encoding_rs`，自动识别 UTF-8（含 BOM）、GBK、GB18030 等常见中文编码，并支持状态栏一键按指定编码重新读取或保存。
 - **内置图片查看器**：支持 `PNG / JPG / JPEG / GIF / WebP / BMP / SVG / ICO / AVIF`（单图上限 50 MB），支持滚轮缩放、拖拽平移、90° 旋转、水平翻转、适应窗口/1:1、棋盘格/深色/浅色画布背景切换，以及同目录图片前后翻页。
 - **自定义字体与本地导入**：可自由调整编辑器字体、字号与行高，支持在设置中心导入 `.ttf / .otf / .woff2 / .woff` 本地字体（单文件上限 30 MB，存放于程序目录 `fonts/` 下）。
+- **内置双栏 SFTP 管理器与远程编辑**：基于纯 Rust（`russh` + `russh-sftp`）打造独立 SFTP 标签页（左本地 + 右远程 + 底部可折叠传输队列），支持多服务器同时连接、左右互拖与资源管理器拖入上传、批量文件夹并发断点续传与同名冲突处理、同步浏览、隐藏文件切换、`chmod` 递归权限管理、SSH 主机指纹 TOFU 校验、便携主密码加密站点库（Argon2id + AES-256-GCM），以及双击远程文本/Markdown/图片直接在 Stxt 中编辑与看图（保存前自动校验远端冲突）。
 - **Windows 系统集成与断点续传更新**：
   - 支持单实例运行、命令行/拖放打开文件，以及设置中心一键注册或移除当前用户右键菜单“用 Stxt 打开”。
   - 内置应用内更新器，支持实时进度/网速显示、**暂停 / 继续 / 取消与断点续传**，并提供“自动（镜像优先 + GitHub 直连回退）/ 仅镜像 / 仅直连”线路选择。
@@ -45,6 +46,7 @@ Get-Content .\SHA256SUMS.txt
 | 操作 | 快捷键 |
 |---|---|
 | 新建 / 打开 / 关闭标签 | `Ctrl+N` / `Ctrl+O` / `Ctrl+W` |
+| 打开 SFTP 双栏管理器 | `Ctrl+Shift+U` |
 | 保存 / 另存为 | `Ctrl+S` / `Ctrl+Shift+S` |
 | 撤销 / 重做 | `Ctrl+Z` / `Ctrl+Y` |
 | 查找与替换 | `Ctrl+F` |
@@ -91,8 +93,8 @@ npm run tauri build
 ```text
 Stxt/
 ├── stxt-v2/                 # Stxt v2 主工程（Tauri 2 + TypeScript + CodeMirror 6）
-│   ├── src/                 # 前端编辑器、荧光笔、图片查看器与样式
-│   ├── src-tauri/           # Rust 后端（文件编解码、字体管理、右键菜单、断点续传更新）
+│   ├── src/                 # 前端编辑器、SFTP 双栏管理器、荧光笔、图片查看器与样式
+│   ├── src-tauri/           # Rust 后端（文件编解码、SFTP 客户端/传输引擎/加密库、字体管理、右键菜单、更新器）
 │   └── package.json
 ├── assets/                  # 应用与文件类型图标资源
 ├── docs/                    # 测试与参考文档
@@ -102,6 +104,7 @@ Stxt/
 ## 数据与存储位置
 
 - **偏好设置、会话、荧光笔记录与崩溃草稿**：优先存储在 `Stxt.exe` 同目录的 `data/` 下（`stxt-store.json` 与 `drafts/`，支持便携迁移）；若程序目录只读（如 `Program Files`），自动回退至 `%APPDATA%` 应用数据目录。
+- **SFTP 加密站点库与已知主机指纹**：独立存储在同 `data/` 目录下的 `sftp-vault.json`（Argon2id + AES-256-GCM 主密码加密）与 `sftp-known-hosts.json`（TOFU 指纹记录），随便携目录完整迁移。
 - **自定义导入字体**：优先保存在 `Stxt.exe` 同目录 `fonts/` 文件夹（只读时自动回退至 `%APPDATA%`）。
 - **右键菜单注册表路径**（仅当前用户）：`HKCU\Software\Classes\*\shell\OpenWithStxt`。
 

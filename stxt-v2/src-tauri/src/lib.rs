@@ -1,5 +1,6 @@
 pub mod fs_ops;
 pub mod local_media;
+pub mod sftp;
 pub mod storage;
 pub mod updater;
 pub mod win_integration;
@@ -47,6 +48,7 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
     tauri::Builder::default()
         .manage(updater::UpdateState::default())
         .manage(local_media::MediaRegistry::new())
+        .manage(sftp::SftpState::default())
         .register_asynchronous_uri_scheme_protocol(
             "stxt-local",
             local_media::handle_local_media_protocol,
@@ -95,6 +97,47 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             updater::install_update,
             win_integration::open_external_url,
             win_integration::install_windows_integration,
-            win_integration::uninstall_windows_integration
+            win_integration::uninstall_windows_integration,
+            sftp::sftp_vault_status,
+            sftp::sftp_vault_init,
+            sftp::sftp_vault_unlock,
+            sftp::sftp_vault_lock,
+            sftp::sftp_vault_change_password,
+            sftp::sftp_vault_reset,
+            sftp::sftp_list_sites,
+            sftp::sftp_save_site,
+            sftp::sftp_delete_site,
+            sftp::sftp_list_known_hosts,
+            sftp::sftp_remove_known_host,
+            sftp::sftp_clear_known_hosts,
+            sftp::sftp_local_roots,
+            sftp::sftp_local_list_dir,
+            sftp::sftp_local_create_dir,
+            sftp::sftp_local_create_file,
+            sftp::sftp_local_rename,
+            sftp::sftp_local_delete,
+            sftp::sftp_local_reveal,
+            sftp::sftp_connect,
+            sftp::sftp_disconnect,
+            sftp::sftp_list_dir,
+            sftp::sftp_stat,
+            sftp::sftp_create_dir,
+            sftp::sftp_create_file,
+            sftp::sftp_rename,
+            sftp::sftp_delete,
+            sftp::sftp_chmod,
+            sftp::sftp_read_text_file,
+            sftp::sftp_write_text_file,
+            sftp::sftp_read_image_file,
+            sftp::sftp_list_sibling_images,
+            sftp::sftp_enqueue_transfer,
+            sftp::sftp_pause_transfer,
+            sftp::sftp_resume_transfer,
+            sftp::sftp_cancel_transfer,
+            sftp::sftp_retry_transfer,
+            sftp::sftp_clear_finished_transfers,
+            sftp::sftp_resolve_conflict,
+            sftp::sftp_set_max_concurrency,
+            sftp::sftp_list_transfers
         ])
 }

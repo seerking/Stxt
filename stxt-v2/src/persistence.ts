@@ -30,6 +30,9 @@ const PORTABLE_KEYS = [
   "stxt_recent_files_v1",
   "stxt_highlights_v1",
   "stxt_session",
+  "stxt_sftp_dblclick",
+  "stxt_sftp_concurrency",
+  "stxt_sftp_show_hidden",
 ] as const;
 
 function isTauriRuntime(): boolean {

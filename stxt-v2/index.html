@@ -48,6 +48,7 @@
               <div id="new-tab-submenu" class="dropdown-menu dropdown-submenu hidden"></div>
             </div>
             <button id="menu-file-open" class="dropdown-item" type="button"><span>打开文件 / 图片...</span><kbd>Ctrl+O</kbd></button>
+            <button id="menu-file-sftp" class="dropdown-item" type="button"><span>连接 SFTP 管理器...</span><kbd>Ctrl+Shift+U</kbd></button>
             <div class="dropdown-submenu-wrap">
               <button class="dropdown-item" type="button"><span>最近打开</span><kbd>▸</kbd></button>
               <div id="recent-submenu" class="dropdown-menu dropdown-submenu hidden"></div>
@@ -153,6 +154,15 @@
               <path d="M3 3v5h5"/>
               <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/>
               <path d="M16 16h5v5"/>
+            </svg>
+          </button>
+
+          <button id="btn-sftp" class="ndd-btn" title="连接 SFTP 管理器 (Ctrl+Shift+U)">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="3" width="20" height="7" rx="2"/>
+              <rect x="2" y="14" width="20" height="7" rx="2"/>
+              <line x1="6" x2="6.01" y1="6.5" y2="6.5"/>
+              <line x1="6" x2="6.01" y1="17.5" y2="17.5"/>
             </svg>
           </button>
         </div>
@@ -352,6 +362,101 @@
             <button id="btn-img-bg" class="hud-btn" type="button" title="切换背景（棋盘格 / 深色 / 浅色）">底色</button>
           </div>
         </div>
+
+        <!-- 独立 SFTP 双栏文件管理器工作区 -->
+        <section id="sftp-pane" class="sftp-pane hidden">
+          <!-- 顶部会话操作条 -->
+          <div class="sftp-topbar">
+            <div class="sftp-topbar-left">
+              <span id="sftp-conn-dot" class="sftp-status-dot disconnected"></span>
+              <span id="sftp-conn-label" class="sftp-conn-label">未连接服务器</span>
+              <button id="btn-sftp-sites" class="tool-btn primary" type="button">站点 / 连接...</button>
+              <button id="btn-sftp-reconnect" class="tool-btn hidden" type="button">重新连接</button>
+              <button id="btn-sftp-disconnect" class="tool-btn hidden" type="button">断开</button>
+            </div>
+            <div class="sftp-topbar-right">
+              <button id="btn-sftp-upload" class="tool-btn" type="button" title="上传左侧选中项到右侧远程目录">上传 →</button>
+              <button id="btn-sftp-download" class="tool-btn" type="button" title="下载右侧选中项到左侧本地目录">← 下载</button>
+              <label class="sftp-toggle-chip" title="同步浏览：本地与远程同步进入或返回同名子目录">
+                <input type="checkbox" id="chk-sftp-sync" />
+                <span>同步浏览</span>
+              </label>
+              <label class="sftp-toggle-chip" title="显示以点（.）开头的隐藏文件与目录">
+                <input type="checkbox" id="chk-sftp-hidden" />
+                <span>隐藏文件</span>
+              </label>
+              <button id="btn-sftp-toggle-queue" class="tool-btn" type="button" title="展开/收起底部传输队列">传输队列</button>
+            </div>
+          </div>
+
+          <!-- 左右双栏文件浏览器 -->
+          <div id="sftp-split" class="sftp-split">
+            <!-- 左栏：本地文件 -->
+            <div id="sftp-local-col" class="sftp-col" data-pane="local">
+              <div class="sftp-col-header">
+                <span class="sftp-col-title">本地</span>
+                <select id="sftp-local-roots" class="sftp-root-select" title="切换盘符或常用目录"></select>
+                <button id="btn-sftp-local-up" class="sftp-mini-btn" type="button" title="上级目录">↑</button>
+                <button id="btn-sftp-local-refresh" class="sftp-mini-btn" type="button" title="刷新本地目录">↻</button>
+                <button id="btn-sftp-local-mkdir" class="sftp-mini-btn" type="button" title="新建本地文件夹">+目录</button>
+              </div>
+              <div class="sftp-path-bar">
+                <input id="sftp-local-path" class="sftp-path-input" type="text" placeholder="输入本地路径后回车..." />
+                <input id="sftp-local-filter" class="sftp-filter-input" type="search" placeholder="筛选..." />
+              </div>
+              <div class="sftp-table-head">
+                <button class="sftp-th sftp-th-name" data-sort-pane="local" data-sort-field="name" type="button">名称</button>
+                <button class="sftp-th sftp-th-size" data-sort-pane="local" data-sort-field="size" type="button">大小</button>
+                <button class="sftp-th sftp-th-mtime" data-sort-pane="local" data-sort-field="mtime" type="button">修改时间</button>
+              </div>
+              <div id="sftp-local-list" class="sftp-file-list" tabindex="0"></div>
+              <div id="sftp-local-foot" class="sftp-col-foot">0 项</div>
+            </div>
+
+            <!-- 中间可拖拽分隔条 -->
+            <div id="sftp-divider" class="sftp-divider" title="左右拖动调整栏宽"></div>
+
+            <!-- 右栏：远程服务器 -->
+            <div id="sftp-remote-col" class="sftp-col" data-pane="remote">
+              <div class="sftp-col-header">
+                <span class="sftp-col-title">远程</span>
+                <button id="btn-sftp-remote-home" class="sftp-mini-btn" type="button" title="返回用户主目录">~</button>
+                <button id="btn-sftp-remote-up" class="sftp-mini-btn" type="button" title="上级目录">↑</button>
+                <button id="btn-sftp-remote-refresh" class="sftp-mini-btn" type="button" title="刷新远程目录">↻</button>
+                <button id="btn-sftp-remote-newfile" class="sftp-mini-btn" type="button" title="新建远程文件">+文件</button>
+                <button id="btn-sftp-remote-mkdir" class="sftp-mini-btn" type="button" title="新建远程文件夹">+目录</button>
+              </div>
+              <div class="sftp-path-bar">
+                <input id="sftp-remote-path" class="sftp-path-input" type="text" placeholder="连接后输入远程路径回车..." />
+                <input id="sftp-remote-filter" class="sftp-filter-input" type="search" placeholder="筛选..." />
+              </div>
+              <div class="sftp-table-head sftp-table-head-remote">
+                <button class="sftp-th sftp-th-name" data-sort-pane="remote" data-sort-field="name" type="button">名称</button>
+                <button class="sftp-th sftp-th-size" data-sort-pane="remote" data-sort-field="size" type="button">大小</button>
+                <button class="sftp-th sftp-th-mtime" data-sort-pane="remote" data-sort-field="mtime" type="button">修改时间</button>
+                <span class="sftp-th sftp-th-perm">权限</span>
+              </div>
+              <div id="sftp-remote-list" class="sftp-file-list" tabindex="0"></div>
+              <div id="sftp-remote-foot" class="sftp-col-foot">未连接</div>
+            </div>
+          </div>
+
+          <!-- 底部可折叠传输队列与操作日志抽屉 -->
+          <div id="sftp-drawer" class="sftp-drawer">
+            <div class="sftp-drawer-head">
+              <div class="sftp-drawer-tabs">
+                <button id="btn-sftp-tab-queue" class="sftp-drawer-tab active" type="button">传输队列 <span id="sftp-queue-badge" class="sftp-badge">0</span></button>
+                <button id="btn-sftp-tab-logs" class="sftp-drawer-tab" type="button">操作日志</button>
+              </div>
+              <div class="sftp-drawer-actions">
+                <button id="btn-sftp-clear-finished" class="sftp-mini-btn" type="button">清理已完成</button>
+                <button id="btn-sftp-collapse-drawer" class="sftp-mini-btn" type="button" title="收起传输面板">▾</button>
+              </div>
+            </div>
+            <div id="sftp-queue-body" class="sftp-drawer-body"></div>
+            <div id="sftp-logs-body" class="sftp-drawer-body hidden"></div>
+          </div>
+        </section>
       </main>
 
       <!-- 底部状态栏 -->
@@ -494,6 +599,15 @@
                   <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>
                 </svg>
                 <span>系统与看图</span>
+              </button>
+              <button class="settings-nav-btn" data-settings-tab="sftp" type="button">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="3" width="20" height="7" rx="2"/>
+                  <rect x="2" y="14" width="20" height="7" rx="2"/>
+                  <line x1="6" x2="6.01" y1="6.5" y2="6.5"/>
+                  <line x1="6" x2="6.01" y1="17.5" y2="17.5"/>
+                </svg>
+                <span>SFTP 传输</span>
               </button>
               <button class="settings-nav-btn" data-settings-tab="update" type="button">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
@@ -721,7 +835,7 @@
                   <div class="settings-group-title">软件更新（支持 HTTP 断点续传）</div>
                   <div class="setting-row">
                     <div class="setting-info">
-                      <div class="setting-name">当前版本：<strong id="app-version">v2.0.16</strong></div>
+                      <div class="setting-name">当前版本：<strong id="app-version">v2.0.18</strong></div>
                       <div class="setting-desc">支持暂停续传与断线自动切换加速镜像</div>
                     </div>
                     <button id="btn-check-update" class="tool-btn primary" type="button">检查更新</button>
@@ -766,14 +880,326 @@
                 <div class="settings-group">
                   <div class="settings-group-title">关于 Stxt</div>
                   <div class="about-desc">
-                    基于 Tauri 2 + CodeMirror 6 构建的极速轻量桌面编辑器，支持纯文本、Markdown 阅读与双栏编辑、5 色荧光高亮及内置看图。
+                    基于 Tauri 2 + CodeMirror 6 构建的极速轻量桌面编辑器，支持纯文本、Markdown 阅读与双栏编辑、5 色荧光高亮、内置看图及双栏 SFTP 管理。
                   </div>
+                </div>
+              </div>
+
+              <!-- 5. SFTP 传输与安全 -->
+              <div class="settings-panel hidden" data-settings-panel="sftp">
+                <div class="settings-group">
+                  <div class="settings-group-title">双栏交互与传输参数</div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">双击文件默认行为</div>
+                      <div class="setting-desc">可选择在 Stxt 中直接打开编辑/看图，或直接上传/下载</div>
+                    </div>
+                    <select id="set-sftp-dblclick" class="theme-select">
+                      <option value="open">用 Stxt 打开（推荐）</option>
+                      <option value="transfer">直接传输（上传 / 下载）</option>
+                    </select>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">最大并发传输数</div>
+                      <div class="setting-desc">批量传输时同时进行的上传/下载任务数（支持断点续传）</div>
+                    </div>
+                    <select id="set-sftp-concurrency" class="theme-select">
+                      <option value="1">1 路（顺序）</option>
+                      <option value="2">2 路并发</option>
+                      <option value="3">3 路并发（默认）</option>
+                      <option value="4">4 路并发</option>
+                      <option value="6">6 路并发</option>
+                    </select>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">默认显示隐藏文件</div>
+                      <div class="setting-desc">打开 SFTP 时默认展示以点（.）开头的隐藏文件与目录</div>
+                    </div>
+                    <label class="toggle-switch">
+                      <input type="checkbox" id="set-sftp-show-hidden" />
+                      <span class="toggle-slider"></span>
+                    </label>
+                  </div>
+                </div>
+
+                <div class="settings-group">
+                  <div class="settings-group-title">便携主密码加密库（data/sftp-vault.json）</div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">站点密码库状态</div>
+                      <div id="set-sftp-vault-status" class="setting-desc">检查中...</div>
+                    </div>
+                    <div class="inline-controls">
+                      <button id="btn-set-sftp-vault-unlock" class="tool-btn primary" type="button">解锁 / 创建</button>
+                      <button id="btn-set-sftp-vault-lock" class="tool-btn hidden" type="button">立即锁定</button>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">管理主密码</div>
+                      <div class="setting-desc">修改主密码将重新加密全部站点；若忘记主密码只能重置清空站点库</div>
+                    </div>
+                    <div class="inline-controls">
+                      <button id="btn-set-sftp-vault-chpwd" class="tool-btn" type="button">修改主密码</button>
+                      <button id="btn-set-sftp-vault-reset" class="tool-btn danger" type="button">重置密码库</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="settings-group">
+                  <div class="settings-group-title">已信任 SSH 主机指纹（TOFU）</div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">已知主机列表</div>
+                      <div class="setting-desc">保存在 data/sftp-known-hosts.json，服务器重装系统后可移除旧指纹</div>
+                    </div>
+                    <button id="btn-set-sftp-clear-hosts" class="tool-btn" type="button">清空全部</button>
+                  </div>
+                  <div id="set-sftp-known-hosts" class="sftp-known-hosts-list"></div>
                 </div>
               </div>
             </section>
           </div>
         </div>
       </div>
+
+      <!-- SFTP 站点管理器与快速连接弹窗 -->
+      <div id="sftp-connect-modal" class="modal-backdrop hidden">
+        <div class="modal-card sftp-connect-card">
+          <div class="modal-header">
+            <span>SFTP 站点管理与连接</span>
+            <button id="btn-sftp-connect-close" class="tab-close" type="button" title="关闭 (Esc)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+            </button>
+          </div>
+          <div class="sftp-connect-layout">
+            <!-- 左侧已保存站点列表 -->
+            <aside class="sftp-site-sidebar">
+              <div class="sftp-site-sidebar-head">
+                <span>已保存站点</span>
+                <button id="btn-sftp-new-site" class="sftp-mini-btn" type="button" title="新建站点">+ 新建</button>
+              </div>
+              <div id="sftp-vault-lock-banner" class="sftp-vault-banner hidden">
+                <div id="sftp-vault-banner-text" class="sftp-vault-banner-text">密码库已锁定</div>
+                <button id="btn-sftp-banner-unlock" class="tool-btn primary" type="button">解锁站点库</button>
+              </div>
+              <div id="sftp-site-list" class="sftp-site-list"></div>
+            </aside>
+
+            <!-- 右侧连接/编辑表单 -->
+            <section class="sftp-site-form-pane">
+              <div class="sftp-form-title-row">
+                <strong id="sftp-form-mode-title">快速连接（无需主密码）</strong>
+                <button id="btn-sftp-quick-mode" class="sftp-mini-btn" type="button">切换快速连接</button>
+              </div>
+              <div class="sftp-form-grid">
+                <label class="sftp-field sftp-field-full">
+                  <span>站点备注名称（保存时必填）</span>
+                  <input id="sftp-in-name" type="text" placeholder="例如：生产服务器 / 公司 NAS" />
+                </label>
+                <label class="sftp-field sftp-field-host">
+                  <span>主机地址 (Host / IP)</span>
+                  <input id="sftp-in-host" type="text" placeholder="192.168.1.10 或 example.com" />
+                </label>
+                <label class="sftp-field sftp-field-port">
+                  <span>端口</span>
+                  <input id="sftp-in-port" type="number" min="1" max="65535" value="22" />
+                </label>
+                <label class="sftp-field">
+                  <span>用户名</span>
+                  <input id="sftp-in-user" type="text" placeholder="root / ubuntu" />
+                </label>
+                <label class="sftp-field">
+                  <span id="sftp-in-pass-label">密码</span>
+                  <input id="sftp-in-pass" type="password" placeholder="输入登录密码" />
+                </label>
+                <label class="sftp-field">
+                  <span>默认本地目录（可选）</span>
+                  <input id="sftp-in-local-dir" type="text" placeholder="留空使用当前本地目录" />
+                </label>
+                <label class="sftp-field">
+                  <span>默认远程目录（可选）</span>
+                  <input id="sftp-in-remote-dir" type="text" placeholder="例如 /var/www 或留空进主目录" />
+                </label>
+              </div>
+              <div id="sftp-connect-error" class="sftp-inline-error hidden"></div>
+              <div class="sftp-form-actions">
+                <div class="sftp-form-actions-left">
+                  <button id="btn-sftp-save-site" class="tool-btn" type="button">保存到站点库</button>
+                  <button id="btn-sftp-delete-site" class="tool-btn danger hidden" type="button">删除站点</button>
+                </div>
+                <div class="sftp-form-actions-right">
+                  <button id="btn-sftp-connect-cancel" class="tool-btn" type="button">取消</button>
+                  <button id="btn-sftp-connect-go" class="tool-btn primary" type="button">立即连接</button>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+
+      <!-- 主密码创建 / 解锁 / 修改弹窗 -->
+      <div id="sftp-vault-modal" class="modal-backdrop hidden">
+        <div class="modal-card modal-card-sm">
+          <div class="modal-header">
+            <span id="sftp-vault-modal-title">解锁 SFTP 站点密码库</span>
+            <button id="btn-sftp-vault-close" class="tab-close" type="button" title="关闭">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+            </button>
+          </div>
+          <div class="modal-body">
+            <p id="sftp-vault-modal-desc" class="confirm-text">请输入主密码以解密便携目录中的站点配置。</p>
+            <div class="sftp-vault-inputs">
+              <input id="sftp-vault-old-pass" class="goto-input hidden" type="password" placeholder="输入当前主密码..." />
+              <input id="sftp-vault-pass" class="goto-input" type="password" placeholder="输入主密码（至少 4 位）..." />
+              <input id="sftp-vault-pass2" class="goto-input hidden" type="password" placeholder="再次确认主密码..." />
+            </div>
+            <div id="sftp-vault-error" class="sftp-inline-error hidden"></div>
+            <div class="confirm-actions">
+              <button id="btn-sftp-vault-cancel" class="tool-btn" type="button">取消</button>
+              <button id="btn-sftp-vault-confirm" class="tool-btn primary" type="button">确定</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SSH 主机指纹确认 / 变更安全警告弹窗 (TOFU) -->
+      <div id="sftp-hostkey-modal" class="modal-backdrop hidden">
+        <div class="modal-card modal-card-md">
+          <div class="modal-header">
+            <span id="sftp-hostkey-title">验证 SSH 主机指纹</span>
+            <button id="btn-sftp-hostkey-close" class="tab-close" type="button" title="关闭">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+            </button>
+          </div>
+          <div class="modal-body">
+            <p id="sftp-hostkey-desc" class="confirm-text"></p>
+            <div id="sftp-hostkey-box" class="sftp-hostkey-box"></div>
+            <div class="confirm-actions">
+              <button id="btn-sftp-hostkey-reject" class="tool-btn" type="button">取消连接</button>
+              <button id="btn-sftp-hostkey-trust" class="tool-btn primary" type="button">信任并继续连接</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 修改远程文件权限 (chmod) 弹窗 -->
+      <div id="sftp-chmod-modal" class="modal-backdrop hidden">
+        <div class="modal-card modal-card-sm">
+          <div class="modal-header">
+            <span>修改权限 (chmod)</span>
+            <button id="btn-sftp-chmod-close" class="tab-close" type="button" title="关闭">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+            </button>
+          </div>
+          <div class="modal-body">
+            <div id="sftp-chmod-target" class="sftp-chmod-target"></div>
+            <div class="sftp-chmod-grid">
+              <div class="sftp-chmod-row sftp-chmod-head">
+                <span>角色</span><span>读 (4)</span><span>写 (2)</span><span>执行 (1)</span>
+              </div>
+              <div class="sftp-chmod-row">
+                <span>所有者 (Owner)</span>
+                <input type="checkbox" data-chmod-bit="256" />
+                <input type="checkbox" data-chmod-bit="128" />
+                <input type="checkbox" data-chmod-bit="64" />
+              </div>
+              <div class="sftp-chmod-row">
+                <span>用户组 (Group)</span>
+                <input type="checkbox" data-chmod-bit="32" />
+                <input type="checkbox" data-chmod-bit="16" />
+                <input type="checkbox" data-chmod-bit="8" />
+              </div>
+              <div class="sftp-chmod-row">
+                <span>其他人 (Other)</span>
+                <input type="checkbox" data-chmod-bit="4" />
+                <input type="checkbox" data-chmod-bit="2" />
+                <input type="checkbox" data-chmod-bit="1" />
+              </div>
+            </div>
+            <div class="sftp-chmod-octal-row">
+              <label>八进制值：<input id="sftp-chmod-octal" class="goto-input sftp-octal-input" type="text" maxlength="4" value="644" /></label>
+              <span id="sftp-chmod-rwx" class="sftp-rwx-preview">rw-r--r--</span>
+            </div>
+            <label id="sftp-chmod-recursive-wrap" class="sftp-checkbox-row">
+              <input type="checkbox" id="sftp-chmod-recursive" />
+              <span>递归应用于所有子目录和文件</span>
+            </label>
+            <div class="confirm-actions">
+              <button id="btn-sftp-chmod-cancel" class="tool-btn" type="button">取消</button>
+              <button id="btn-sftp-chmod-apply" class="tool-btn primary" type="button">应用权限</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 传输同名文件冲突弹窗 -->
+      <div id="sftp-conflict-modal" class="modal-backdrop hidden">
+        <div class="modal-card modal-card-md">
+          <div class="modal-header">
+            <span>目标位置已存在同名文件</span>
+          </div>
+          <div class="modal-body">
+            <p id="sftp-conflict-desc" class="confirm-text"></p>
+            <div id="sftp-conflict-compare" class="sftp-hostkey-box"></div>
+            <label class="sftp-checkbox-row">
+              <input type="checkbox" id="sftp-conflict-apply-all" />
+              <span>应用于本次队列后续全部同名冲突</span>
+            </label>
+            <div class="confirm-actions">
+              <button id="btn-sftp-conflict-skip" class="tool-btn" type="button">跳过</button>
+              <button id="btn-sftp-conflict-rename" class="tool-btn" type="button">自动重命名</button>
+              <button id="btn-sftp-conflict-overwrite" class="tool-btn primary" type="button">覆盖</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 远程文件编辑保存冲突弹窗 -->
+      <div id="sftp-remote-save-conflict-modal" class="modal-backdrop hidden">
+        <div class="modal-card modal-card-md">
+          <div class="modal-header">
+            <span>远端文件已被修改</span>
+            <button id="btn-rsc-close" class="tab-close" type="button" title="关闭">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+            </button>
+          </div>
+          <div class="modal-body">
+            <p id="sftp-rsc-desc" class="confirm-text"></p>
+            <div class="confirm-actions">
+              <button id="btn-rsc-cancel" class="tool-btn" type="button">取消</button>
+              <button id="btn-rsc-save-local" class="tool-btn" type="button">另存到本地</button>
+              <button id="btn-rsc-reload" class="tool-btn" type="button">重新拉取远端</button>
+              <button id="btn-rsc-overwrite" class="tool-btn danger" type="button">强制覆盖远端</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SFTP 通用输入 / 确认弹窗（新建、重命名、递归删除确认） -->
+      <div id="sftp-input-modal" class="modal-backdrop hidden">
+        <div class="modal-card modal-card-sm">
+          <div class="modal-header">
+            <span id="sftp-input-title">输入名称</span>
+            <button id="btn-sftp-input-close" class="tab-close" type="button" title="关闭">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+            </button>
+          </div>
+          <div class="modal-body">
+            <p id="sftp-input-desc" class="confirm-text hidden"></p>
+            <input id="sftp-input-field" class="goto-input" type="text" />
+            <div class="confirm-actions">
+              <button id="btn-sftp-input-cancel" class="tool-btn" type="button">取消</button>
+              <button id="btn-sftp-input-ok" class="tool-btn primary" type="button">确定</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SFTP 右键上下文菜单 -->
+      <div id="sftp-context-menu" class="dropdown-menu sftp-context-menu hidden" role="menu"></div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
