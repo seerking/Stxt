@@ -50,3 +50,4 @@ jobs:
           path: |
             stxt-v2/src-tauri/target/release/stxt-v2.exe
             stxt-v2/src-tauri/target/release/bundle/nsis/*.exe
+            stxt-v2/src-tauri/target/release/bundle/msi/*.msi
