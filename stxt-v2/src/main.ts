@@ -870,14 +870,27 @@ async function clearAllActiveDrafts(): Promise<void> {
 }
 
 async function finalizeWindowClose(discardDrafts = false) {
-  if (discardDrafts) {
-    await clearAllActiveDrafts();
-  }
-  saveSession();
-  flushPortableStoreSync();
   allowWindowClose = true;
+  try {
+    if (discardDrafts) {
+      await clearAllActiveDrafts();
+    }
+    saveSession();
+    flushPortableStoreSync();
+  } catch (err) {
+    console.warn("清理会话/草稿时出错，继续关闭窗口:", err);
+  }
   if (isTauriRuntime()) {
-    void getCurrentWindow().close();
+    const win = getCurrentWindow();
+    try {
+      await win.close();
+    } catch {
+      try {
+        await win.destroy();
+      } catch {
+        window.close();
+      }
+    }
   } else {
     window.close();
   }
