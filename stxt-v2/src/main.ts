@@ -7,7 +7,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { marked } from "marked";
 import {
   FileTypeId,
   buildSaveFilters,
@@ -16,15 +15,18 @@ import {
   getFileTypeDef,
   isFileTypeId,
   langExtensionForFileType,
+  renderFileTypeMenus,
   replaceUntitledExtension,
 } from "./fileTypes";
 import {
   HIGHLIGHT_COLORS,
   HighlightColor,
   clearAllHighlights,
+  hasHighlights,
   highlightField,
   highlightSelectionOrLine,
   loadSavedHighlights,
+  migrateHighlightsPath,
   saveHighlightsForPath,
   setHighlightsEffect,
   unhighlightSelectionOrAtCursor,
@@ -37,14 +39,45 @@ import {
   formatFileSize,
   isImageFile,
 } from "./imageViewer";
+import { MarkdownPreviewController } from "./markdownPreview";
+import {
+  DEFAULT_EDITOR_FONT,
+  clampFontSize,
+  clampLineHeight,
+  loadSettings,
+  persistSettings,
+} from "./settings";
+import {
+  DraftEntry,
+  cancelDraftTimer,
+  clearDraft,
+  flushPortableStoreSync,
+  hydrateFromPortableStore,
+  loadCrashDrafts,
+  scheduleDraftSave,
+  schedulePortableStoreSync,
+} from "./persistence";
+import { formatError, showToast } from "./toast";
+import { initUpdaterUi } from "./updaterUi";
+
+type EolMode = "CRLF" | "LF";
+
+interface FileMeta {
+  exists: boolean;
+  mtime_ms: number;
+  size_bytes: number;
+}
 
 interface FileReadResult {
   content: string;
   encoding: string;
+  eol?: EolMode;
+  mtime_ms?: number;
+  size_bytes?: number;
 }
 
-interface ImageReadResult {
-  data_url: string;
+interface ImageMediaResult {
+  url: string;
   size_bytes: number;
   mime: string;
 }
@@ -53,16 +86,40 @@ type ViewMode = "edit" | "md-read" | "md-split";
 
 interface TabItem {
   id: number;
+  draftId: string;
   kind: "text" | "image";
   title: string;
   path: string | null;
   encoding: string;
+  eol: EolMode;
   fileType: FileTypeId;
   dirty: boolean;
   viewMode: ViewMode;
   state: EditorState;
+  diskMtimeMs: number | null;
+  diskSizeBytes: number | null;
+  externalAlertedMtimeMs: number | null;
   imageData?: ImageTabData;
 }
+
+function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+function normalizePathKey(p: string): string {
+  return p.replace(/\\/g, "/").toLowerCase();
+}
+
+function defaultEolForPlatform(): EolMode {
+  return navigator.platform.toLowerCase().includes("win") ? "CRLF" : "LF";
+}
+
+function resolveEol(raw: string | undefined): EolMode {
+  return raw?.toUpperCase() === "LF" ? "LF" : raw?.toUpperCase() === "CRLF" ? "CRLF" : defaultEolForPlatform();
+}
+
+// 由 FILE_TYPES 单一数据源动态渲染三处文件类型菜单
+renderFileTypeMenus();
 
 const themeCompartment = new Compartment();
 const langCompartment = new Compartment();
@@ -71,16 +128,14 @@ const wrapCompartment = new Compartment();
 let nextTabId = 1;
 const tabs: TabItem[] = [];
 let activeTabId: number | null = null;
-let isDark = localStorage.getItem("stxt_theme") === "dark";
-if (isDark) {
-  document.documentElement.setAttribute("data-theme", "dark");
-} else {
-  document.documentElement.setAttribute("data-theme", "light");
-}
-let themeStyle = localStorage.getItem("stxt_style") || "cpui";
+
+const initialSettings = loadSettings();
+let isDark = initialSettings.isDark;
+document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
+let themeStyle = initialSettings.themeStyle;
 document.documentElement.setAttribute("data-style", themeStyle);
-let wordWrapEnabled = localStorage.getItem("stxt_word_wrap") === "true";
-let showToc = localStorage.getItem("stxt_show_toc") === "true";
+let wordWrapEnabled = initialSettings.wordWrap;
+let showToc = initialSettings.showToc;
 let isPinned = false;
 
 const tabsContainer = document.getElementById("tabs-container")!;
@@ -99,25 +154,45 @@ const newTabTypeMenu = document.getElementById("new-tab-type-menu")!;
 const btnNewTab = document.getElementById("btn-new-tab")!;
 const btnToolbarNew = document.getElementById("btn-toolbar-new")!;
 const statusEncoding = document.getElementById("status-encoding")!;
+const statusEol = document.getElementById("status-eol")!;
 const statusLines = document.getElementById("status-lines")!;
 const btnPreview = document.getElementById("btn-preview")!;
 const btnToc = document.getElementById("btn-toc")!;
 const btnPin = document.getElementById("btn-pin")!;
 const fontSizeLabel = document.getElementById("font-size-label")!;
 
-const DEFAULT_EDITOR_FONT = '"Cascadia Code", "Microsoft YaHei UI", monospace';
-let editorFontSize = Number(localStorage.getItem("stxt_font_size") || "14");
-let editorFontFamily = localStorage.getItem("stxt_font_family") || DEFAULT_EDITOR_FONT;
-if (editorFontFamily.includes("Maple Mono CN") || editorFontFamily.includes("OpenMono Nerd")) {
-  editorFontFamily = DEFAULT_EDITOR_FONT;
+let editorFontSize = initialSettings.fontSize;
+let editorFontFamily = initialSettings.fontFamily;
+let editorLineHeight = initialSettings.lineHeight;
+let restoreSessionEnabled = initialSettings.restoreSession;
+let mdDefaultReader = initialSettings.mdDefaultReader;
+let autoSaveEnabled = initialSettings.autoSave;
+let autoSaveDelayMs = initialSettings.autoSaveDelayMs;
+let defaultNewEncoding = initialSettings.defaultEncoding;
+let defaultImageBg = initialSettings.defaultImageBg;
+let updateRouteMode = initialSettings.updateRouteMode;
+let activeHighlightColor: HighlightColor = initialSettings.highlightColor;
+
+function saveAllSettings() {
+  persistSettings({
+    isDark,
+    themeStyle,
+    wordWrap: wordWrapEnabled,
+    showToc,
+    fontSize: editorFontSize,
+    fontFamily: editorFontFamily,
+    lineHeight: editorLineHeight,
+    restoreSession: restoreSessionEnabled,
+    mdDefaultReader,
+    autoSave: autoSaveEnabled,
+    autoSaveDelayMs,
+    defaultEncoding: defaultNewEncoding,
+    defaultImageBg,
+    updateRouteMode,
+    highlightColor: activeHighlightColor,
+  });
+  schedulePortableStoreSync();
 }
-let editorLineHeight = Number(localStorage.getItem("stxt_line_height") || "1.65");
-let restoreSessionEnabled = localStorage.getItem("stxt_restore_session") !== "false";
-let mdDefaultReader = localStorage.getItem("stxt_md_reader") !== "false";
-let autoSaveDelayMs = Number(localStorage.getItem("stxt_autosave_delay") || "800");
-let defaultNewEncoding = localStorage.getItem("stxt_default_encoding") || "UTF-8";
-let defaultImageBg = (localStorage.getItem("stxt_image_bg") || "checker") as "checker" | "dark" | "light";
-let updateRouteMode = localStorage.getItem("stxt_update_route") || "auto";
 
 interface CustomFontInfo {
   name: string;
@@ -137,21 +212,22 @@ async function ensureCustomFontLoaded(fontFamilyCss: string) {
   const hit = customFonts.find((f) => customFontCssValue(f.name) === fontFamilyCss);
   if (!hit || loadedCustomFontNames.has(hit.name)) return;
   try {
-    const dataUrl = await invoke<string>("read_custom_font_data", {
+    const fontUrl = await invoke<string>("resolve_custom_font_url", {
       fileName: hit.file_name,
     });
-    const face = new FontFace(hit.name, `url("${dataUrl}")`);
+    const face = new FontFace(hit.name, `url("${fontUrl}")`);
     const loaded = await face.load();
     document.fonts.add(loaded);
     loadedCustomFontNames.add(hit.name);
   } catch (e) {
     console.error("加载自定义字体失败:", hit.file_name, e);
+    showToast(`加载自定义字体失败：${formatError(e)}`, "error");
   }
 }
 
 function applyFontSettings() {
-  editorFontSize = Math.max(10, Math.min(28, editorFontSize));
-  editorLineHeight = Math.max(1.35, Math.min(2.1, Number(editorLineHeight.toFixed(2))));
+  editorFontSize = clampFontSize(editorFontSize);
+  editorLineHeight = clampLineHeight(editorLineHeight);
   void ensureCustomFontLoaded(editorFontFamily);
   document.documentElement.style.setProperty("--editor-size", `${editorFontSize}px`);
   document.documentElement.style.setProperty("--editor-font", editorFontFamily);
@@ -159,9 +235,7 @@ function applyFontSettings() {
   fontSizeLabel.textContent = `${editorFontSize}px`;
   const setFontEl = document.getElementById("set-font-family") as HTMLSelectElement | null;
   if (setFontEl) setFontEl.value = editorFontFamily;
-  localStorage.setItem("stxt_font_size", String(editorFontSize));
-  localStorage.setItem("stxt_font_family", editorFontFamily);
-  localStorage.setItem("stxt_line_height", String(editorLineHeight));
+  saveAllSettings();
 }
 document.getElementById("btn-font-dec")!.onclick = () => {
   editorFontSize -= 1;
@@ -175,6 +249,41 @@ applyFontSettings();
 
 function isMarkdownFile(path: string | null, title?: string): boolean {
   return detectFileTypeFromName(path || title) === "md";
+}
+
+const highlightSaveTimers = new Map<number, number>();
+
+function scheduleHighlightPersist(tabId: number, path: string | null, state: EditorState) {
+  if (!path || !hasHighlights(state)) return;
+  const prev = highlightSaveTimers.get(tabId);
+  if (prev !== undefined) window.clearTimeout(prev);
+  const timer = window.setTimeout(() => {
+    highlightSaveTimers.delete(tabId);
+    const tab = tabs.find((t) => t.id === tabId);
+    if (tab && tab.kind === "text" && tab.path) {
+      saveHighlightsForPath(tab.path, tab.id === activeTabId ? editorView.state : tab.state);
+      schedulePortableStoreSync();
+    }
+  }, 500);
+  highlightSaveTimers.set(tabId, timer);
+}
+
+function scheduleTabDraft(tabId: number) {
+  scheduleDraftSave(tabId, () => {
+    const tab = tabs.find((t) => t.id === tabId);
+    if (!tab || tab.kind !== "text" || !tab.dirty) return null;
+    const state = tab.id === activeTabId ? editorView.state : tab.state;
+    return {
+      id: tab.draftId,
+      path: tab.path,
+      title: tab.title,
+      content: state.doc.toString(),
+      encoding: tab.encoding,
+      eol: tab.eol,
+      file_type: tab.fileType,
+      updated_at_ms: Date.now(),
+    };
+  });
 }
 
 function createEditorState(content: string, path: string | null, fileType: FileTypeId = detectFileTypeFromName(path)): EditorState {
@@ -192,14 +301,20 @@ function createEditorState(content: string, path: string | null, fileType: FileT
       themeCompartment.of(isDark ? oneDark : []),
       EditorView.updateListener.of((update) => {
         const tab = getActiveTab();
-        if (!tab) return;
+        if (!tab || tab.kind !== "text") return;
         if (update.docChanged) {
+          const wasDirty = tab.dirty;
           tab.dirty = true;
           tab.state = update.state;
-          renderTabs();
-          if (tab.viewMode !== "edit") updatePreview();
-          scheduleAutoSave();
-          saveHighlightsForPath(tab.path, update.state);
+          if (!wasDirty) {
+            renderTabs();
+          }
+          if (tab.viewMode !== "edit") {
+            markdownPreview.scheduleUpdate();
+          }
+          scheduleAutoSave(tab.id);
+          scheduleTabDraft(tab.id);
+          scheduleHighlightPersist(tab.id, tab.path, update.state);
         } else if (update.selectionSet || update.transactions.some((tr) => tr.effects.length > 0)) {
           tab.state = update.state;
         }
@@ -208,7 +323,7 @@ function createEditorState(content: string, path: string | null, fileType: FileT
     ],
   });
 
-  const saved = loadSavedHighlights(path, content.length);
+  const saved = loadSavedHighlights(path, baseState.doc.length);
   if (saved.length > 0) {
     return baseState.update({ effects: setHighlightsEffect.of(saved) }).state;
   }
@@ -230,6 +345,12 @@ function renderTabs() {
     const el = document.createElement("div");
     el.className = `tab-item${tab.id === activeTabId ? " active" : ""}`;
     el.onclick = () => switchTab(tab.id);
+    el.onmousedown = (e) => {
+      if (e.button === 1) {
+        e.preventDefault();
+        closeTab(tab.id);
+      }
+    };
 
     if (tab.dirty) {
       const dot = document.createElement("span");
@@ -263,6 +384,21 @@ const imageViewer = new ImageViewerController({
     void navigateSiblingImage(dir);
   },
   onStatusChange: () => updateStatusBar(),
+});
+const markdownPreview = new MarkdownPreviewController({
+  editorView,
+  previewPane,
+  tocList,
+  imageLightbox,
+  isTauriRuntime,
+  getActiveTabContext: () => {
+    const tab = getActiveTab();
+    return {
+      path: tab?.path ?? null,
+      isSplit: Boolean(tab && tab.kind === "text" && tab.viewMode === "md-split"),
+      isPreviewVisible: Boolean(tab && tab.kind === "text" && tab.viewMode !== "edit"),
+    };
+  },
 });
 
 // 最近打开历史（最多 10 条）
@@ -309,7 +445,9 @@ function renderRecentMenu() {
     btn.onclick = (e) => {
       e.stopPropagation();
       closeMenubar();
-      void openFileByPath(p).catch((err) => console.error("打开最近文件失败:", err));
+      void openFileByPath(p).catch((err) => {
+        showToast(`打开文件失败：${formatError(err)}`, "error");
+      });
     };
     recentSubmenu.appendChild(btn);
   }
@@ -338,6 +476,7 @@ function updateStatusBar() {
     statusMode.textContent = "看图模式";
     statusMode.classList.remove("hidden");
     statusFileTypeWrap.classList.add("hidden");
+    statusEol.classList.add("hidden");
     if (img && img.naturalWidth > 0) {
       statusCursor.textContent = `${img.naturalWidth} × ${img.naturalHeight}`;
     } else {
@@ -349,12 +488,11 @@ function updateStatusBar() {
   }
 
   statusFileTypeWrap.classList.remove("hidden");
+  statusEol.classList.remove("hidden");
   const typeDef = getFileTypeDef(tab.fileType);
   statusFileType.textContent = typeDef.label;
-  for (const item of Array.from(filetypeMenu.querySelectorAll<HTMLButtonElement>("[data-switch-filetype]"))) {
-    item.classList.toggle("selected-type", item.dataset.switchFiletype === tab.fileType);
-  }
   statusEncoding.textContent = tab.encoding;
+  statusEol.textContent = tab.eol;
   const state = editorView.state;
   const pos = state.selection.main.head;
   const line = state.doc.lineAt(pos);
@@ -362,77 +500,8 @@ function updateStatusBar() {
   statusLines.textContent = `共 ${state.doc.lines} 行`;
 }
 
-function resolveRelativePath(baseFilePath: string, relativeSrc: string): string {
-  const sep = baseFilePath.includes("\\") ? "\\" : "/";
-  const parts = baseFilePath.split(/[\\/]/);
-  parts.pop();
-  for (const seg of relativeSrc.split(/[\\/]/)) {
-    if (!seg || seg === ".") continue;
-    if (seg === "..") {
-      parts.pop();
-    } else {
-      parts.push(seg);
-    }
-  }
-  return parts.join(sep);
-}
-
-function renderTocFromPreview() {
-  tocList.innerHTML = "";
-  const headings = Array.from(previewPane.querySelectorAll<HTMLElement>("h1, h2, h3, h4"));
-  if (headings.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "toc-empty";
-    empty.textContent = "当前文档暂无标题";
-    tocList.appendChild(empty);
-    return;
-  }
-  headings.forEach((h, idx) => {
-    const level = Number(h.tagName.slice(1)) || 1;
-    const btn = document.createElement("button");
-    btn.className = `toc-item lvl-${level}`;
-    btn.type = "button";
-    btn.textContent = h.textContent?.trim() || `标题 ${idx + 1}`;
-    btn.title = btn.textContent;
-    btn.onclick = () => {
-      h.scrollIntoView({ behavior: "smooth", block: "start" });
-    };
-    tocList.appendChild(btn);
-  });
-}
-
-function updatePreview() {
-  const tab = getActiveTab();
-  const text = editorView.state.doc.toString();
-  previewPane.innerHTML = marked.parse(text) as string;
-  renderTocFromPreview();
-
-  // 解析 Markdown 中的本地图片，并支持点击灯箱放大
-  const imgs = Array.from(previewPane.querySelectorAll<HTMLImageElement>("img"));
-  for (const imgEl of imgs) {
-    const rawSrc = imgEl.getAttribute("src") || "";
-    if (
-      rawSrc &&
-      tab?.path &&
-      !/^(https?:|data:|blob:)/i.test(rawSrc)
-    ) {
-      const targetPath = /^[a-zA-Z]:[\\/]|^\//.test(rawSrc)
-        ? rawSrc
-        : resolveRelativePath(tab.path, decodeURIComponent(rawSrc));
-      void invoke<ImageReadResult>("read_image_file", { path: targetPath })
-        .then((res) => {
-          imgEl.src = res.data_url;
-        })
-        .catch(() => {
-          // 忽略找不到的相对图片
-        });
-    }
-    imgEl.onclick = () => {
-      if (imgEl.src) {
-        imageLightbox.open(imgEl.src, imgEl.alt || imgEl.getAttribute("src") || "");
-      }
-    };
-  }
+function updatePreview(preserveScroll = false) {
+  markdownPreview.update(preserveScroll);
 }
 
 function syncTocVisibility() {
@@ -518,15 +587,15 @@ async function ensureImageTabLoaded(tab: TabItem) {
     return;
   }
   try {
-    const res = await invoke<ImageReadResult>("read_image_file", { path: tab.path });
-    tab.imageData.dataUrl = res.data_url;
+    const res = await invoke<ImageMediaResult>("resolve_image_media", { path: tab.path });
+    tab.imageData.dataUrl = res.url;
     tab.imageData.sizeBytes = res.size_bytes;
     tab.imageData.mime = res.mime;
     try {
       const siblings = await invoke<string[]>("list_sibling_images", { path: tab.path });
       tab.imageData.siblings = siblings;
       tab.imageData.siblingIndex = siblings.findIndex(
-        (s) => s.toLowerCase() === tab.path!.toLowerCase()
+        (s) => normalizePathKey(s) === normalizePathKey(tab.path!)
       );
     } catch {
       tab.imageData.siblings = [tab.path];
@@ -538,6 +607,7 @@ async function ensureImageTabLoaded(tab: TabItem) {
     }
   } catch (e) {
     console.error("加载图片失败:", tab.path, e);
+    showToast(`加载图片失败：${formatError(e)}`, "error");
   }
 }
 
@@ -549,10 +619,10 @@ async function navigateSiblingImage(direction: -1 | 1) {
   const nextIdx = (siblingIndex + direction + siblings.length) % siblings.length;
   const nextPath = siblings[nextIdx];
   try {
-    const res = await invoke<ImageReadResult>("read_image_file", { path: nextPath });
+    const res = await invoke<ImageMediaResult>("resolve_image_media", { path: nextPath });
     tab.path = nextPath;
     tab.title = nextPath.split(/[\\/]/).pop() || nextPath;
-    tab.imageData.dataUrl = res.data_url;
+    tab.imageData.dataUrl = res.url;
     tab.imageData.sizeBytes = res.size_bytes;
     tab.imageData.mime = res.mime;
     tab.imageData.siblingIndex = nextIdx;
@@ -568,6 +638,65 @@ async function navigateSiblingImage(direction: -1 | 1) {
     saveSession();
   } catch (e) {
     console.error("切换图片失败:", e);
+    showToast(`切换图片失败：${formatError(e)}`, "error");
+  }
+}
+
+async function reloadTabFromDisk(tabId: number, silent = false) {
+  const tab = tabs.find((t) => t.id === tabId);
+  if (!tab || tab.kind !== "text" || !tab.path) return;
+  try {
+    const res = await invoke<FileReadResult>("read_text_file", { path: tab.path });
+    tab.encoding = res.encoding;
+    tab.eol = resolveEol(res.eol);
+    tab.dirty = false;
+    tab.diskMtimeMs = res.mtime_ms ?? null;
+    tab.diskSizeBytes = res.size_bytes ?? null;
+    tab.externalAlertedMtimeMs = null;
+    tab.state = createEditorState(res.content, tab.path, tab.fileType);
+    void clearDraft(tab.draftId);
+    if (activeTabId === tab.id) {
+      editorView.setState(tab.state);
+      updateStatusBar();
+      if (tab.viewMode !== "edit") updatePreview(true);
+    }
+    renderTabs();
+    if (!silent) {
+      showToast(`已重新加载磁盘版本：${tab.title}`, "info", 2400);
+    }
+  } catch (err) {
+    showToast(`重新加载失败：${formatError(err)}`, "error");
+  }
+}
+
+async function checkExternalModification(tab: TabItem | undefined): Promise<void> {
+  if (!tab || tab.kind !== "text" || !tab.path || !isTauriRuntime()) return;
+  if (tab.diskMtimeMs === null) return;
+  if (savingTabIds.has(tab.id)) return;
+  try {
+    const meta = await invoke<FileMeta>("stat_file", { path: tab.path });
+    if (!meta.exists) return;
+    const changed =
+      meta.mtime_ms !== tab.diskMtimeMs ||
+      (tab.diskSizeBytes !== null && meta.size_bytes !== tab.diskSizeBytes);
+    if (!changed) return;
+
+    if (!tab.dirty) {
+      await reloadTabFromDisk(tab.id, true);
+      showToast(`检测到外部修改，已自动重新加载：${tab.title}`, "info", 2600);
+      return;
+    }
+    if (tab.externalAlertedMtimeMs === meta.mtime_ms) return;
+    tab.externalAlertedMtimeMs = meta.mtime_ms;
+    if (!confirmCloseModal.classList.contains("hidden")) return;
+    openConfirmModal(
+      { kind: "external-change", tabId: tab.id, saveOnOverwrite: false, diskMtimeMs: meta.mtime_ms, diskSizeBytes: meta.size_bytes },
+      `“${tab.title}”已被外部程序修改，且当前有未保存编辑。是否加载磁盘最新版本？`,
+      "保留本地编辑",
+      "加载磁盘版本"
+    );
+  } catch {
+    // ignore transient stat errors
   }
 }
 
@@ -598,6 +727,7 @@ function switchTab(id: number) {
   renderTabs();
   updateStatusBar();
   applyViewMode(target.viewMode, target.viewMode !== "md-read");
+  void checkExternalModification(target);
 }
 
 function createNewTab(
@@ -606,8 +736,10 @@ function createNewTab(
   content = "",
   encoding = defaultNewEncoding,
   fileType?: FileTypeId,
-  initialViewMode?: ViewMode
-) {
+  initialViewMode?: ViewMode,
+  eol: EolMode = defaultEolForPlatform(),
+  diskMeta?: { mtimeMs?: number; sizeBytes?: number; draftId?: string; dirty?: boolean }
+): TabItem {
   const id = nextTabId++;
   const resolvedType: FileTypeId = fileType ?? detectFileTypeFromName(path || title);
   const resolvedTitle = title ?? buildUntitledTitle(resolvedType, tabs.map((t) => t.title));
@@ -615,18 +747,25 @@ function createNewTab(
   const viewMode: ViewMode =
     initialViewMode ??
     (resolvedType === "md" && path !== null && mdDefaultReader ? "md-read" : "edit");
-  tabs.push({
+  const tab: TabItem = {
     id,
+    draftId: diskMeta?.draftId ?? `draft_${Date.now()}_${id}`,
     kind: "text",
     title: resolvedTitle,
     path,
     encoding,
+    eol,
     fileType: resolvedType,
-    dirty: false,
+    dirty: Boolean(diskMeta?.dirty),
     viewMode,
     state,
-  });
+    diskMtimeMs: diskMeta?.mtimeMs ?? null,
+    diskSizeBytes: diskMeta?.sizeBytes ?? null,
+    externalAlertedMtimeMs: null,
+  };
+  tabs.push(tab);
   switchTab(id);
+  return tab;
 }
 
 function createNewTabByType(typeId: FileTypeId) {
@@ -664,14 +803,19 @@ function createImageTab(
   const imageData = { ...createDefaultImageData(), bgMode: defaultImageBg, ...initialData };
   const tab: TabItem = {
     id,
+    draftId: `img_${id}`,
     kind: "image",
     title,
     path,
     encoding: "IMG",
+    eol: defaultEolForPlatform(),
     fileType: "txt",
     dirty: false,
     viewMode: "edit",
     state: createEditorState("", null, "txt"),
+    diskMtimeMs: null,
+    diskSizeBytes: null,
+    externalAlertedMtimeMs: null,
     imageData,
   };
   tabs.push(tab);
@@ -683,15 +827,89 @@ function createImageTab(
   return tab;
 }
 
-// 未保存关闭确认弹窗
+// 未保存关闭 / 退出 / 重读 / 外部修改冲突确认弹窗
 const confirmCloseModal = document.getElementById("confirm-close-modal")!;
 const confirmCloseText = document.getElementById("confirm-close-text")!;
-let pendingCloseTabId: number | null = null;
+const btnConfirmSave = document.getElementById("btn-confirm-save") as HTMLButtonElement;
+const btnConfirmDiscard = document.getElementById("btn-confirm-discard") as HTMLButtonElement;
+
+type PendingConfirmAction =
+  | { kind: "tab"; tabId: number }
+  | { kind: "window" }
+  | { kind: "reopen"; tabId: number; encoding: string }
+  | {
+      kind: "external-change";
+      tabId: number;
+      saveOnOverwrite: boolean;
+      diskMtimeMs: number;
+      diskSizeBytes: number;
+    };
+
+let pendingConfirmAction: PendingConfirmAction | null = null;
+let allowWindowClose = false;
+
+function hasDirtyTextTabs(): boolean {
+  return tabs.some((t) => t.kind === "text" && t.dirty);
+}
+
+function openConfirmModal(action: PendingConfirmAction, message: string, saveLabel: string, discardLabel: string) {
+  pendingConfirmAction = action;
+  confirmCloseText.textContent = message;
+  btnConfirmSave.textContent = saveLabel;
+  btnConfirmDiscard.textContent = discardLabel;
+  confirmCloseModal.classList.remove("hidden");
+}
+
+async function clearAllActiveDrafts(): Promise<void> {
+  for (const t of tabs) {
+    if (t.kind === "text") {
+      cancelDraftTimer(t.id);
+      await clearDraft(t.draftId);
+    }
+  }
+}
+
+async function finalizeWindowClose(discardDrafts = false) {
+  if (discardDrafts) {
+    await clearAllActiveDrafts();
+  }
+  saveSession();
+  flushPortableStoreSync();
+  allowWindowClose = true;
+  if (isTauriRuntime()) {
+    void getCurrentWindow().close();
+  } else {
+    window.close();
+  }
+}
+
+function requestWindowClose() {
+  const dirtyTabs = tabs.filter((t) => t.kind === "text" && t.dirty);
+  if (dirtyTabs.length === 0) {
+    void finalizeWindowClose(true);
+    return;
+  }
+  const names = dirtyTabs
+    .slice(0, 3)
+    .map((t) => `“${t.title}”`)
+    .join("、");
+  const suffix = dirtyTabs.length > 3 ? ` 等 ${dirtyTabs.length} 个文档` : "";
+  openConfirmModal(
+    { kind: "window" },
+    `${names}${suffix}有未保存的更改，退出前是否保存？`,
+    "保存全部并退出",
+    "放弃更改并退出"
+  );
+}
 
 function forceCloseTab(id: number) {
+  clearTabTimers(id);
   const idx = tabs.findIndex((t) => t.id === id);
   if (idx === -1) return;
-  tabs.splice(idx, 1);
+  const [removed] = tabs.splice(idx, 1);
+  if (removed.kind === "text") {
+    void clearDraft(removed.draftId);
+  }
   if (tabs.length === 0) {
     createNewTabByType("txt");
     return;
@@ -709,35 +927,100 @@ function closeTab(id: number) {
   const tab = tabs.find((t) => t.id === id);
   if (!tab) return;
   if (tab.kind === "text" && tab.dirty) {
-    pendingCloseTabId = id;
-    confirmCloseText.textContent = `“${tab.title}”有未保存的更改，关闭前是否保存？`;
-    confirmCloseModal.classList.remove("hidden");
+    openConfirmModal(
+      { kind: "tab", tabId: id },
+      `“${tab.title}”有未保存的更改，关闭前是否保存？`,
+      "保存并关闭",
+      "不保存"
+    );
     return;
   }
   forceCloseTab(id);
 }
 
-document.getElementById("btn-confirm-save")!.onclick = async () => {
-  const id = pendingCloseTabId;
+async function performReopenWithEncoding(tabId: number, enc: string) {
+  const tab = tabs.find((t) => t.id === tabId);
+  if (!tab || tab.kind !== "text" || !tab.path) return;
+  try {
+    const res = await invoke<FileReadResult>("read_text_file_with_encoding", {
+      path: tab.path,
+      encoding: enc,
+    });
+    tab.encoding = res.encoding;
+    tab.eol = resolveEol(res.eol);
+    tab.dirty = false;
+    tab.diskMtimeMs = res.mtime_ms ?? null;
+    tab.diskSizeBytes = res.size_bytes ?? null;
+    tab.externalAlertedMtimeMs = null;
+    tab.state = createEditorState(res.content, tab.path, tab.fileType);
+    void clearDraft(tab.draftId);
+    if (activeTabId === tab.id) {
+      editorView.setState(tab.state);
+      updateStatusBar();
+      if (tab.viewMode !== "edit") updatePreview();
+    }
+    renderTabs();
+    showToast(`已按 ${res.encoding} 重新读取`, "success", 2000);
+  } catch (err) {
+    console.error("按指定编码重读失败:", err);
+    showToast(`按 ${enc} 重读失败：${formatError(err)}`, "error");
+  }
+}
+
+btnConfirmSave.onclick = async () => {
+  const action = pendingConfirmAction;
   confirmCloseModal.classList.add("hidden");
-  pendingCloseTabId = null;
-  if (id === null) return;
-  if (activeTabId !== id) switchTab(id);
-  await saveCurrentTab(false);
-  const tab = tabs.find((t) => t.id === id);
-  if (tab && !tab.dirty) {
-    forceCloseTab(id);
+  pendingConfirmAction = null;
+  if (!action) return;
+
+  if (action.kind === "tab") {
+    if (activeTabId !== action.tabId) switchTab(action.tabId);
+    const saved = await saveTabById(action.tabId, false);
+    const tab = tabs.find((t) => t.id === action.tabId);
+    if (saved && tab && !tab.dirty) {
+      forceCloseTab(action.tabId);
+    }
+  } else if (action.kind === "window") {
+    const allSaved = await saveAllTabs();
+    if (allSaved && !hasDirtyTextTabs()) {
+      await finalizeWindowClose(true);
+    }
+  } else if (action.kind === "reopen") {
+    if (activeTabId !== action.tabId) switchTab(action.tabId);
+    const saved = await saveTabById(action.tabId, false);
+    if (saved) {
+      await performReopenWithEncoding(action.tabId, action.encoding);
+    }
+  } else if (action.kind === "external-change") {
+    const tab = tabs.find((t) => t.id === action.tabId);
+    if (tab) {
+      tab.diskMtimeMs = action.diskMtimeMs;
+      tab.diskSizeBytes = action.diskSizeBytes;
+      tab.externalAlertedMtimeMs = action.diskMtimeMs;
+      if (action.saveOnOverwrite) {
+        await saveTabById(action.tabId, false, true);
+      }
+    }
   }
 };
-document.getElementById("btn-confirm-discard")!.onclick = () => {
-  const id = pendingCloseTabId;
+btnConfirmDiscard.onclick = () => {
+  const action = pendingConfirmAction;
   confirmCloseModal.classList.add("hidden");
-  pendingCloseTabId = null;
-  if (id !== null) forceCloseTab(id);
+  pendingConfirmAction = null;
+  if (!action) return;
+  if (action.kind === "tab") {
+    forceCloseTab(action.tabId);
+  } else if (action.kind === "window") {
+    void finalizeWindowClose(true);
+  } else if (action.kind === "reopen") {
+    void performReopenWithEncoding(action.tabId, action.encoding);
+  } else if (action.kind === "external-change") {
+    void reloadTabFromDisk(action.tabId, false);
+  }
 };
 const cancelConfirmClose = () => {
   confirmCloseModal.classList.add("hidden");
-  pendingCloseTabId = null;
+  pendingConfirmAction = null;
 };
 document.getElementById("btn-confirm-cancel")!.onclick = cancelConfirmClose;
 document.getElementById("btn-confirm-cancel-x")!.onclick = cancelConfirmClose;
@@ -749,6 +1032,10 @@ function closeOtherTabs() {
   if (activeTabId === null) return;
   for (let i = tabs.length - 1; i >= 0; i--) {
     if (tabs[i].id !== activeTabId && !tabs[i].dirty) {
+      clearTabTimers(tabs[i].id);
+      if (tabs[i].kind === "text") {
+        void clearDraft(tabs[i].draftId);
+      }
       tabs.splice(i, 1);
     }
   }
@@ -757,7 +1044,8 @@ function closeOtherTabs() {
 }
 
 async function openFileByPath(p: string, lazyIfImage = false) {
-  const existing = tabs.find((t) => t.path === p);
+  const targetKey = normalizePathKey(p);
+  const existing = tabs.find((t) => t.path !== null && normalizePathKey(t.path) === targetKey);
   if (existing) {
     switchTab(existing.id);
     return;
@@ -773,79 +1061,172 @@ async function openFileByPath(p: string, lazyIfImage = false) {
     return;
   }
   const res = await invoke<FileReadResult>("read_text_file", { path: p });
-  createNewTab(name, p, res.content, res.encoding);
+  createNewTab(name, p, res.content, res.encoding, undefined, undefined, resolveEol(res.eol), {
+    mtimeMs: res.mtime_ms,
+    sizeBytes: res.size_bytes,
+  });
   recordRecentFile(p);
 }
 
 async function openFileDialog() {
-  const selected = await open({
-    multiple: true,
-    filters: [
-      {
-        name: "文本 / Markdown / 图片",
-        extensions: [
-          "txt", "md", "markdown", "json", "js", "ts", "html", "css", "xml", "yml", "yaml", "ini", "log",
-          "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "ico", "avif",
-        ],
-      },
-      { name: "所有文件", extensions: ["*"] },
-    ],
-  });
-  if (!selected) return;
-  const paths = Array.isArray(selected) ? selected : [selected];
-  for (const p of paths) {
-    await openFileByPath(p);
-  }
-}
-
-async function saveCurrentTab(forceSaveAs = false) {
-  const tab = getActiveTab();
-  if (!tab || tab.kind === "image") return;
-  let targetPath = tab.path;
-  if (!targetPath || forceSaveAs) {
-    const chosen = await save({
-      defaultPath: tab.title,
-      filters: buildSaveFilters(tab.fileType),
+  try {
+    const selected = await open({
+      multiple: true,
+      filters: [
+        {
+          name: "文本 / Markdown / 图片",
+          extensions: [
+            "txt", "md", "markdown", "json", "js", "ts", "html", "css", "xml", "yml", "yaml", "ini", "log",
+            "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "ico", "avif",
+          ],
+        },
+        { name: "所有文件", extensions: ["*"] },
+      ],
     });
-    if (!chosen) return;
-    targetPath = chosen;
+    if (!selected) return;
+    const paths = Array.isArray(selected) ? selected : [selected];
+    for (const p of paths) {
+      try {
+        await openFileByPath(p);
+      } catch (err) {
+        showToast(`打开失败 (${p.split(/[\\/]/).pop() || p})：${formatError(err)}`, "error");
+      }
+    }
+    saveSession();
+  } catch (err) {
+    showToast(`打开文件对话框失败：${formatError(err)}`, "error");
   }
-  const content = editorView.state.doc.toString();
-  await invoke("write_text_file", {
-    path: targetPath,
-    content,
-    encoding: tab.encoding,
-  });
-  tab.path = targetPath;
-  tab.title = targetPath.split(/[\\/]/).pop() || targetPath;
-  tab.fileType = detectFileTypeFromName(targetPath);
-  tab.dirty = false;
-  editorView.dispatch({
-    effects: langCompartment.reconfigure(langExtensionForFileType(tab.fileType)),
-  });
-  renderTabs();
-  updateStatusBar();
 }
 
-async function saveAllTabs() {
-  const current = getActiveTab();
-  if (current) current.state = editorView.state;
-  for (const tab of tabs) {
-    if (!tab.dirty) continue;
-    if (tab.path) {
-      await invoke("write_text_file", {
-        path: tab.path,
-        content: tab.state.doc.toString(),
-        encoding: tab.encoding,
+const savingTabIds = new Set<number>();
+
+async function saveTabById(tabId: number, forceSaveAs = false, skipExternalCheck = false): Promise<boolean> {
+  const tab = tabs.find((t) => t.id === tabId);
+  if (!tab || tab.kind === "image") return false;
+  if (savingTabIds.has(tabId)) return false;
+
+  const isActive = activeTabId === tab.id;
+  if (isActive) {
+    tab.state = editorView.state;
+  }
+
+  let targetPath = tab.path;
+  const isSameExistingTarget = Boolean(targetPath && !forceSaveAs);
+  if (!targetPath || forceSaveAs) {
+    try {
+      const chosen = await save({
+        defaultPath: tab.title,
+        filters: buildSaveFilters(tab.fileType),
       });
-      tab.dirty = false;
-    } else {
-      switchTab(tab.id);
-      await saveCurrentTab(false);
+      if (!chosen) return false;
+      targetPath = chosen;
+    } catch (err) {
+      showToast(`打开保存对话框失败：${formatError(err)}`, "error");
+      return false;
     }
   }
+
+  // 保存前最后一道外部修改闸门：避免静默覆盖外部程序已保存的变更
+  if (isSameExistingTarget && !skipExternalCheck && tab.diskMtimeMs !== null && isTauriRuntime()) {
+    try {
+      const diskMeta = await invoke<FileMeta>("stat_file", { path: targetPath });
+      if (
+        diskMeta.exists &&
+        (diskMeta.mtime_ms !== tab.diskMtimeMs ||
+          (tab.diskSizeBytes !== null && diskMeta.size_bytes !== tab.diskSizeBytes))
+      ) {
+        openConfirmModal(
+          {
+            kind: "external-change",
+            tabId: tab.id,
+            saveOnOverwrite: true,
+            diskMtimeMs: diskMeta.mtime_ms,
+            diskSizeBytes: diskMeta.size_bytes,
+          },
+          `磁盘上的“${tab.title}”已被外部程序修改，继续保存将覆盖外部更改。请选择操作：`,
+          "覆盖保存本地版本",
+          "放弃更改并重新加载"
+        );
+        return false;
+      }
+    } catch {
+      // ignore stat check failure and proceed to save
+    }
+  }
+
+  const oldPath = tab.path;
+  const savedDoc = tab.state.doc;
+  const content = savedDoc.toString();
+
+  savingTabIds.add(tabId);
+  try {
+    const newMeta = await invoke<FileMeta>("write_text_file", {
+      path: targetPath,
+      content,
+      encoding: tab.encoding,
+      eol: tab.eol,
+    });
+    tab.path = targetPath;
+    tab.title = targetPath.split(/[\\/]/).pop() || targetPath;
+    tab.fileType = detectFileTypeFromName(targetPath);
+    tab.diskMtimeMs = newMeta?.mtime_ms ?? tab.diskMtimeMs;
+    tab.diskSizeBytes = newMeta?.size_bytes ?? tab.diskSizeBytes;
+    tab.externalAlertedMtimeMs = null;
+
+    // 若保存期间文档未再次被修改，才清除 dirty 标记与崩溃草稿
+    const latestState = activeTabId === tab.id ? editorView.state : tab.state;
+    if (latestState.doc === savedDoc) {
+      tab.dirty = false;
+      cancelDraftTimer(tab.id);
+      void clearDraft(tab.draftId);
+    }
+    if (oldPath !== targetPath) {
+      migrateHighlightsPath(oldPath, targetPath, latestState);
+      schedulePortableStoreSync();
+    } else if (hasHighlights(latestState)) {
+      saveHighlightsForPath(targetPath, latestState);
+      schedulePortableStoreSync();
+    }
+    if (activeTabId === tab.id) {
+      editorView.dispatch({
+        effects: langCompartment.reconfigure(langExtensionForFileType(tab.fileType)),
+      });
+      updateStatusBar();
+    }
+    renderTabs();
+    recordRecentFile(targetPath);
+    saveSession();
+    return true;
+  } catch (err) {
+    console.error("保存文件失败:", targetPath, err);
+    showToast(`保存失败：${formatError(err)}`, "error");
+    return false;
+  } finally {
+    savingTabIds.delete(tabId);
+  }
+}
+
+async function saveCurrentTab(forceSaveAs = false): Promise<boolean> {
+  const tab = getActiveTab();
+  if (!tab || tab.kind === "image") return false;
+  return saveTabById(tab.id, forceSaveAs);
+}
+
+async function saveAllTabs(): Promise<boolean> {
+  const current = getActiveTab();
+  if (current && current.kind === "text") current.state = editorView.state;
+  let allOk = true;
+  for (const tab of [...tabs]) {
+    if (tab.kind !== "text" || !tab.dirty) continue;
+    if (!tab.path) {
+      switchTab(tab.id);
+    }
+    const ok = await saveTabById(tab.id, false);
+    if (!ok) allOk = false;
+  }
   renderTabs();
   updateStatusBar();
+  return allOk;
 }
 
 function ensureEditableModeForAction() {
@@ -957,13 +1338,9 @@ const hlPaletteBtn = document.getElementById("btn-highlight-palette")!;
 const hlPaletteMenu = document.getElementById("hl-palette-menu")!;
 const hlSwatches = Array.from(document.querySelectorAll<HTMLButtonElement>(".hl-swatch"));
 
-const savedHlColor = localStorage.getItem("stxt_hl_color") as HighlightColor | null;
-let activeHighlightColor: HighlightColor =
-  savedHlColor && savedHlColor in HIGHLIGHT_COLORS ? savedHlColor : "cyan";
-
 function applyHighlightColorUI(color: HighlightColor) {
   activeHighlightColor = color;
-  localStorage.setItem("stxt_hl_color", color);
+  saveAllSettings();
   hlColorBar.setAttribute("fill", HIGHLIGHT_COLORS[color].swatch);
   for (const sw of hlSwatches) {
     sw.classList.toggle("active", sw.dataset.hlColor === color);
@@ -1099,26 +1476,62 @@ window.addEventListener(
 // 全局快捷键
 window.addEventListener("keydown", (e) => {
   const key = e.key.toLowerCase();
+  if (e.ctrlKey && !e.altKey && e.key === "Tab") {
+    if (tabs.length > 1) {
+      e.preventDefault();
+      const idx = tabs.findIndex((t) => t.id === activeTabId);
+      const nextIdx =
+        idx === -1
+          ? 0
+          : (idx + (e.shiftKey ? -1 : 1) + tabs.length) % tabs.length;
+      switchTab(tabs[nextIdx].id);
+    }
+    return;
+  }
   if (e.ctrlKey && !e.altKey && key === "s") {
     e.preventDefault();
-    saveCurrentTab(e.shiftKey);
+    void saveCurrentTab(e.shiftKey);
   } else if (e.ctrlKey && !e.altKey && key === "o") {
     e.preventDefault();
-    openFileDialog();
+    void openFileDialog();
   } else if (e.ctrlKey && !e.altKey && key === "n") {
     e.preventDefault();
     openNewTabTypeMenu(btnNewTab, false);
   } else if (e.ctrlKey && !e.altKey && key === "w") {
     e.preventDefault();
     if (activeTabId !== null) closeTab(activeTabId);
+  } else if (e.ctrlKey && !e.altKey && !e.shiftKey && key === "f") {
+    const tab = getActiveTab();
+    if (tab && tab.kind === "text") {
+      e.preventDefault();
+      ensureEditableModeForAction();
+      openSearchPanel(editorView);
+    }
+  } else if (e.ctrlKey && !e.altKey && !e.shiftKey && key === "h") {
+    const tab = getActiveTab();
+    if (tab && tab.kind === "text") {
+      e.preventDefault();
+      ensureEditableModeForAction();
+      openSearchPanel(editorView);
+      const replaceInput = editorPane.querySelector<HTMLInputElement>('input[name="replace"]');
+      replaceInput?.focus();
+    }
   } else if (e.ctrlKey && e.shiftKey && !e.altKey && key === "h") {
-    e.preventDefault();
-    highlightSelectionOrLine(editorView, activeHighlightColor);
-    persistActiveTabHighlights();
+    const tab = getActiveTab();
+    if (tab && tab.kind === "text") {
+      e.preventDefault();
+      ensureEditableModeForAction();
+      highlightSelectionOrLine(editorView, activeHighlightColor);
+      persistActiveTabHighlights();
+    }
   } else if (e.ctrlKey && e.altKey && key === "h") {
-    e.preventDefault();
-    unhighlightSelectionOrAtCursor(editorView);
-    persistActiveTabHighlights();
+    const tab = getActiveTab();
+    if (tab && tab.kind === "text") {
+      e.preventDefault();
+      ensureEditableModeForAction();
+      unhighlightSelectionOrAtCursor(editorView);
+      persistActiveTabHighlights();
+    }
   }
 });
 
@@ -1129,17 +1542,6 @@ window.addEventListener("keydown", (e) => {
 const settingsModal = document.getElementById("settings-modal")!;
 const appVersionEl = document.getElementById("app-version")!;
 const sysActionStatus = document.getElementById("sys-action-status")!;
-const updateStatusEl = document.getElementById("update-status")!;
-const updateNotesEl = document.getElementById("update-notes")!;
-const updateProgressBox = document.getElementById("update-progress-box")!;
-const updateProgressPct = document.getElementById("update-progress-pct")!;
-const updateProgressMeta = document.getElementById("update-progress-meta")!;
-const updateProgressFill = document.getElementById("update-progress-fill")!;
-const updateProgressSource = document.getElementById("update-progress-source")!;
-const updateProgressSpeed = document.getElementById("update-progress-speed")!;
-const btnDoUpdate = document.getElementById("btn-do-update")!;
-const btnPauseUpdate = document.getElementById("btn-pause-update")!;
-const btnCancelUpdate = document.getElementById("btn-cancel-update")!;
 
 const setThemeStyle = document.getElementById("set-theme-style") as HTMLSelectElement;
 const setDarkMode = document.getElementById("set-dark-mode") as HTMLInputElement;
@@ -1292,7 +1694,7 @@ function renderCustomFontsList() {
         await invoke("delete_custom_font", { fileName: f.file_name });
         loadedCustomFontNames.delete(f.name);
         if (editorFontFamily === cssVal) {
-          editorFontFamily = '"Cascadia Code", "Microsoft YaHei UI", monospace';
+          editorFontFamily = DEFAULT_EDITOR_FONT;
           applyFontSettings();
         }
         await refreshCustomFonts();
@@ -1358,25 +1760,25 @@ setLineHeight.oninput = () => {
 };
 setWordWrap.onchange = () => {
   wordWrapEnabled = setWordWrap.checked;
-  localStorage.setItem("stxt_word_wrap", String(wordWrapEnabled));
+  saveAllSettings();
   syncWordWrapUI();
 };
 setAutosave.onchange = () => {
   autoSaveEnabled = setAutosave.checked;
-  localStorage.setItem("stxt_autosave", String(autoSaveEnabled));
+  saveAllSettings();
   syncAutoSaveUI();
 };
 setAutosaveDelay.onchange = () => {
   autoSaveDelayMs = Number(setAutosaveDelay.value) || 800;
-  localStorage.setItem("stxt_autosave_delay", String(autoSaveDelayMs));
+  saveAllSettings();
 };
 setDefaultEncoding.onchange = () => {
   defaultNewEncoding = setDefaultEncoding.value;
-  localStorage.setItem("stxt_default_encoding", defaultNewEncoding);
+  saveAllSettings();
 };
 setImageBg.onchange = () => {
   defaultImageBg = setImageBg.value as "checker" | "dark" | "light";
-  localStorage.setItem("stxt_image_bg", defaultImageBg);
+  saveAllSettings();
   const tab = getActiveTab();
   if (tab?.kind === "image" && tab.imageData) {
     tab.imageData.bgMode = defaultImageBg;
@@ -1385,7 +1787,7 @@ setImageBg.onchange = () => {
 };
 setUpdateRoute.onchange = () => {
   updateRouteMode = setUpdateRoute.value;
-  localStorage.setItem("stxt_update_route", updateRouteMode);
+  saveAllSettings();
 };
 for (const sw of setHlSwatches) {
   sw.onclick = () => {
@@ -1407,69 +1809,9 @@ document.getElementById("btn-clear-hl-cache")!.onclick = () => {
   sysActionStatus.textContent = "已清理本地荧光高亮缓存（不影响原文件）";
 };
 
-let pendingDownloadUrl = "";
-let pendingExpectedSize = 0;
-let isUpdating = false;
-
-interface UpdateProgressPayload {
-  downloaded: number;
-  total: number;
-  percent: number;
-  speed_bps: number;
-  source: string;
-  resumed: boolean;
-  state: string;
-}
-
-function renderUpdateProgress(p: UpdateProgressPayload) {
-  updateProgressBox.classList.remove("hidden");
-  const pct = Math.max(0, Math.min(100, p.percent));
-  updateProgressPct.textContent = `${pct.toFixed(1)}%`;
-  updateProgressFill.style.width = `${pct.toFixed(1)}%`;
-
-  const dlStr = formatFileSize(p.downloaded);
-  const totalStr = p.total > 0 ? formatFileSize(p.total) : "计算中";
-  const resumeTag = p.resumed ? " · 已断点续传" : "";
-  updateProgressMeta.textContent = `${dlStr} / ${totalStr}${resumeTag}`;
-  updateProgressSource.textContent = `线路：${p.source || "自动"}`;
-  updateProgressSpeed.textContent =
-    p.state === "downloading" ? `${formatFileSize(p.speed_bps)}/s` : p.state === "paused" ? "已暂停" : "";
-
-  if (p.state === "downloading") {
-    isUpdating = true;
-    btnDoUpdate.classList.add("hidden");
-    btnPauseUpdate.classList.remove("hidden");
-    btnCancelUpdate.classList.remove("hidden");
-    updateStatusEl.textContent = p.resumed
-      ? "正在从断点续传新版本..."
-      : "正在下载新版本安装包...";
-  } else if (p.state === "paused") {
-    isUpdating = false;
-    btnDoUpdate.textContent = "继续下载（断点续传）";
-    btnDoUpdate.classList.remove("hidden");
-    btnPauseUpdate.classList.add("hidden");
-    btnCancelUpdate.classList.remove("hidden");
-    updateStatusEl.textContent = `下载已暂停，已保存 ${dlStr}，下次可从断点继续`;
-  } else if (p.state === "canceled") {
-    isUpdating = false;
-    updateProgressBox.classList.add("hidden");
-    btnDoUpdate.textContent = "开始下载并更新";
-    btnDoUpdate.classList.toggle("hidden", !pendingDownloadUrl);
-    btnPauseUpdate.classList.add("hidden");
-    btnCancelUpdate.classList.add("hidden");
-    updateStatusEl.textContent = "已取消下载并清理临时文件";
-  } else if (p.state === "installing") {
-    isUpdating = false;
-    btnPauseUpdate.classList.add("hidden");
-    btnCancelUpdate.classList.add("hidden");
-    updateStatusEl.textContent = "下载完成，正在校验并重启替换安装...";
-  }
-}
-
-void listen<UpdateProgressPayload>("update-progress", (event) => {
-  renderUpdateProgress(event.payload);
-}).catch(() => {
-  // 非 Tauri 环境忽略
+initUpdaterUi({
+  getRouteMode: () => updateRouteMode,
+  hasDirtyTextTabs,
 });
 
 document.getElementById("btn-settings")!.onclick = async () => {
@@ -1510,119 +1852,21 @@ document.getElementById("btn-win-unassoc")!.onclick = async () => {
   }
 };
 
-document.getElementById("btn-check-update")!.onclick = async () => {
-  updateStatusEl.textContent = "正在检查 GitHub Releases 更新...";
-  updateNotesEl.classList.add("hidden");
-  if (!isUpdating) {
-    btnDoUpdate.classList.add("hidden");
-  }
-  try {
-    const info = await invoke<{
-      has_update: boolean;
-      current_version: string;
-      latest_version: string;
-      download_url: string;
-      file_size: number;
-      release_notes: string;
-    }>("check_update");
-    if (info.has_update) {
-      pendingDownloadUrl = info.download_url;
-      pendingExpectedSize = info.file_size || 0;
-      const sizeText = pendingExpectedSize > 0 ? `，大小 ${formatFileSize(pendingExpectedSize)}` : "";
-      updateStatusEl.textContent = `发现新版本 v${info.latest_version}（当前 v${info.current_version}${sizeText}）`;
-      if (info.release_notes) {
-        updateNotesEl.textContent = info.release_notes;
-        updateNotesEl.classList.remove("hidden");
-      }
-      // 检测本地是否已有上次暂停/中断的断点文件
-      let existing = 0;
-      try {
-        existing = await invoke<number>("get_pending_update_progress", {
-          downloadUrl: pendingDownloadUrl,
-        });
-      } catch {
-        existing = 0;
-      }
-      if (existing > 0 && pendingExpectedSize > 0 && existing < pendingExpectedSize) {
-        const pct = (existing / pendingExpectedSize) * 100;
-        renderUpdateProgress({
-          downloaded: existing,
-          total: pendingExpectedSize,
-          percent: pct,
-          speed_bps: 0,
-          source: "本地断点",
-          resumed: true,
-          state: "paused",
-        });
-      } else {
-        btnDoUpdate.textContent = "开始下载并更新";
-        btnDoUpdate.classList.remove("hidden");
-      }
-    } else {
-      updateStatusEl.textContent = `当前已是最新版本 v${info.current_version}`;
-    }
-  } catch (e) {
-    updateStatusEl.textContent = `检查更新失败: ${e}`;
-  }
-};
-
-btnDoUpdate.onclick = async () => {
-  if (!pendingDownloadUrl || isUpdating) return;
-  isUpdating = true;
-  btnDoUpdate.classList.add("hidden");
-  btnPauseUpdate.classList.remove("hidden");
-  btnCancelUpdate.classList.remove("hidden");
-  updateProgressBox.classList.remove("hidden");
-  updateStatusEl.textContent = "正在连接下载线路（支持断点续传）...";
-  try {
-    await invoke("install_update", {
-      downloadUrl: pendingDownloadUrl,
-      expectedSize: pendingExpectedSize,
-      routeMode: updateRouteMode,
-    });
-  } catch (e) {
-    isUpdating = false;
-    btnDoUpdate.textContent = "重试继续下载（断点续传）";
-    btnDoUpdate.classList.remove("hidden");
-    btnPauseUpdate.classList.add("hidden");
-    btnCancelUpdate.classList.remove("hidden");
-    updateStatusEl.textContent = `更新失败: ${e}`;
-  }
-};
-
-btnPauseUpdate.onclick = async () => {
-  try {
-    await invoke("pause_update");
-  } catch {
-    // ignore
-  }
-};
-
-btnCancelUpdate.onclick = async () => {
-  try {
-    await invoke("cancel_update");
-    renderUpdateProgress({
-      downloaded: 0,
-      total: pendingExpectedSize,
-      percent: 0,
-      speed_bps: 0,
-      source: "",
-      resumed: false,
-      state: "canceled",
-    });
-  } catch {
-    // ignore
-  }
-};
-
 try {
   const appWindow = getCurrentWindow();
   document.getElementById("win-min")!.onclick = () => appWindow.minimize();
   document.getElementById("win-max")!.onclick = () => appWindow.toggleMaximize();
   document.getElementById("win-close")!.onclick = () => {
-    saveSession();
-    appWindow.close();
+    requestWindowClose();
   };
+  void appWindow.onCloseRequested((event) => {
+    if (!allowWindowClose && hasDirtyTextTabs()) {
+      event.preventDefault();
+      requestWindowClose();
+      return;
+    }
+    saveSession();
+  });
 } catch {
   // 纯浏览器预览环境忽略原生窗口控制
 }
@@ -1637,11 +1881,89 @@ function saveSession() {
       activePath: activeTab?.path ?? null,
     })
   );
+  schedulePortableStoreSync();
 }
 
-window.addEventListener("beforeunload", saveSession);
+window.addEventListener("beforeunload", () => {
+  saveSession();
+  flushPortableStoreSync();
+});
+
+window.addEventListener("focus", () => {
+  void checkExternalModification(getActiveTab());
+});
+
+function reloadMemorySettingsFromStorage() {
+  const s = loadSettings();
+  isDark = s.isDark;
+  document.documentElement.setAttribute("data-theme", isDark ? "dark" : "light");
+  syncThemeIcon();
+  themeStyle = s.themeStyle;
+  document.documentElement.setAttribute("data-style", themeStyle);
+  wordWrapEnabled = s.wordWrap;
+  showToc = s.showToc;
+  editorFontSize = s.fontSize;
+  editorFontFamily = s.fontFamily;
+  editorLineHeight = s.lineHeight;
+  restoreSessionEnabled = s.restoreSession;
+  mdDefaultReader = s.mdDefaultReader;
+  autoSaveEnabled = s.autoSave;
+  autoSaveDelayMs = s.autoSaveDelayMs;
+  defaultNewEncoding = s.defaultEncoding;
+  defaultImageBg = s.defaultImageBg;
+  updateRouteMode = s.updateRouteMode;
+  activeHighlightColor = s.highlightColor;
+  applyHighlightColorUI(activeHighlightColor);
+  applyFontSettings();
+  syncWordWrapUI();
+  syncAutoSaveUI();
+  syncTocVisibility();
+  editorView.dispatch({
+    effects: themeCompartment.reconfigure(isDark ? oneDark : []),
+  });
+}
+
+function restoreCrashDraft(draft: DraftEntry) {
+  const fileType: FileTypeId = isFileTypeId(draft.file_type)
+    ? draft.file_type
+    : detectFileTypeFromName(draft.path || draft.title);
+  if (draft.path) {
+    const key = normalizePathKey(draft.path);
+    const existing = tabs.find((t) => t.kind === "text" && t.path !== null && normalizePathKey(t.path) === key);
+    if (existing) {
+      existing.draftId = draft.id;
+      existing.encoding = draft.encoding || existing.encoding;
+      existing.eol = resolveEol(draft.eol);
+      existing.fileType = fileType;
+      existing.dirty = true;
+      existing.state = createEditorState(draft.content, existing.path, fileType);
+      if (activeTabId === existing.id) {
+        editorView.setState(existing.state);
+        updateStatusBar();
+      }
+      renderTabs();
+      return;
+    }
+  }
+  createNewTab(
+    draft.title || undefined,
+    draft.path,
+    draft.content,
+    draft.encoding || defaultNewEncoding,
+    fileType,
+    fileType === "md" ? "md-split" : "edit",
+    resolveEol(draft.eol),
+    { draftId: draft.id, dirty: true }
+  );
+}
 
 async function initStartup() {
+  // 0. 从后端便携存储（data/stxt-store.json 或 %APPDATA%）恢复配置、会话与高亮
+  const hydrated = await hydrateFromPortableStore();
+  if (hydrated) {
+    reloadMemorySettingsFromStorage();
+  }
+
   renderRecentMenu();
   void refreshCustomFonts();
   try {
@@ -1651,6 +1973,7 @@ async function initStartup() {
           await openFileByPath(p);
         } catch (e) {
           console.error("单实例打开文件失败:", p, e);
+          showToast(`打开文件失败：${formatError(e)}`, "error");
         }
       }
       saveSession();
@@ -1668,6 +1991,7 @@ async function initStartup() {
             await openFileByPath(p);
           } catch (e) {
             console.error("拖放打开文件失败:", p, e);
+            showToast(`拖放打开失败：${formatError(e)}`, "error");
           }
         }
         saveSession();
@@ -1687,7 +2011,9 @@ async function initStartup() {
         restoredActivePath = session.activePath ?? null;
         for (const p of session.files ?? []) {
           try {
-            const isLazy = p !== restoredActivePath;
+            const isLazy =
+              restoredActivePath !== null &&
+              normalizePathKey(p) !== normalizePathKey(restoredActivePath);
             await openFileByPath(p, isLazy);
           } catch (e) {
             console.warn("恢复上次文件失败（可能已被移动或删除）:", p, e);
@@ -1709,15 +2035,26 @@ async function initStartup() {
         await openFileByPath(p);
       } catch (e) {
         console.error("打开启动文件失败:", p, e);
+        showToast(`打开启动文件失败：${formatError(e)}`, "error");
       }
     }
   } catch (e) {
     console.error("获取启动参数失败:", e);
   }
 
-  // 若无新 CLI 文件，则恢复上次激活的标签页
-  if (!hasCliFiles && restoredActivePath) {
-    const target = tabs.find((t) => t.path === restoredActivePath);
+  // 3. 恢复上次异常退出遗留的未保存草稿
+  const crashDrafts = await loadCrashDrafts();
+  if (crashDrafts.length > 0) {
+    for (const draft of crashDrafts) {
+      restoreCrashDraft(draft);
+    }
+    showToast(`已从上次异常退出中恢复 ${crashDrafts.length} 份未保存草稿`, "warn", 5000);
+  }
+
+  // 若无新 CLI 文件且无崩溃草稿，则恢复上次激活的标签页
+  if (!hasCliFiles && crashDrafts.length === 0 && restoredActivePath) {
+    const targetKey = normalizePathKey(restoredActivePath);
+    const target = tabs.find((t) => t.path !== null && normalizePathKey(t.path) === targetKey);
     if (target) switchTab(target.id);
   }
 
@@ -1807,7 +2144,6 @@ function syncWordWrapUI() {
 }
 syncWordWrapUI();
 
-let autoSaveEnabled = localStorage.getItem("stxt_autosave") === "true";
 const btnAutoSave = document.getElementById("btn-auto-save")!;
 function syncAutoSaveUI() {
   btnAutoSave.classList.toggle("active", autoSaveEnabled);
@@ -1819,7 +2155,7 @@ function syncAutoSaveUI() {
 syncAutoSaveUI();
 function toggleAutoSave() {
   autoSaveEnabled = !autoSaveEnabled;
-  localStorage.setItem("stxt_autosave", String(autoSaveEnabled));
+  saveAllSettings();
   syncAutoSaveUI();
 }
 btnAutoSave.onclick = toggleAutoSave;
@@ -1881,21 +2217,22 @@ for (const btn of Array.from(document.querySelectorAll<HTMLButtonElement>("#new-
   };
 }
 bindMenuAction("menu-file-open", () => openFileDialog());
-bindMenuAction("menu-file-save", () => saveCurrentTab(false));
-bindMenuAction("menu-file-save-as", () => saveCurrentTab(true));
-bindMenuAction("menu-file-save-all", () => saveAllTabs());
+bindMenuAction("menu-file-save", async () => {
+  await saveCurrentTab(false);
+});
+bindMenuAction("menu-file-save-as", async () => {
+  await saveCurrentTab(true);
+});
+bindMenuAction("menu-file-save-all", async () => {
+  await saveAllTabs();
+});
 bindMenuAction("menu-file-autosave", () => toggleAutoSave());
 bindMenuAction("menu-file-close", () => {
   if (activeTabId !== null) closeTab(activeTabId);
 });
 bindMenuAction("menu-file-close-others", () => closeOtherTabs());
 bindMenuAction("menu-file-exit", () => {
-  saveSession();
-  try {
-    getCurrentWindow().close();
-  } catch {
-    window.close();
-  }
+  requestWindowClose();
 });
 
 // 2) 编辑(E) 菜单项
@@ -2083,6 +2420,9 @@ statusFileType.onclick = (e) => {
   closeNewTabTypeMenu();
   hlPaletteMenu.classList.add("hidden");
   encodingMenu.classList.add("hidden");
+  for (const item of Array.from(filetypeMenu.querySelectorAll<HTMLButtonElement>("[data-switch-filetype]"))) {
+    item.classList.toggle("selected-type", item.dataset.switchFiletype === tab.fileType);
+  }
   filetypeMenu.classList.toggle("hidden");
 };
 
@@ -2096,6 +2436,17 @@ for (const btn of Array.from(filetypeMenu.querySelectorAll<HTMLButtonElement>("[
     }
   };
 }
+
+// 状态栏换行符切换（CRLF / LF）
+statusEol.onclick = (e) => {
+  e.stopPropagation();
+  const tab = getActiveTab();
+  if (!tab || tab.kind !== "text") return;
+  tab.eol = tab.eol === "CRLF" ? "LF" : "CRLF";
+  tab.dirty = true;
+  renderTabs();
+  updateStatusBar();
+};
 
 // 状态栏编码切换菜单（重读 / 转换保存编码）
 const encodingMenu = document.getElementById("encoding-menu")!;
@@ -2121,21 +2472,16 @@ for (const btn of Array.from(encodingMenu.querySelectorAll<HTMLButtonElement>("[
     const enc = btn.dataset.encReopen!;
     const tab = getActiveTab();
     if (!tab || tab.kind !== "text" || !tab.path) return;
-    try {
-      const res = await invoke<FileReadResult>("read_text_file_with_encoding", {
-        path: tab.path,
-        encoding: enc,
-      });
-      tab.encoding = res.encoding;
-      tab.dirty = false;
-      tab.state = createEditorState(res.content, tab.path, tab.fileType);
-      editorView.setState(tab.state);
-      renderTabs();
-      updateStatusBar();
-      if (tab.viewMode !== "edit") updatePreview();
-    } catch (err) {
-      console.error("按指定编码重读失败:", err);
+    if (tab.dirty) {
+      openConfirmModal(
+        { kind: "reopen", tabId: tab.id, encoding: enc },
+        `“${tab.title}”有未保存的更改，按 ${enc} 重新读取前是否先保存？`,
+        "保存后重读",
+        "放弃更改并重读"
+      );
+      return;
     }
+    await performReopenWithEncoding(tab.id, enc);
   };
 }
 
@@ -2153,51 +2499,69 @@ for (const btn of Array.from(encodingMenu.querySelectorAll<HTMLButtonElement>("[
   };
 }
 
-// 浏览器端拖放打开文件/图片（兼容纯 Web 预览与浏览器拖入）
+// 浏览器端拖放打开文件/图片（仅在非 Tauri 纯 Web 预览环境启用，避免与原生 onDragDropEvent 冲突）
 const dropOverlay = document.getElementById("drop-overlay")!;
 let dragCounter = 0;
 
-window.addEventListener("dragenter", (e) => {
-  if (e.dataTransfer?.types.includes("Files")) {
-    e.preventDefault();
-    dragCounter++;
-    dropOverlay.classList.remove("hidden");
-  }
-});
-window.addEventListener("dragover", (e) => {
-  if (e.dataTransfer?.types.includes("Files")) {
-    e.preventDefault();
-  }
-});
-window.addEventListener("dragleave", () => {
-  if (dragCounter > 0) dragCounter--;
-  if (dragCounter === 0) dropOverlay.classList.add("hidden");
-});
-window.addEventListener("drop", async (e) => {
-  dragCounter = 0;
-  dropOverlay.classList.add("hidden");
-  const files = e.dataTransfer?.files;
-  if (!files || files.length === 0) return;
-  e.preventDefault();
-  for (const file of Array.from(files)) {
-    if (isImageFile(file.name)) {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ""));
-        reader.onerror = () => reject(reader.error);
-        reader.readAsDataURL(file);
-      });
-      createImageTab(file.name, null, {
-        dataUrl,
-        sizeBytes: file.size,
-        mime: file.type || "image/png",
-      });
-    } else {
-      const text = await file.text();
-      createNewTab(file.name, null, text, "UTF-8", detectFileTypeFromName(file.name));
+if (!isTauriRuntime()) {
+  window.addEventListener("dragenter", (e) => {
+    if (e.dataTransfer?.types.includes("Files")) {
+      e.preventDefault();
+      dragCounter++;
+      dropOverlay.classList.remove("hidden");
     }
-  }
-});
+  });
+  window.addEventListener("dragover", (e) => {
+    if (e.dataTransfer?.types.includes("Files")) {
+      e.preventDefault();
+    }
+  });
+  window.addEventListener("dragleave", () => {
+    if (dragCounter > 0) dragCounter--;
+    if (dragCounter === 0) dropOverlay.classList.add("hidden");
+  });
+  window.addEventListener("drop", async (e) => {
+    dragCounter = 0;
+    dropOverlay.classList.add("hidden");
+    const files = e.dataTransfer?.files;
+    if (!files || files.length === 0) return;
+    e.preventDefault();
+    for (const file of Array.from(files)) {
+      if (isImageFile(file.name)) {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ""));
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(file);
+        });
+        createImageTab(file.name, null, {
+          dataUrl,
+          sizeBytes: file.size,
+          mime: file.type || "image/png",
+        });
+      } else {
+        const text = await file.text();
+        createNewTab(file.name, null, text, "UTF-8", detectFileTypeFromName(file.name));
+      }
+    }
+  });
+}
+
+function isAnyModalOpen(): boolean {
+  return (
+    imageLightbox.isOpen() ||
+    !settingsModal.classList.contains("hidden") ||
+    !gotoModal.classList.contains("hidden") ||
+    !confirmCloseModal.classList.contains("hidden")
+  );
+}
+
+function isFormElementFocused(): boolean {
+  const el = document.activeElement;
+  if (!el) return false;
+  const tag = el.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+}
 
 // 扩展菜单与看图模式快捷键
 window.addEventListener("keydown", (e) => {
@@ -2218,9 +2582,15 @@ window.addEventListener("keydown", (e) => {
     return;
   }
 
-  // 看图模式专属快捷键
+  // 看图模式专属快捷键（弹窗打开或表单控件聚焦时不拦截）
   const activeTab = getActiveTab();
-  if (activeTab?.kind === "image" && !e.ctrlKey && !e.altKey) {
+  if (
+    activeTab?.kind === "image" &&
+    !e.ctrlKey &&
+    !e.altKey &&
+    !isAnyModalOpen() &&
+    !isFormElementFocused()
+  ) {
     if (e.key === "ArrowLeft") {
       e.preventDefault();
       void navigateSiblingImage(-1);
@@ -2282,18 +2652,36 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
-let autoSaveTimer: number | null = null;
-function scheduleAutoSave() {
+const autoSaveTimers = new Map<number, number>();
+
+function clearTabTimers(tabId: number) {
+  cancelDraftTimer(tabId);
+  const autoTimer = autoSaveTimers.get(tabId);
+  if (autoTimer !== undefined) {
+    window.clearTimeout(autoTimer);
+    autoSaveTimers.delete(tabId);
+  }
+  const hlTimer = highlightSaveTimers.get(tabId);
+  if (hlTimer !== undefined) {
+    window.clearTimeout(hlTimer);
+    highlightSaveTimers.delete(tabId);
+  }
+}
+
+function scheduleAutoSave(tabId: number) {
   if (!autoSaveEnabled) return;
-  const tab = getActiveTab();
+  const tab = tabs.find((t) => t.id === tabId);
   if (!tab || tab.kind !== "text" || !tab.path) return;
-  if (autoSaveTimer) window.clearTimeout(autoSaveTimer);
-  autoSaveTimer = window.setTimeout(() => {
-    const current = getActiveTab();
-    if (autoSaveEnabled && current?.kind === "text" && current.path && current.dirty) {
-      saveCurrentTab(false);
+  const prev = autoSaveTimers.get(tabId);
+  if (prev !== undefined) window.clearTimeout(prev);
+  const timer = window.setTimeout(() => {
+    autoSaveTimers.delete(tabId);
+    const target = tabs.find((t) => t.id === tabId);
+    if (autoSaveEnabled && target?.kind === "text" && target.path && target.dirty) {
+      void saveTabById(tabId, false);
     }
   }, autoSaveDelayMs);
+  autoSaveTimers.set(tabId, timer);
 }
 
 initStartup();

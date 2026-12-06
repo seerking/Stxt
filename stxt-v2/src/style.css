@@ -2006,6 +2006,90 @@ input:focus-visible {
   flex-shrink: 0;
 }
 
+/* Markdown 代码块语法高亮与语言角标 */
+.preview-pane pre[data-lang] {
+  position: relative;
+  padding-top: 28px;
+}
+
+.preview-pane pre[data-lang]::before {
+  content: attr(data-lang);
+  position: absolute;
+  top: 6px;
+  right: 10px;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  opacity: 0.85;
+  pointer-events: none;
+}
+
+.md-tok-keyword { color: #9333ea; font-weight: 600; }
+.md-tok-string  { color: #059669; }
+.md-tok-comment { color: #64748b; font-style: italic; }
+.md-tok-number  { color: #d97706; }
+.md-tok-key     { color: #2563eb; }
+.md-tok-tag     { color: #dc2626; }
+.md-tok-attr    { color: #0284c7; }
+
+[data-theme="dark"] .md-tok-keyword { color: #c084fc; }
+[data-theme="dark"] .md-tok-string  { color: #34d399; }
+[data-theme="dark"] .md-tok-comment { color: #94a3b8; }
+[data-theme="dark"] .md-tok-number  { color: #fbbf24; }
+[data-theme="dark"] .md-tok-key     { color: #60a5fa; }
+[data-theme="dark"] .md-tok-tag     { color: #f87171; }
+[data-theme="dark"] .md-tok-attr    { color: #38bdf8; }
+
+.toast-container {
+  position: fixed;
+  right: 16px;
+  bottom: 38px;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+  max-width: min(420px, calc(100vw - 32px));
+}
+
+.toast-item {
+  pointer-events: auto;
+  padding: 9px 14px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  font-size: 12.5px;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  word-break: break-word;
+}
+
+.toast-item.toast-error {
+  border-color: #ef4444;
+  border-left: 3px solid #ef4444;
+}
+
+.toast-item.toast-warn {
+  border-color: #f59e0b;
+  border-left: 3px solid #f59e0b;
+}
+
+.toast-item.toast-success {
+  border-color: #10b981;
+  border-left: 3px solid #10b981;
+}
+
+.toast-item.toast-leaving {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
 .hidden {
   display: none !important;
 }

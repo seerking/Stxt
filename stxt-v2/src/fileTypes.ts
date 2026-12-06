@@ -150,3 +150,66 @@ export function buildSaveFilters(activeId: FileTypeId): Array<{ name: string; ex
     { name: "所有文件", extensions: ["*"] },
   ];
 }
+
+export function renderFileTypeMenus(): void {
+  const newTabSubmenu = document.getElementById("new-tab-submenu");
+  if (newTabSubmenu) {
+    newTabSubmenu.innerHTML = "";
+    for (const def of FILE_TYPES) {
+      const btn = document.createElement("button");
+      btn.className = "dropdown-item";
+      btn.dataset.newFiletype = def.id;
+      btn.type = "button";
+      const label = document.createElement("span");
+      label.textContent = def.label;
+      const kbd = document.createElement("kbd");
+      kbd.textContent = `.${def.ext}`;
+      btn.append(label, kbd);
+      newTabSubmenu.appendChild(btn);
+    }
+  }
+
+  const filetypeMenu = document.getElementById("filetype-menu");
+  if (filetypeMenu) {
+    filetypeMenu.innerHTML = '<div class="hl-palette-title">切换文件类型</div>';
+    for (const def of FILE_TYPES) {
+      const btn = document.createElement("button");
+      btn.className = "dropdown-item";
+      btn.dataset.switchFiletype = def.id;
+      btn.type = "button";
+      const main = document.createElement("span");
+      main.className = "filetype-item-main";
+      const badge = document.createElement("span");
+      badge.className = "filetype-ext-badge";
+      badge.textContent = `.${def.ext}`;
+      const label = document.createElement("span");
+      label.textContent = def.label;
+      main.append(badge, label);
+      btn.appendChild(main);
+      filetypeMenu.appendChild(btn);
+    }
+  }
+
+  const newTabTypeMenu = document.getElementById("new-tab-type-menu");
+  if (newTabTypeMenu) {
+    newTabTypeMenu.innerHTML = '<div class="hl-palette-title">新建文件类型</div>';
+    FILE_TYPES.forEach((def, idx) => {
+      const btn = document.createElement("button");
+      btn.className = "dropdown-item";
+      btn.dataset.pickFiletype = def.id;
+      btn.type = "button";
+      const main = document.createElement("span");
+      main.className = "filetype-item-main";
+      const badge = document.createElement("span");
+      badge.className = "filetype-ext-badge";
+      badge.textContent = `.${def.ext}`;
+      const label = document.createElement("span");
+      label.textContent = def.label;
+      main.append(badge, label);
+      const kbd = document.createElement("kbd");
+      kbd.textContent = String(idx + 1);
+      btn.append(main, kbd);
+      newTabTypeMenu.appendChild(btn);
+    });
+  }
+}

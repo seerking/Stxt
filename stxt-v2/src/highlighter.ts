@@ -238,15 +238,43 @@ function readStore(): HighlightStore {
   }
 }
 
+export function hasHighlights(state: EditorState): boolean {
+  const deco = state.field(highlightField, false);
+  if (!deco) return false;
+  return deco.iter().value !== null;
+}
+
 export function saveHighlightsForPath(path: string | null, state: EditorState): void {
   if (!path) return;
   try {
     const store = readStore();
     const ranges = exportHighlights(state);
     if (ranges.length === 0) {
+      if (!(path in store)) return;
       delete store[path];
     } else {
       store[path] = { len: state.doc.length, ranges };
+    }
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function migrateHighlightsPath(
+  oldPath: string | null,
+  newPath: string,
+  state: EditorState
+): void {
+  if (!newPath || oldPath === newPath) return;
+  try {
+    const store = readStore();
+    const ranges = exportHighlights(state);
+    if (oldPath && oldPath in store) {
+      delete store[oldPath];
+    }
+    if (ranges.length > 0) {
+      store[newPath] = { len: state.doc.length, ranges };
     }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
   } catch {
@@ -259,6 +287,10 @@ export function loadSavedHighlights(path: string | null, docLength: number): Hig
   const store = readStore();
   const entry = store[path];
   if (!entry || !Array.isArray(entry.ranges)) return [];
+  // 若文件长度已变化（如外部编辑导致），避免将错位偏移强行套用到新文本
+  if (typeof entry.len === "number" && entry.len !== docLength) {
+    return [];
+  }
   return entry.ranges.filter(
     (r) =>
       typeof r.from === "number" &&

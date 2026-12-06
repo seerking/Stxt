@@ -29,7 +29,17 @@ jobs:
 
       - name: Install frontend dependencies
         working-directory: stxt-v2
-        run: npm install
+        run: npm ci
+
+      - name: Run frontend unit tests
+        working-directory: stxt-v2
+        run: npm test
+
+      - name: Run Rust clippy and unit tests
+        working-directory: stxt-v2/src-tauri
+        run: |
+          cargo clippy --lib -- -D warnings
+          cargo test --lib
 
       - name: Build Tauri app
         working-directory: stxt-v2
