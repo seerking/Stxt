@@ -3,15 +3,15 @@
       默认风格采用 CPUI / shadcn / Tailwind Zinc 现代极简设计令牌
    ========================================================================== */
 
-/* 共享几何、圆角与动效令牌（对齐 CPUI Theme::sizes） */
+/* 共享几何、圆角与动效令牌（对齐 SnapTrans 设计规范） */
 :root {
-  --radius-sm: 4px;
-  --radius: 6px;
-  --radius-lg: 10px;
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-lg: 12px;
   --row-height: 28px;
   --control-height: 30px;
   --motion: 0.12s;
-  --font-ui: "Inter", "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+  --font-ui: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
 
   /* 荧光高亮色（亮色模式） */
   --hl-cyan: #7ef9ff;
@@ -19,7 +19,7 @@
   --hl-green: #b2f78f;
   --hl-pink: #ffc0df;
   --hl-orange: #ffd08a;
-  --hl-text: #18181b;
+  --hl-text: #1e293b;
 }
 
 :root[data-theme="dark"] {
@@ -29,91 +29,91 @@
   --hl-green: rgba(74, 222, 128, 0.3);
   --hl-pink: rgba(244, 114, 182, 0.32);
   --hl-orange: rgba(251, 146, 60, 0.34);
-  --hl-text: #f4f4f5;
+  --hl-text: #f1f5f9;
 }
 
-/* 默认：极简 CPUI 风（Tailwind Zinc - Light） */
+/* 默认：SnapTrans 统一风（Tailwind Slate + Sky - Light） */
 :root,
 :root[data-style="cpui"] {
   --bg: #ffffff;
   --surface: #ffffff;
   --editor-bg: #ffffff;
-  --editor-gutter-bg: #fafafa;
-  --tabbar-bg: #f4f4f5;
+  --editor-gutter-bg: #f8fafc;
+  --tabbar-bg: #f8fafc;
   --toolbar-bg: #ffffff;
-  --panel: #f4f4f5;
+  --panel: #f8fafc;
   --panel-solid: #ffffff;
-  --panel-alt: #f4f4f5;
-  --muted-bg: #f4f4f5;
-  --secondary: #e9e9eb;
+  --panel-alt: #f1f5f9;
+  --muted-bg: #f1f5f9;
+  --secondary: #e2e8f0;
   --tab-active: #ffffff;
-  --tab-hover: rgba(24, 24, 27, 0.05);
-  --border: #e4e4e7;
-  --border-strong: #c4c4cc;
-  --toolbar-border: #e4e4e7;
-  --text: #18181b;
-  --muted: #71717a;
-  --accent: #2563eb;
-  --accent-hover: #1d4ed8;
-  --accent-active: #1e40af;
+  --tab-hover: rgba(15, 23, 42, 0.05);
+  --border: rgba(226, 232, 240, 0.9);
+  --border-strong: #cbd5e1;
+  --toolbar-border: rgba(226, 232, 240, 0.7);
+  --text: #1e293b;
+  --muted: #64748b;
+  --accent: #0284c7;
+  --accent-hover: #0369a1;
+  --accent-active: #075985;
   --accent-text: #ffffff;
-  --accent-soft: rgba(37, 99, 235, 0.1);
-  --ring: rgba(37, 99, 235, 0.28);
-  --btn-hover-bg: #f4f4f5;
+  --accent-soft: rgba(2, 132, 199, 0.1);
+  --ring: rgba(2, 132, 199, 0.28);
+  --btn-hover-bg: #f1f5f9;
   --btn-hover-border: transparent;
-  --btn-active-bg: rgba(37, 99, 235, 0.11);
-  --btn-active-border: rgba(37, 99, 235, 0.28);
+  --btn-active-bg: rgba(2, 132, 199, 0.11);
+  --btn-active-border: rgba(2, 132, 199, 0.28);
   --danger: #dc2626;
   --danger-soft: rgba(220, 38, 38, 0.09);
-  --scrim: rgba(0, 0, 0, 0.32);
-  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.04);
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.07), 0 1px 2px rgba(0, 0, 0, 0.04);
-  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.08), 0 2px 6px rgba(0, 0, 0, 0.04);
-  --shadow-modal: 0 18px 44px rgba(0, 0, 0, 0.14), 0 2px 8px rgba(0, 0, 0, 0.06);
-  --scrollbar-thumb: rgba(24, 24, 27, 0.16);
-  --scrollbar-thumb-hover: rgba(24, 24, 27, 0.28);
+  --scrim: rgba(15, 23, 42, 0.32);
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.07), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.04);
+  --shadow-modal: 0 25px 50px -12px rgba(15, 23, 42, 0.25);
+  --scrollbar-thumb: rgba(148, 163, 184, 0.35);
+  --scrollbar-thumb-hover: rgba(148, 163, 184, 0.6);
 }
 
-/* 默认：极简 CPUI 风（Tailwind Zinc - Dark） */
+/* 默认：SnapTrans 统一风（Tailwind Slate + Sky - Dark） */
 :root[data-theme="dark"],
 :root[data-style="cpui"][data-theme="dark"] {
-  --bg: #18181b;
-  --surface: #1f1f23;
-  --editor-bg: #18181b;
-  --editor-gutter-bg: #1b1b1f;
-  --tabbar-bg: #121215;
-  --toolbar-bg: #1f1f23;
-  --panel: #27272a;
-  --panel-solid: #1f1f23;
-  --panel-alt: #27272a;
-  --muted-bg: #27272a;
-  --secondary: #333337;
-  --tab-active: #27272a;
-  --tab-hover: rgba(244, 244, 245, 0.06);
-  --border: #2e2e33;
-  --border-strong: #46464e;
-  --toolbar-border: #2e2e33;
-  --text: #f4f4f5;
-  --muted: #a1a1aa;
-  --accent: #3b82f6;
-  --accent-hover: #5b95f7;
-  --accent-active: #2563eb;
-  --accent-text: #ffffff;
-  --accent-soft: rgba(59, 130, 246, 0.16);
-  --ring: rgba(59, 130, 246, 0.4);
-  --btn-hover-bg: #27272a;
+  --bg: #0f172a;
+  --surface: #1e293b;
+  --editor-bg: #0f172a;
+  --editor-gutter-bg: #1e293b;
+  --tabbar-bg: #0f172a;
+  --toolbar-bg: #0f172a;
+  --panel: #1e293b;
+  --panel-solid: #1e293b;
+  --panel-alt: #334155;
+  --muted-bg: #1e293b;
+  --secondary: #334155;
+  --tab-active: #1e293b;
+  --tab-hover: rgba(241, 245, 249, 0.06);
+  --border: rgba(51, 65, 85, 0.8);
+  --border-strong: #475569;
+  --toolbar-border: #1e293b;
+  --text: #f1f5f9;
+  --muted: #94a3b8;
+  --accent: #38bdf8;
+  --accent-hover: #7dd3fc;
+  --accent-active: #0ea5e9;
+  --accent-text: #0f172a;
+  --accent-soft: rgba(56, 189, 248, 0.16);
+  --ring: rgba(56, 189, 248, 0.35);
+  --btn-hover-bg: #1e293b;
   --btn-hover-border: transparent;
-  --btn-active-bg: rgba(59, 130, 246, 0.18);
-  --btn-active-border: rgba(59, 130, 246, 0.38);
+  --btn-active-bg: rgba(56, 189, 248, 0.18);
+  --btn-active-border: rgba(56, 189, 248, 0.38);
   --danger: #ef4444;
   --danger-soft: rgba(239, 68, 68, 0.14);
-  --scrim: rgba(0, 0, 0, 0.6);
+  --scrim: rgba(2, 6, 23, 0.6);
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
   --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
   --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.45), 0 2px 8px rgba(0, 0, 0, 0.3);
-  --shadow-modal: 0 22px 54px rgba(0, 0, 0, 0.6), 0 4px 12px rgba(0, 0, 0, 0.35);
-  --scrollbar-thumb: rgba(244, 244, 245, 0.16);
-  --scrollbar-thumb-hover: rgba(244, 244, 245, 0.28);
+  --shadow-modal: 0 25px 50px -12px rgba(0, 0, 0, 0.6);
+  --scrollbar-thumb: rgba(148, 163, 184, 0.35);
+  --scrollbar-thumb-hover: rgba(148, 163, 184, 0.6);
 }
 
 /* 云母现代风 (Fluent - Light / Dark) */
