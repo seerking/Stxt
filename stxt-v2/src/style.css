@@ -381,10 +381,10 @@ body,
   flex-direction: column;
 }
 
-/* 细线极简滚动条 */
+/* 细线极简滚动条（对齐 SnapTrans 6px） */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -393,11 +393,19 @@ body,
 
 ::-webkit-scrollbar-thumb {
   background: var(--scrollbar-thumb);
-  border-radius: 999px;
+  border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
   background: var(--scrollbar-thumb-hover);
+}
+
+/* 统一线性图标描边（对齐 Lucide 1.75px） */
+.toolbar svg,
+.tabbar svg,
+.modal-card svg,
+.toast-item svg {
+  stroke-width: 1.75;
 }
 
 button:focus-visible,
@@ -1218,7 +1226,7 @@ input:focus-visible {
   width: 420px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: 16px;
   box-shadow: var(--shadow-modal);
   overflow: hidden;
 }
