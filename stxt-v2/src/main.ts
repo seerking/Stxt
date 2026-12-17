@@ -84,6 +84,7 @@ interface FileReadResult {
   eol?: EolMode;
   mtime_ms?: number;
   size_bytes?: number;
+  detected_image_mime?: string;
 }
 
 interface ImageMediaResult {
@@ -998,6 +999,10 @@ async function openRemoteFile(
   }
   try {
     const res = await sftpApi.readTextFile(sessionId, remotePath);
+    if (res.detected_image_mime) {
+      createImageTab(name, virtualPath, undefined, true, remote);
+      return;
+    }
     createNewTab(
       name,
       virtualPath,
@@ -1301,6 +1306,15 @@ async function openFileByPath(p: string, lazyIfImage = false) {
     return;
   }
   const res = await invoke<FileReadResult>("read_text_file", { path: p });
+  if (res.detected_image_mime) {
+    if (lazyIfImage) {
+      createImageTab(name, p, undefined, false);
+    } else {
+      createImageTab(name, p, undefined, true);
+      recordRecentFile(p);
+    }
+    return;
+  }
   createNewTab(name, p, res.content, res.encoding, undefined, undefined, resolveEol(res.eol), {
     mtimeMs: res.mtime_ms,
     sizeBytes: res.size_bytes,
@@ -1317,7 +1331,7 @@ async function openFileDialog() {
           name: "文本 / Markdown / 图片",
           extensions: [
             "txt", "md", "markdown", "json", "js", "ts", "html", "css", "xml", "yml", "yaml", "ini", "log",
-            "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "ico", "avif",
+            "png", "apng", "jpg", "jpeg", "jfif", "jpe", "gif", "webp", "bmp", "dib", "svg", "ico", "cur", "avif",
           ],
         },
         { name: "所有文件", extensions: ["*"] },
@@ -2903,7 +2917,7 @@ if (!isTauriRuntime()) {
     if (!files || files.length === 0) return;
     e.preventDefault();
     for (const file of Array.from(files)) {
-      if (isImageFile(file.name)) {
+      if (isImageFile(file.name) || file.type.startsWith("image/")) {
         const dataUrl = await new Promise<string>((resolve, reject) => {
           const reader = new FileReader();
           reader.onload = () => resolve(String(reader.result || ""));

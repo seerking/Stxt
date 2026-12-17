@@ -68,6 +68,9 @@ describe("settings & imageViewer helpers", () => {
 
   it("detects supported image extensions and formats sizes", () => {
     expect(isImageFile("C:\\pics\\photo.WEBP")).toBe(true);
+    expect(isImageFile("C:\\pics\\photo.jfif")).toBe(true);
+    expect(isImageFile("/tmp/anim.APNG ")).toBe(true);
+    expect(isImageFile("/tmp/folder.png/readme")).toBe(false);
     expect(isImageFile("notes.md")).toBe(false);
     expect(formatFileSize(0)).toBe("0 B");
     expect(formatFileSize(512)).toBe("512 B");

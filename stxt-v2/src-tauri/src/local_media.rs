@@ -1,4 +1,4 @@
-use crate::fs_ops::{font_mime_for_ext, image_mime_for_path, resolve_custom_fonts_dir};
+use crate::fs_ops::{detect_image_mime_for_path, font_mime_for_ext, resolve_custom_fonts_dir};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -142,20 +142,22 @@ pub async fn resolve_image_media(
     path: String,
 ) -> Result<ImageMediaResult, String> {
     let p = PathBuf::from(&path);
-    let mime = image_mime_for_path(&p).ok_or_else(|| "不支持的图片格式".to_string())?;
     let p_check = p.clone();
-    let (size_bytes, vtag) = tauri::async_runtime::spawn_blocking(move || -> Result<(u64, u64), String> {
-        let meta = fs::metadata(&p_check).map_err(|e| format!("读取图片信息失败: {e}"))?;
-        if !meta.is_file() {
-            return Err("目标不是有效图片文件".to_string());
-        }
-        if meta.len() > MAX_IMAGE_BYTES {
-            return Err("图片超过 50MB 限制".to_string());
-        }
-        Ok((meta.len(), mtime_tag(&meta)))
-    })
-    .await
-    .map_err(|e| format!("检查图片任务异常: {e}"))??;
+    let (size_bytes, vtag, mime) =
+        tauri::async_runtime::spawn_blocking(move || -> Result<(u64, u64, &'static str), String> {
+            let meta = fs::metadata(&p_check).map_err(|e| format!("读取图片信息失败: {e}"))?;
+            if !meta.is_file() {
+                return Err("目标不是有效图片文件".to_string());
+            }
+            if meta.len() > MAX_IMAGE_BYTES {
+                return Err("图片超过 50MB 限制".to_string());
+            }
+            let mime = detect_image_mime_for_path(&p_check)
+                .ok_or_else(|| "不支持的图片格式".to_string())?;
+            Ok((meta.len(), mtime_tag(&meta), mime))
+        })
+        .await
+        .map_err(|e| format!("检查图片任务异常: {e}"))??;
 
     let id = state.register("img", p, mime, MAX_IMAGE_BYTES);
     let url = state.build_url(&id, vtag);

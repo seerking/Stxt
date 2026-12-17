@@ -2,7 +2,7 @@ use chardetng::EncodingDetector;
 use encoding_rs::{Encoding, GB18030, GBK, UTF_16BE, UTF_16LE, UTF_8};
 use serde::Serialize;
 use std::fs::{self, File};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::Manager;
@@ -26,6 +26,8 @@ pub struct FileReadResult {
     pub eol: String,
     pub mtime_ms: u64,
     pub size_bytes: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detected_image_mime: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -282,6 +284,21 @@ pub async fn read_text_file(path: String) -> Result<FileReadResult, String> {
         }
         let fm = file_meta_from_metadata(&meta);
         let bytes = fs::read(&path).map_err(|e| format!("读取文件失败: {e}"))?;
+        if let Some(mime) = detect_image_mime_from_bytes(&bytes) {
+            return Ok(FileReadResult {
+                content: String::new(),
+                encoding: "IMG".to_string(),
+                eol: default_eol().to_string(),
+                mtime_ms: fm.mtime_ms,
+                size_bytes: fm.size_bytes,
+                detected_image_mime: Some(mime.to_string()),
+            });
+        }
+        if let Some(fmt) = detect_unsupported_image_format(&bytes) {
+            return Err(format!(
+                "检测到 {fmt} 图片格式，当前版本暂不支持直接预览，请使用系统图片查看器打开"
+            ));
+        }
         let (content, encoding) = decode_bytes_auto(&bytes);
         let eol = detect_eol(&content).to_string();
         Ok(FileReadResult {
@@ -290,6 +307,7 @@ pub async fn read_text_file(path: String) -> Result<FileReadResult, String> {
             eol,
             mtime_ms: fm.mtime_ms,
             size_bytes: fm.size_bytes,
+            detected_image_mime: None,
         })
     })
     .await
@@ -316,6 +334,7 @@ pub async fn read_text_file_with_encoding(
             eol,
             mtime_ms: fm.mtime_ms,
             size_bytes: fm.size_bytes,
+            detected_image_mime: None,
         })
     })
     .await
@@ -347,18 +366,115 @@ pub async fn write_text_file(
 }
 
 pub fn image_mime_for_path(path: &Path) -> Option<&'static str> {
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    let ext = path.extension()?.to_str()?.trim().to_ascii_lowercase();
     match ext.as_str() {
-        "png" => Some("image/png"),
-        "jpg" | "jpeg" => Some("image/jpeg"),
+        "png" | "apng" => Some("image/png"),
+        "jpg" | "jpeg" | "jfif" | "jpe" | "pjpeg" | "pjp" => Some("image/jpeg"),
         "gif" => Some("image/gif"),
         "webp" => Some("image/webp"),
-        "bmp" => Some("image/bmp"),
+        "bmp" | "dib" => Some("image/bmp"),
         "svg" => Some("image/svg+xml"),
-        "ico" => Some("image/x-icon"),
+        "ico" | "cur" => Some("image/x-icon"),
         "avif" => Some("image/avif"),
         _ => None,
     }
+}
+
+fn isobmff_has_brand(bytes: &[u8], targets: &[&[u8; 4]]) -> bool {
+    if bytes.len() < 12 || &bytes[4..8] != b"ftyp" {
+        return false;
+    }
+    let major = &bytes[8..12];
+    if targets.iter().any(|t| major == *t) {
+        return true;
+    }
+    let box_size = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+    let end = if box_size >= 16 {
+        box_size.min(bytes.len()).min(64)
+    } else {
+        bytes.len().min(64)
+    };
+    let mut offset = 16;
+    while offset + 4 <= end {
+        let brand = &bytes[offset..offset + 4];
+        if targets.iter().any(|t| brand == *t) {
+            return true;
+        }
+        offset += 4;
+    }
+    false
+}
+
+/// 根据文件头魔数检测浏览器可直接渲染的图片 MIME 类型，防止无后缀/错后缀图片被当作文本打开出现乱码
+pub fn detect_image_mime_from_bytes(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() >= 8 && &bytes[..8] == b"\x89PNG\r\n\x1a\n" {
+        return Some("image/png");
+    }
+    if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        return Some("image/jpeg");
+    }
+    if bytes.len() >= 6 && (&bytes[..6] == b"GIF87a" || &bytes[..6] == b"GIF89a") {
+        return Some("image/gif");
+    }
+    if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    if bytes.len() >= 18 && &bytes[..2] == b"BM" {
+        let reserved_zero = bytes[6..10] == [0, 0, 0, 0];
+        let pixel_offset = u32::from_le_bytes([bytes[10], bytes[11], bytes[12], bytes[13]]);
+        let dib_size = u32::from_le_bytes([bytes[14], bytes[15], bytes[16], bytes[17]]);
+        if reserved_zero
+            && (14..=1024 * 1024).contains(&pixel_offset)
+            && matches!(dib_size, 12 | 40 | 52 | 56 | 64 | 108 | 124)
+        {
+            return Some("image/bmp");
+        }
+    }
+    if bytes.len() >= 22
+        && bytes[0] == 0x00
+        && bytes[1] == 0x00
+        && (bytes[2] == 0x01 || bytes[2] == 0x02)
+        && bytes[3] == 0x00
+    {
+        let count = u16::from_le_bytes([bytes[4], bytes[5]]);
+        if count > 0 && count <= 256 && bytes[9] == 0 {
+            return Some("image/x-icon");
+        }
+    }
+    if isobmff_has_brand(bytes, &[b"avif", b"avis"]) {
+        return Some("image/avif");
+    }
+    None
+}
+
+/// 检测暂不支持直接渲染的二进制图片格式，避免被当作文本解码为乱码
+pub fn detect_unsupported_image_format(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() >= 4 && (&bytes[..4] == b"II*\0" || &bytes[..4] == b"MM\0*") {
+        return Some("TIFF");
+    }
+    if bytes.len() >= 4 && &bytes[..4] == b"8BPS" {
+        return Some("PSD");
+    }
+    if isobmff_has_brand(
+        bytes,
+        &[b"heic", b"heix", b"hevc", b"hevx", b"mif1", b"msf1"],
+    ) {
+        return Some("HEIC/HEIF");
+    }
+    None
+}
+
+/// 优先根据文件头魔数识别图片 MIME（兼容无后缀或扩展名不匹配的图片），未命中时回退扩展名（如 SVG）
+pub fn detect_image_mime_for_path(path: &Path) -> Option<&'static str> {
+    if let Ok(mut f) = File::open(path) {
+        let mut header = [0u8; 64];
+        if let Ok(n) = f.read(&mut header) {
+            if let Some(mime) = detect_image_mime_from_bytes(&header[..n]) {
+                return Some(mime);
+            }
+        }
+    }
+    image_mime_for_path(path)
 }
 
 pub fn encode_base64(input: &[u8]) -> String {
@@ -389,12 +505,14 @@ pub fn encode_base64(input: &[u8]) -> String {
 pub async fn read_image_file(path: String) -> Result<ImageReadResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let p = Path::new(&path);
-        let mime = image_mime_for_path(p).ok_or_else(|| "不支持的图片格式".to_string())?;
         let meta = fs::metadata(p).map_err(|e| format!("读取图片信息失败: {e}"))?;
         if meta.len() > MAX_IMAGE_BYTES {
             return Err("图片超过 50MB 限制".to_string());
         }
         let bytes = fs::read(p).map_err(|e| format!("读取图片失败: {e}"))?;
+        let mime = detect_image_mime_from_bytes(&bytes)
+            .or_else(|| image_mime_for_path(p))
+            .ok_or_else(|| "不支持的图片格式".to_string())?;
         let b64 = encode_base64(&bytes);
         Ok(ImageReadResult {
             data_url: format!("data:{mime};base64,{b64}"),
@@ -644,6 +762,58 @@ mod tests {
         assert_eq!(fs::read(&target).unwrap(), b"first");
         atomic_write_bytes(&target, b"second").unwrap();
         assert_eq!(fs::read(&target).unwrap(), b"second");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_image_magic_bytes_and_extensions() {
+        assert_eq!(
+            detect_image_mime_from_bytes(b"\x89PNG\r\n\x1a\n\x00\x00"),
+            Some("image/png")
+        );
+        assert_eq!(
+            detect_image_mime_from_bytes(&[0xFF, 0xD8, 0xFF, 0xE0]),
+            Some("image/jpeg")
+        );
+        assert_eq!(detect_image_mime_from_bytes(b"GIF89a\x01\x00"), Some("image/gif"));
+        assert_eq!(
+            detect_image_mime_from_bytes(b"RIFF\x24\x00\x00\x00WEBP"),
+            Some("image/webp")
+        );
+        // Valid BMP header (offset=54, DIB size=40)
+        let mut bmp = [0u8; 20];
+        bmp[0..2].copy_from_slice(b"BM");
+        bmp[10..14].copy_from_slice(&54u32.to_le_bytes());
+        bmp[14..18].copy_from_slice(&40u32.to_le_bytes());
+        assert_eq!(detect_image_mime_from_bytes(&bmp), Some("image/bmp"));
+        // Plain text starting with "BM" must NOT be misclassified as BMP
+        assert_eq!(
+            detect_image_mime_from_bytes(b"BM is a plain text note line here"),
+            None
+        );
+
+        // AVIF vs HEIC
+        assert_eq!(
+            detect_image_mime_from_bytes(b"\x00\x00\x00\x18ftypavif\x00\x00\x00\x00mif1avif"),
+            Some("image/avif")
+        );
+        assert_eq!(
+            detect_unsupported_image_format(b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic"),
+            Some("HEIC/HEIF")
+        );
+        assert_eq!(detect_unsupported_image_format(b"II*\0\x08\x00"), Some("TIFF"));
+        assert_eq!(detect_unsupported_image_format(b"8BPS\x00\x01"), Some("PSD"));
+
+        // Extended extensions like .jfif
+        assert_eq!(image_mime_for_path(Path::new("photo.jfif")), Some("image/jpeg"));
+        assert_eq!(image_mime_for_path(Path::new("icon.cur")), Some("image/x-icon"));
+
+        // Extensionless PNG file should be detected by magic bytes
+        let dir = std::env::temp_dir().join(format!("stxt-img-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let no_ext = dir.join("wechat_cached_image");
+        fs::write(&no_ext, b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR").unwrap();
+        assert_eq!(detect_image_mime_for_path(&no_ext), Some("image/png"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

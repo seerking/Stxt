@@ -1,20 +1,30 @@
 export const IMAGE_EXTENSIONS = new Set([
   "png",
+  "apng",
   "jpg",
   "jpeg",
+  "jfif",
+  "jpe",
+  "pjpeg",
+  "pjp",
   "gif",
   "webp",
   "bmp",
+  "dib",
   "svg",
   "ico",
+  "cur",
   "avif",
 ]);
 
 export function isImageFile(path: string | null, title?: string): boolean {
-  const target = (path || title || "").toLowerCase();
-  const dot = target.lastIndexOf(".");
-  if (dot === -1) return false;
-  return IMAGE_EXTENSIONS.has(target.slice(dot + 1));
+  const raw = (path || title || "").trim();
+  if (!raw) return false;
+  const base = raw.split(/[\\/]/).pop() || raw;
+  const lower = base.toLowerCase();
+  const dot = lower.lastIndexOf(".");
+  if (dot <= 0 || dot === lower.length - 1) return false;
+  return IMAGE_EXTENSIONS.has(lower.slice(dot + 1));
 }
 
 export function formatFileSize(bytes: number): string {

@@ -24,6 +24,7 @@ export interface RemoteFileReadResult {
   eol?: "CRLF" | "LF";
   mtime_ms?: number;
   size_bytes?: number;
+  detected_image_mime?: string;
 }
 
 export interface RemoteFileWriteMeta {

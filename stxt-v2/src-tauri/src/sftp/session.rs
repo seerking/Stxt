@@ -1,6 +1,7 @@
 use crate::fs_ops::{
-    atomic_write_bytes, decode_bytes_auto, decode_bytes_with_encoding, detect_eol,
-    encode_text_lossless, image_mime_for_path, normalize_eol, FileMeta, FileReadResult,
+    atomic_write_bytes, decode_bytes_auto, decode_bytes_with_encoding, default_eol, detect_eol,
+    detect_image_mime_from_bytes, detect_unsupported_image_format, encode_text_lossless,
+    image_mime_for_path, normalize_eol, FileMeta, FileReadResult,
 };
 use crate::local_media::{ImageMediaResult, MediaRegistry};
 use crate::sftp::known_hosts::{self, HostKeyCheckResult};
@@ -667,6 +668,23 @@ impl SessionPool {
                     ));
                 }
                 let bytes = sftp.read(p).await?;
+                if enc.is_none() {
+                    if let Some(mime) = detect_image_mime_from_bytes(&bytes) {
+                        return Ok(FileReadResult {
+                            content: String::new(),
+                            encoding: "IMG".to_string(),
+                            eol: default_eol().to_string(),
+                            mtime_ms: mtime_ms_from_attrs(&meta),
+                            size_bytes: bytes.len() as u64,
+                            detected_image_mime: Some(mime.to_string()),
+                        });
+                    }
+                    if let Some(fmt) = detect_unsupported_image_format(&bytes) {
+                        return Err(SftpError::UnexpectedBehavior(format!(
+                            "检测到 {fmt} 图片格式，当前版本暂不支持直接预览，请下载后使用系统图片查看器打开"
+                        )));
+                    }
+                }
                 let (content, detected_enc) = match enc {
                     Some(ref label) => decode_bytes_with_encoding(&bytes, label),
                     None => decode_bytes_auto(&bytes),
@@ -678,6 +696,7 @@ impl SessionPool {
                     eol,
                     mtime_ms: mtime_ms_from_attrs(&meta),
                     size_bytes: bytes.len() as u64,
+                    detected_image_mime: None,
                 })
             }
         })
@@ -762,17 +781,11 @@ impl SessionPool {
         path: &str,
     ) -> Result<ImageMediaResult, String> {
         let norm = normalize_remote_path(path);
-        let mime = image_mime_for_path(Path::new(&norm))
-            .ok_or_else(|| "不支持的图片格式".to_string())?;
-        let ext = Path::new(&norm)
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("bin")
-            .to_ascii_lowercase();
+        let norm_for_read = norm.clone();
 
         let (bytes, mtime_ms) = self
             .run_with_reconnect(session_id, move |sftp| {
-                let p = norm.clone();
+                let p = norm_for_read.clone();
                 async move {
                     let meta = sftp.metadata(p.clone()).await?;
                     if meta.size.unwrap_or(0) > MAX_REMOTE_IMAGE_BYTES {
@@ -785,6 +798,26 @@ impl SessionPool {
                 }
             })
             .await?;
+
+        let mime = detect_image_mime_from_bytes(&bytes)
+            .or_else(|| image_mime_for_path(Path::new(&norm)))
+            .ok_or_else(|| "不支持的图片格式".to_string())?;
+        let ext = Path::new(&norm)
+            .extension()
+            .and_then(|e| e.to_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_ascii_lowercase())
+            .unwrap_or_else(|| match mime {
+                "image/png" => "png".to_string(),
+                "image/jpeg" => "jpg".to_string(),
+                "image/gif" => "gif".to_string(),
+                "image/webp" => "webp".to_string(),
+                "image/bmp" => "bmp".to_string(),
+                "image/svg+xml" => "svg".to_string(),
+                "image/x-icon" => "ico".to_string(),
+                "image/avif" => "avif".to_string(),
+                _ => "bin".to_string(),
+            });
 
         let size_bytes = bytes.len() as u64;
         let cache_dir = std::env::temp_dir().join("stxt-sftp-img-cache");
