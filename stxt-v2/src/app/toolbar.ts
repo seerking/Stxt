@@ -1,14 +1,15 @@
 // 工具栏：荧光高亮笔与主题切换。
 import { HIGHLIGHT_COLORS, clearAllHighlights, highlightSelectionOrLine, saveHighlightsForPath, unhighlightSelectionOrAtCursor } from "../highlighter";
 import type { HighlightColor } from "../highlighter";
+import { persistSetting } from "../settings";
 import type { AppContext } from "./context";
 import { queryHighlightDom, queryThemeIconDom } from "./dom";
 import { oneDark } from "@codemirror/theme-one-dark";
 
 export function registerToolbar(ctx: AppContext): void {
-  function applyHighlightColorUI(color: HighlightColor) {
+  function applyHighlightColorUI(color: HighlightColor, opts?: { persist?: boolean }) {
     ctx.activeHighlightColor = color;
-    ctx.saveAllSettings();
+    if (opts?.persist !== false) ctx.saveAllSettings();
     ctx.hlColorBar.setAttribute("fill", HIGHLIGHT_COLORS[color].swatch);
     for (const sw of ctx.hlSwatches) {
       sw.classList.toggle("active", sw.dataset.hlColor === color);
@@ -35,7 +36,7 @@ export function registerToolbar(ctx: AppContext): void {
 
 export function initHighlightToolbar(ctx: AppContext): void {
   Object.assign(ctx, queryHighlightDom());
-  ctx.applyHighlightColorUI(ctx.activeHighlightColor);
+  ctx.applyHighlightColorUI(ctx.activeHighlightColor, { persist: false });
   document.getElementById("btn-highlight")!.onclick = () => {
     ctx.ensureEditableModeForAction();
     highlightSelectionOrLine(ctx.editorView, ctx.activeHighlightColor);
@@ -90,7 +91,7 @@ export function initThemeToggle(ctx: AppContext): void {
 
   document.getElementById("btn-theme")!.onclick = () => {
     ctx.isDark = !ctx.isDark;
-    localStorage.setItem("stxt_theme", ctx.isDark ? "dark" : "light");
+    persistSetting("isDark", ctx.isDark);
     document.documentElement.setAttribute("data-theme", ctx.isDark ? "dark" : "light");
     ctx.syncThemeIcon();
     ctx.editorView.dispatch({

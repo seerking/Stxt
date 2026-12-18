@@ -1,6 +1,7 @@
 // 菜单：新建标签类型浮层、顶部菜单栏、菜单动作、跳转行弹窗。
 import { isFileTypeId } from "../fileTypes";
 import { clearAllHighlights, highlightSelectionOrLine, unhighlightSelectionOrAtCursor } from "../highlighter";
+import { persistSetting } from "../settings";
 import type { AppContext } from "./context";
 import { queryAutoSaveButtonDom, queryGotoDom, queryMenuChecksDom, queryMenubarDom, queryNewTabMenuDom } from "./dom";
 import type { ViewMode } from "./types";
@@ -132,7 +133,7 @@ export function registerMenus(ctx: AppContext): void {
 
   function toggleToc() {
     ctx.showToc = !ctx.showToc;
-    localStorage.setItem("stxt_show_toc", String(ctx.showToc));
+    persistSetting("showToc", ctx.showToc);
     const tab = ctx.getActiveTab();
     if (ctx.showToc && tab && tab.kind === "text" && tab.viewMode === "edit") {
       ctx.applyViewMode("md-read", false);
@@ -413,14 +414,14 @@ export function initMenuActions(ctx: AppContext): void {
   ctx.btnToc.onclick = ctx.toggleToc;
   document.getElementById("btn-toc-close")!.onclick = () => {
     ctx.showToc = false;
-    localStorage.setItem("stxt_show_toc", "false");
+    persistSetting("showToc", false);
     ctx.syncTocVisibility();
   };
   ctx.bindMenuAction("menu-view-toc", ctx.toggleToc);
 
   ctx.bindMenuAction("menu-view-wrap", () => {
     ctx.wordWrapEnabled = !ctx.wordWrapEnabled;
-    localStorage.setItem("stxt_word_wrap", String(ctx.wordWrapEnabled));
+    persistSetting("wordWrap", ctx.wordWrapEnabled);
     ctx.syncWordWrapUI();
   });
 }

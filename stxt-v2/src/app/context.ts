@@ -106,7 +106,7 @@ export type AppContext = ReturnType<typeof createState> &
   syncNewTabMenuHighlight(): void;
   closeNewTabTypeMenu(): void;
   openNewTabTypeMenu(anchorEl?: HTMLElement, allowToggle?: boolean): void;
-  applyHighlightColorUI(color: HighlightColor): void;
+  applyHighlightColorUI(color: HighlightColor, opts?: { persist?: boolean }): void;
   persistActiveTabHighlights(): void;
   syncThemeIcon(): void;
   syncSettingsPanelValues(): void;

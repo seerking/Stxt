@@ -1,8 +1,16 @@
+// 统一设置层：带版本号的 schema、集中默认值、类型化读写与旧值迁移。
+// 存储仍沿用历史的逐 key 形式（stxt_*），与便携存储文件 stxt-store.json 的
+// 镜像同步（persistence.ts PORTABLE_KEYS）保持兼容，老用户升级设置不丢。
+// 会话（stxt_session）、最近文件、荧光高亮缓存不属于设置，不在此层管理。
 import { HIGHLIGHT_COLORS, HighlightColor } from "./highlighter";
 import { ImageBgMode } from "./imageViewer";
 import { SftpDoubleClickAction, clampSftpConcurrency } from "./sftpTypes";
 
 export const DEFAULT_EDITOR_FONT = '"Cascadia Code", "Microsoft YaHei UI", monospace';
+
+/** 当前设置 schema 版本。新增/变更字段语义时递增并在 migrateSettings 中处理。 */
+export const SETTINGS_SCHEMA_VERSION = 1;
+export const SETTINGS_VERSION_KEY = "stxt_settings_schema_version";
 
 export interface AppSettings {
   isDark: boolean;
@@ -25,26 +33,16 @@ export interface AppSettings {
   sftpShowHidden: boolean;
 }
 
-const STORAGE_KEYS = {
-  theme: "stxt_theme",
-  style: "stxt_style",
-  wordWrap: "stxt_word_wrap",
-  showToc: "stxt_show_toc",
-  fontSize: "stxt_font_size",
-  fontFamily: "stxt_font_family",
-  lineHeight: "stxt_line_height",
-  restoreSession: "stxt_restore_session",
-  mdReader: "stxt_md_reader",
-  autoSave: "stxt_autosave",
-  autoSaveDelay: "stxt_autosave_delay",
-  defaultEncoding: "stxt_default_encoding",
-  imageBg: "stxt_image_bg",
-  updateRoute: "stxt_update_route",
-  hlColor: "stxt_hl_color",
-  sftpDoubleClick: "stxt_sftp_dblclick",
-  sftpConcurrency: "stxt_sftp_concurrency",
-  sftpShowHidden: "stxt_sftp_show_hidden",
-} as const;
+export type SettingKey = keyof AppSettings;
+
+interface SettingField<T> {
+  /** localStorage / 便携存储中的历史 key，保持不变以兼容旧数据。 */
+  storageKey: string;
+  defaultValue: T;
+  /** 原始字符串 -> 类型化值；缺失或损坏时回退默认值。 */
+  parse: (raw: string | null) => T;
+  serialize: (value: T) => string;
+}
 
 export function clampFontSize(val: number): number {
   return Math.max(10, Math.min(28, Number.isFinite(val) ? Math.round(val) : 14));
@@ -55,73 +53,177 @@ export function clampLineHeight(val: number): number {
   return Math.max(1.35, Math.min(2.1, Number(n.toFixed(2))));
 }
 
-export function loadSettings(): AppSettings {
-  let fontFamily = localStorage.getItem(STORAGE_KEYS.fontFamily) || DEFAULT_EDITOR_FONT;
+const boolField = (
+  storageKey: string,
+  defaultValue: boolean
+): SettingField<boolean> => ({
+  storageKey,
+  defaultValue,
+  // 历史语义：默认 true 的项仅 "false" 为假；默认 false 的项仅 "true" 为真。
+  parse: (raw) => (defaultValue ? raw !== "false" : raw === "true"),
+  serialize: (v) => String(v),
+});
+
+const stringField = (
+  storageKey: string,
+  defaultValue: string
+): SettingField<string> => ({
+  storageKey,
+  defaultValue,
+  parse: (raw) => raw || defaultValue,
+  serialize: (v) => v,
+});
+
+function parseFontFamily(raw: string | null): string {
+  const fontFamily = raw || DEFAULT_EDITOR_FONT;
+  // 历史迁移：已移除的内置字体回退到默认字体。
   if (fontFamily.includes("Maple Mono CN") || fontFamily.includes("OpenMono Nerd")) {
-    fontFamily = DEFAULT_EDITOR_FONT;
+    return DEFAULT_EDITOR_FONT;
   }
+  return fontFamily;
+}
 
-  const rawBg = localStorage.getItem(STORAGE_KEYS.imageBg);
-  const defaultImageBg: ImageBgMode =
-    rawBg === "dark" || rawBg === "light" || rawBg === "checker" ? rawBg : "checker";
+export const SETTINGS_SCHEMA: { [K in SettingKey]: SettingField<AppSettings[K]> } = {
+  isDark: {
+    storageKey: "stxt_theme",
+    defaultValue: false,
+    parse: (raw) => raw === "dark",
+    serialize: (v) => (v ? "dark" : "light"),
+  },
+  themeStyle: stringField("stxt_style", "cpui"),
+  wordWrap: boolField("stxt_word_wrap", false),
+  showToc: boolField("stxt_show_toc", false),
+  fontSize: {
+    storageKey: "stxt_font_size",
+    defaultValue: 14,
+    parse: (raw) => clampFontSize(Number(raw || "14")),
+    serialize: (v) => String(clampFontSize(v)),
+  },
+  fontFamily: {
+    storageKey: "stxt_font_family",
+    defaultValue: DEFAULT_EDITOR_FONT,
+    parse: parseFontFamily,
+    serialize: (v) => v,
+  },
+  lineHeight: {
+    storageKey: "stxt_line_height",
+    defaultValue: 1.65,
+    parse: (raw) => clampLineHeight(Number(raw || "1.65")),
+    serialize: (v) => String(clampLineHeight(v)),
+  },
+  restoreSession: boolField("stxt_restore_session", true),
+  mdDefaultReader: boolField("stxt_md_reader", true),
+  autoSave: boolField("stxt_autosave", false),
+  autoSaveDelayMs: {
+    storageKey: "stxt_autosave_delay",
+    defaultValue: 800,
+    parse: (raw) => {
+      const n = Number(raw || "800");
+      return Number.isFinite(n) && n >= 300 ? n : 800;
+    },
+    serialize: (v) => String(v),
+  },
+  defaultEncoding: stringField("stxt_default_encoding", "UTF-8"),
+  defaultImageBg: {
+    storageKey: "stxt_image_bg",
+    defaultValue: "checker",
+    parse: (raw) =>
+      raw === "dark" || raw === "light" || raw === "checker" ? raw : "checker",
+    serialize: (v) => v,
+  },
+  updateRouteMode: stringField("stxt_update_route", "auto"),
+  highlightColor: {
+    storageKey: "stxt_hl_color",
+    defaultValue: "cyan",
+    parse: (raw) =>
+      raw && raw in HIGHLIGHT_COLORS ? (raw as HighlightColor) : "cyan",
+    serialize: (v) => v,
+  },
+  sftpDoubleClickAction: {
+    storageKey: "stxt_sftp_dblclick",
+    defaultValue: "open",
+    parse: (raw) => (raw === "transfer" ? "transfer" : "open"),
+    serialize: (v) => v,
+  },
+  sftpMaxConcurrency: {
+    storageKey: "stxt_sftp_concurrency",
+    defaultValue: 3,
+    parse: (raw) => clampSftpConcurrency(Number(raw || "3")),
+    serialize: (v) => String(clampSftpConcurrency(v)),
+  },
+  sftpShowHidden: boolField("stxt_sftp_show_hidden", false),
+};
 
-  const rawHl = localStorage.getItem(STORAGE_KEYS.hlColor) as HighlightColor | null;
-  const highlightColor: HighlightColor =
-    rawHl && rawHl in HIGHLIGHT_COLORS ? rawHl : "cyan";
+export const DEFAULT_SETTINGS: AppSettings = Object.fromEntries(
+  (Object.keys(SETTINGS_SCHEMA) as SettingKey[]).map((k) => [
+    k,
+    SETTINGS_SCHEMA[k].defaultValue,
+  ])
+) as unknown as AppSettings;
 
-  const rawDelay = Number(localStorage.getItem(STORAGE_KEYS.autoSaveDelay) || "800");
-  const autoSaveDelayMs = Number.isFinite(rawDelay) && rawDelay >= 300 ? rawDelay : 800;
+/** 设置层管理的全部存储 key（含版本 key），供便携存储同步使用。 */
+export const SETTINGS_STORAGE_KEYS: readonly string[] = [
+  ...Object.values(SETTINGS_SCHEMA).map((f) => f.storageKey),
+  SETTINGS_VERSION_KEY,
+];
 
-  const rawSftpDbl = localStorage.getItem(STORAGE_KEYS.sftpDoubleClick);
-  const sftpDoubleClickAction: SftpDoubleClickAction =
-    rawSftpDbl === "transfer" ? "transfer" : "open";
-  const sftpMaxConcurrency = clampSftpConcurrency(
-    Number(localStorage.getItem(STORAGE_KEYS.sftpConcurrency) || "3")
-  );
-  const sftpShowHidden = localStorage.getItem(STORAGE_KEYS.sftpShowHidden) === "true";
+function readRaw(storageKey: string): string | null {
+  try {
+    return localStorage.getItem(storageKey);
+  } catch {
+    return null;
+  }
+}
 
-  return {
-    isDark: localStorage.getItem(STORAGE_KEYS.theme) === "dark",
-    themeStyle: localStorage.getItem(STORAGE_KEYS.style) || "cpui",
-    wordWrap: localStorage.getItem(STORAGE_KEYS.wordWrap) === "true",
-    showToc: localStorage.getItem(STORAGE_KEYS.showToc) === "true",
-    fontSize: clampFontSize(Number(localStorage.getItem(STORAGE_KEYS.fontSize) || "14")),
-    fontFamily,
-    lineHeight: clampLineHeight(Number(localStorage.getItem(STORAGE_KEYS.lineHeight) || "1.65")),
-    restoreSession: localStorage.getItem(STORAGE_KEYS.restoreSession) !== "false",
-    mdDefaultReader: localStorage.getItem(STORAGE_KEYS.mdReader) !== "false",
-    autoSave: localStorage.getItem(STORAGE_KEYS.autoSave) === "true",
-    autoSaveDelayMs,
-    defaultEncoding: localStorage.getItem(STORAGE_KEYS.defaultEncoding) || "UTF-8",
-    defaultImageBg,
-    updateRouteMode: localStorage.getItem(STORAGE_KEYS.updateRoute) || "auto",
-    highlightColor,
-    sftpDoubleClickAction,
-    sftpMaxConcurrency,
-    sftpShowHidden,
-  };
+/**
+ * 一次性迁移：无版本标记（旧版数据）时只盖版本戳，不重写各设置 key，
+ * 避免启动早期（便携存储 hydrate 之前）覆盖已有数据；各字段的归一化
+ * 由 parse 在读取时完成。未来版本变更在此按 fromVersion 分支处理。
+ */
+export function migrateSettings(): void {
+  const raw = readRaw(SETTINGS_VERSION_KEY);
+  const fromVersion = raw === null ? 0 : Number(raw);
+  if (fromVersion === SETTINGS_SCHEMA_VERSION) return;
+  try {
+    localStorage.setItem(SETTINGS_VERSION_KEY, String(SETTINGS_SCHEMA_VERSION));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function loadSetting<K extends SettingKey>(key: K): AppSettings[K] {
+  const field = SETTINGS_SCHEMA[key];
+  return field.parse(readRaw(field.storageKey));
+}
+
+export function loadSettings(): AppSettings {
+  migrateSettings();
+  const out = {} as AppSettings;
+  for (const key of Object.keys(SETTINGS_SCHEMA) as SettingKey[]) {
+    // 逐字段 parse，损坏值各自回退默认值，不影响其他设置。
+    (out as unknown as Record<string, unknown>)[key] = loadSetting(key);
+  }
+  return out;
+}
+
+/** 类型化单项写入；替代散落的 localStorage.setItem("stxt_*", ...)。 */
+export function persistSetting<K extends SettingKey>(key: K, value: AppSettings[K]): void {
+  const field = SETTINGS_SCHEMA[key];
+  try {
+    localStorage.setItem(field.storageKey, field.serialize(value));
+    localStorage.setItem(SETTINGS_VERSION_KEY, String(SETTINGS_SCHEMA_VERSION));
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 export function persistSettings(s: AppSettings): void {
   try {
-    localStorage.setItem(STORAGE_KEYS.theme, s.isDark ? "dark" : "light");
-    localStorage.setItem(STORAGE_KEYS.style, s.themeStyle);
-    localStorage.setItem(STORAGE_KEYS.wordWrap, String(s.wordWrap));
-    localStorage.setItem(STORAGE_KEYS.showToc, String(s.showToc));
-    localStorage.setItem(STORAGE_KEYS.fontSize, String(s.fontSize));
-    localStorage.setItem(STORAGE_KEYS.fontFamily, s.fontFamily);
-    localStorage.setItem(STORAGE_KEYS.lineHeight, String(s.lineHeight));
-    localStorage.setItem(STORAGE_KEYS.restoreSession, String(s.restoreSession));
-    localStorage.setItem(STORAGE_KEYS.mdReader, String(s.mdDefaultReader));
-    localStorage.setItem(STORAGE_KEYS.autoSave, String(s.autoSave));
-    localStorage.setItem(STORAGE_KEYS.autoSaveDelay, String(s.autoSaveDelayMs));
-    localStorage.setItem(STORAGE_KEYS.defaultEncoding, s.defaultEncoding);
-    localStorage.setItem(STORAGE_KEYS.imageBg, s.defaultImageBg);
-    localStorage.setItem(STORAGE_KEYS.updateRoute, s.updateRouteMode);
-    localStorage.setItem(STORAGE_KEYS.hlColor, s.highlightColor);
-    localStorage.setItem(STORAGE_KEYS.sftpDoubleClick, s.sftpDoubleClickAction);
-    localStorage.setItem(STORAGE_KEYS.sftpConcurrency, String(clampSftpConcurrency(s.sftpMaxConcurrency)));
-    localStorage.setItem(STORAGE_KEYS.sftpShowHidden, String(s.sftpShowHidden));
+    for (const key of Object.keys(SETTINGS_SCHEMA) as SettingKey[]) {
+      const field = SETTINGS_SCHEMA[key];
+      localStorage.setItem(field.storageKey, field.serialize(s[key] as never));
+    }
+    localStorage.setItem(SETTINGS_VERSION_KEY, String(SETTINGS_SCHEMA_VERSION));
   } catch {
     // ignore storage quota errors
   }

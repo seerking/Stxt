@@ -58,7 +58,7 @@ export function registerSession(ctx: AppContext): void {
     ctx.sftpDoubleClickAction = s.sftpDoubleClickAction;
     ctx.sftpMaxConcurrency = s.sftpMaxConcurrency;
     ctx.sftpShowHidden = s.sftpShowHidden;
-    ctx.applyHighlightColorUI(ctx.activeHighlightColor);
+    ctx.applyHighlightColorUI(ctx.activeHighlightColor, { persist: false });
     ctx.applyFontSettings();
     ctx.syncWordWrapUI();
     ctx.syncAutoSaveUI();
