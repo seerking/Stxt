@@ -409,7 +409,7 @@
                 <button class="sftp-th sftp-th-size" data-sort-pane="local" data-sort-field="size" type="button">大小</button>
                 <button class="sftp-th sftp-th-mtime" data-sort-pane="local" data-sort-field="mtime" type="button">修改时间</button>
               </div>
-              <div id="sftp-local-list" class="sftp-file-list" tabindex="0"></div>
+              <div id="sftp-local-list" class="sftp-file-list" tabindex="0" role="listbox" aria-label="本地文件列表" aria-multiselectable="true"></div>
               <div id="sftp-local-foot" class="sftp-col-foot">0 项</div>
             </div>
 
@@ -436,7 +436,7 @@
                 <button class="sftp-th sftp-th-mtime" data-sort-pane="remote" data-sort-field="mtime" type="button">修改时间</button>
                 <span class="sftp-th sftp-th-perm">权限</span>
               </div>
-              <div id="sftp-remote-list" class="sftp-file-list" tabindex="0"></div>
+              <div id="sftp-remote-list" class="sftp-file-list" tabindex="0" role="listbox" aria-label="远程文件列表" aria-multiselectable="true"></div>
               <div id="sftp-remote-foot" class="sftp-col-foot">未连接</div>
             </div>
           </div>

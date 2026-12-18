@@ -137,13 +137,13 @@ export function createEvents(ctx: SftpContext) {
 
     // Empty-area context menu
     ctx.localListEl.addEventListener("contextmenu", (e) => {
-      if (e.target === ctx.localListEl) {
+      if (!(e.target as HTMLElement).closest(".sftp-row")) {
         e.preventDefault();
         ctx.actions.showLocalContextMenu(e.clientX, e.clientY, null);
       }
     });
     ctx.remoteListEl.addEventListener("contextmenu", (e) => {
-      if (e.target === ctx.remoteListEl) {
+      if (!(e.target as HTMLElement).closest(".sftp-row")) {
         e.preventDefault();
         ctx.actions.showRemoteContextMenu(e.clientX, e.clientY, null);
       }
