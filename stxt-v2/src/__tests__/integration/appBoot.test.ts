@@ -125,6 +125,18 @@ async function flush(times = 10) {
   }
 }
 
+// 条件等待：CI（Windows）时序与本地不同，固定 flush 次数易 flaky，
+// 一律等到条件成立或超时。
+async function waitFor(cond: () => boolean, timeoutMs = 8000): Promise<void> {
+  const start = Date.now();
+  while (!cond()) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error("waitFor 超时");
+    }
+    await new Promise((r) => setTimeout(r, 20));
+  }
+}
+
 function click(id: string) {
   const el = document.getElementById(id);
   expect(el, `#${id} 应存在`).not.toBeNull();
@@ -156,7 +168,9 @@ beforeAll(async () => {
   Range.prototype.getBoundingClientRect = emptyRect as () => DOMRect;
   Element.prototype.getClientRects = Range.prototype.getClientRects;
   await import("../../main");
-  await flush(20);
+  await waitFor(() =>
+    (document.querySelector("#tabs-container")?.textContent ?? "").includes("hello.md")
+  );
 });
 
 describe("app boot integration (mock IPC)", () => {
@@ -170,10 +184,8 @@ describe("app boot integration (mock IPC)", () => {
 
   it("Markdown 预览渲染标题与加粗，切换按钮可关闭预览", async () => {
     const pane = document.getElementById("preview-pane")!;
-    // md 文件默认分栏预览（控制器为动态 import，等待其就绪）
-    for (let i = 0; i < 50 && !pane.innerHTML.includes("你好"); i++) {
-      await flush(2);
-    }
+    // md 文件默认阅读预览（控制器为动态 import，等待其就绪）
+    await waitFor(() => pane.querySelector("h1") !== null);
     expect(pane.querySelector("h1")?.textContent).toContain("你好 Stxt");
     expect(pane.querySelector("strong")?.textContent).toBe("加粗");
     expect(pane.classList.contains("hidden")).toBe(false);
@@ -200,14 +212,13 @@ describe("app boot integration (mock IPC)", () => {
     content.dispatchEvent(
       new window.InputEvent("input", { bubbles: true, inputType: "insertText", data: "新增一行" })
     );
-    await flush();
-    expect(document.querySelector(".tab-dirty")).not.toBeNull();
+    await waitFor(() => document.querySelector(".tab-dirty") !== null);
 
     invokeCalls.length = 0;
     window.dispatchEvent(
       new window.KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true })
     );
-    await flush(20);
+    await waitFor(() => invokeCalls.some((c) => c.cmd === "write_text_file"));
     const write = invokeCalls.find((c) => c.cmd === "write_text_file");
     expect(write).toBeDefined();
     expect(write!.args.path).toBe("C:\\notes\\hello.md");
@@ -229,7 +240,9 @@ describe("app boot integration (mock IPC)", () => {
   it("打开大文件进入大文件模式并在状态栏提示降级", async () => {
     dialogOpenResult = "C:\\notes\\big.log";
     click("menu-file-open");
-    await flush(30);
+    await waitFor(() =>
+      (document.querySelector("#tabs-container")?.textContent ?? "").includes("big.log")
+    );
     const tabs = document.querySelector("#tabs-container")?.textContent ?? "";
     expect(tabs).toContain("big.log");
     expect(document.getElementById("status-mode")?.textContent).toContain("大文件模式");
@@ -239,15 +252,17 @@ describe("app boot integration (mock IPC)", () => {
 
   it("SFTP 面板打开后万级本地目录虚拟滚动 DOM 行数有界", async () => {
     click("btn-sftp");
-    await flush(30);
+    await waitFor(() =>
+      (document.querySelector("#tabs-container")?.textContent ?? "").includes("SFTP")
+    );
     expect(document.querySelector("#tabs-container")?.textContent).toContain("SFTP");
     expect(document.getElementById("sftp-pane")!.classList.contains("hidden")).toBe(false);
     // 关闭可能弹出的连接弹窗，再刷新本地目录（mock 返回 10000 条）
     click("btn-sftp-connect-cancel");
     await flush();
     click("btn-sftp-local-refresh");
-    await flush(30);
     const list = document.getElementById("sftp-local-list")!;
+    await waitFor(() => (list.textContent ?? "").includes("file-00000.txt"));
     const rows = list.querySelectorAll("[role='option'], .sftp-row, [data-path]");
     expect(list.textContent).toContain("file-00000.txt");
     // 虚拟滚动：渲染行数远小于 10000（可视区 + overscan 量级）
