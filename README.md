@@ -2,7 +2,9 @@
 
 基于 **Tauri 2（Rust）+ TypeScript + CodeMirror 6** 打造的 Windows 轻量桌面文本编辑器，兼顾秒开体验、Markdown 沉浸阅读与便捷看图。
 
-当前版本：**v2.0.20**（Windows 10/11 x64）。欢迎通过 [Issues](https://github.com/seerking/Stxt/issues) 反馈问题或提出建议。
+当前版本：**v2.0.20**（Windows 10/11 x64）。欢迎通过 [Issues](https://github.com/seerking/Stxt/issues) 反馈问题或提出建议。变更记录见 [CHANGELOG](CHANGELOG.md)，安全问题见 [SECURITY](SECURITY.md)。
+
+<!-- 截图待补充：将主界面 / Markdown 双栏 / SFTP 双栏截图放入 docs/images/ 后在此引用 -->
 
 ## 下载与安装
 
@@ -35,6 +37,8 @@ Get-Content .\SHA256SUMS.txt
 - **内置图片查看器**：支持 `PNG / JPG / JPEG / GIF / WebP / BMP / SVG / ICO / AVIF`（单图上限 50 MB），支持滚轮缩放、拖拽平移、90° 旋转、水平翻转、适应窗口/1:1、棋盘格/深色/浅色画布背景切换，以及同目录图片前后翻页。
 - **自定义字体与本地导入**：可自由调整编辑器字体、字号与行高，支持在设置中心导入 `.ttf / .otf / .woff2 / .woff` 本地字体（单文件上限 30 MB，存放于程序目录 `fonts/` 下）。
 - **内置双栏 SFTP 管理器与远程编辑**：基于纯 Rust（`russh` + `russh-sftp`）打造独立 SFTP 标签页（左本地 + 右远程 + 底部可折叠传输队列），支持多服务器同时连接、左右互拖与资源管理器拖入上传、批量文件夹并发断点续传与同名冲突处理、同步浏览、隐藏文件切换、`chmod` 递归权限管理、SSH 主机指纹 TOFU 校验、便携主密码加密站点库（Argon2id + AES-256-GCM），以及双击远程文本/Markdown/图片直接在 Stxt 中编辑与看图（保存前自动校验远端冲突）。
+- **大文件模式**：>2MB 或 >5 万行自动分级降级（预览手动刷新、关高亮/折行/草稿全文/自动保存），>20MB 打开前确认、预览禁用，未保存关闭确认始终保留。
+- **无障碍**：图标按钮 aria-label、标签页/菜单/弹窗语义、焦点陷阱与键盘导航（SFTP 列表方向键多选）。
 - **Windows 系统集成与断点续传更新**：
   - 支持单实例运行、命令行/拖放打开文件，以及设置中心一键注册或移除当前用户右键菜单“用 Stxt 打开”。
   - 内置应用内更新器，支持实时进度/网速显示、**暂停 / 继续 / 取消与断点续传**，并提供“自动（镜像优先 + GitHub 直连回退）/ 仅镜像 / 仅直连”线路选择。
@@ -76,6 +80,9 @@ cd stxt-v2
 # 安装前端依赖
 npm install
 
+# 运行测试（前端单测 + 整应用集成测试，见 docs/testing.md）
+npm test
+
 # 启动本地开发预览
 npm run tauri dev
 
@@ -102,6 +109,10 @@ Stxt/
 ├── docs/                    # 测试与参考文档
 └── .github/workflows/       # Windows CI 构建与自动发布流程
 ```
+
+## 故障排查
+
+设置 → 系统 → **复制诊断** 可复制版本、平台与日志尾部（不含文件内容与凭证），提 Issue 时附上可加速定位。本地日志位于数据目录 `logs/stxt.log`（1MB 轮转保留 5 份）。
 
 ## 数据与存储位置
 

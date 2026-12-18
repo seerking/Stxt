@@ -157,10 +157,11 @@ export function initExtendedShortcuts(ctx: AppContext): void {
         ctx.closeRemoteSaveConflictModal();
         return;
       }
-      if ((ctx.sftpController?.isAnyModalOpen() ?? false)) {
+      if (ctx.sftpController?.isAnyModalOpen() ?? false) {
         ctx.sftpController?.closeTransientModals();
         return;
       }
+      // 无 SFTP 弹窗时仅收起右键菜单（closeTransientModals 的其余分支均为无弹窗时空转）
       ctx.sftpController?.closeTransientModals();
       ctx.closeMenubar();
       ctx.closeNewTabTypeMenu();

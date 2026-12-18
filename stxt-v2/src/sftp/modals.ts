@@ -19,6 +19,11 @@ export function createModals(ctx: SftpContext) {
 
   function closeTransientModals(): void {
     ctx.actions.hideContextMenu();
+    if (!ctx.conflictModal.classList.contains("hidden")) {
+      // Esc 关闭冲突弹窗 = 安全默认「跳过」，不覆盖目标文件
+      void ctx.actions.resolveCurrentConflict("skip");
+      return;
+    }
     if (!ctx.inputModal.classList.contains("hidden")) {
       finishInputModal(null);
       return;

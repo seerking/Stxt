@@ -25,7 +25,26 @@ export function registerTabs(ctx: AppContext): void {
     for (const tab of ctx.tabs) {
       const el = document.createElement("div");
       el.className = `tab-item${tab.id === ctx.activeTabId ? " active" : ""}${tab.kind === "sftp" ? " tab-sftp" : ""}${tab.remote ? " tab-remote" : ""}`;
+      el.setAttribute("role", "tab");
+      el.setAttribute("aria-selected", tab.id === ctx.activeTabId ? "true" : "false");
+      el.setAttribute("aria-label", tab.dirty ? `${tab.title}（未保存）` : tab.title);
+      el.tabIndex = tab.id === ctx.activeTabId ? 0 : -1;
       el.onclick = () => ctx.switchTab(tab.id);
+      el.onkeydown = (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          ctx.switchTab(tab.id);
+        } else if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) {
+          e.preventDefault();
+          const idx = ctx.tabs.findIndex((t) => t.id === tab.id);
+          const next =
+            e.key === "Home" ? 0
+            : e.key === "End" ? ctx.tabs.length - 1
+            : (idx + (e.key === "ArrowRight" ? 1 : -1) + ctx.tabs.length) % ctx.tabs.length;
+          ctx.switchTab(ctx.tabs[next].id);
+          ctx.tabsContainer.querySelector<HTMLElement>(".tab-item.active")?.focus();
+        }
+      };
       el.onmousedown = (e) => {
         if (e.button === 1) {
           e.preventDefault();
@@ -59,6 +78,7 @@ export function registerTabs(ctx: AppContext): void {
       const closeBtn = document.createElement("button");
       closeBtn.className = "tab-close";
       closeBtn.title = "关闭标签";
+      closeBtn.setAttribute("aria-label", `关闭标签 ${tab.title}`);
       closeBtn.innerHTML =
         '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
       closeBtn.onclick = (e) => {
