@@ -6,11 +6,11 @@ import type { DraftEntry } from "../persistence";
 import { loadSettings } from "../settings";
 import { sftpApi } from "../sftpClient";
 import { isRemoteVirtualPath } from "../sftpTypes";
+import { getCliFiles } from "../ipc/system";
 import { formatError, showToast } from "../toast";
 import type { AppContext } from "./context";
 import { isTauriRuntime, normalizePathKey, resolveEol } from "./utils";
 import { oneDark } from "@codemirror/theme-one-dark";
-import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
@@ -205,7 +205,7 @@ export function registerSession(ctx: AppContext): void {
     // 2. 打开命令行传入的文件（如双击关联文件）
     let hasCliFiles = false;
     try {
-      const cliFiles = await invoke<string[]>("get_cli_files");
+      const cliFiles = await getCliFiles();
       for (const p of cliFiles) {
         hasCliFiles = true;
         try {

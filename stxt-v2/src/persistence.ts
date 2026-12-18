@@ -1,15 +1,7 @@
-import { invoke } from "@tauri-apps/api/core";
+import { deleteDraft, listDrafts, loadAppStore, saveAppStore, saveDraft } from "./ipc/storage";
+import type { DraftEntry } from "./ipc/types";
 
-export interface DraftEntry {
-  id: string;
-  path: string | null;
-  title: string;
-  content: string;
-  encoding: string;
-  eol: string;
-  file_type: string;
-  updated_at_ms: number;
-}
+export type { DraftEntry } from "./ipc/types";
 
 const PORTABLE_KEYS = [
   "stxt_theme",
@@ -58,7 +50,7 @@ function collectLocalStoreSnapshot(): Record<string, string> {
 export async function hydrateFromPortableStore(): Promise<boolean> {
   if (!isTauriRuntime()) return false;
   try {
-    const remote = await invoke<Record<string, unknown> | null>("load_app_store");
+    const remote = await loadAppStore();
     if (remote && typeof remote === "object") {
       let applied = false;
       for (const k of PORTABLE_KEYS) {
@@ -73,7 +65,7 @@ export async function hydrateFromPortableStore(): Promise<boolean> {
     // 首次启用便携后端存储：将现有 localStorage 自动迁移到 stxt-store.json
     const localSnap = collectLocalStoreSnapshot();
     if (Object.keys(localSnap).length > 0) {
-      await invoke("save_app_store", { store: localSnap });
+      await saveAppStore(localSnap);
     }
   } catch (e) {
     console.warn("同步便携配置存储失败，降级使用 localStorage:", e);
@@ -91,7 +83,7 @@ export function schedulePortableStoreSync(delayMs = 600): void {
   storeSyncTimer = window.setTimeout(() => {
     storeSyncTimer = null;
     const snap = collectLocalStoreSnapshot();
-    void invoke("save_app_store", { store: snap }).catch(() => {
+    void saveAppStore(snap).catch(() => {
       // ignore background store write failures
     });
   }, delayMs);
@@ -104,7 +96,7 @@ export function flushPortableStoreSync(): void {
     storeSyncTimer = null;
   }
   const snap = collectLocalStoreSnapshot();
-  void invoke("save_app_store", { store: snap }).catch(() => {
+  void saveAppStore(snap).catch(() => {
     // ignore
   });
 }
@@ -119,7 +111,7 @@ export function scheduleDraftSave(tabId: number, buildDraft: () => DraftEntry | 
     draftTimers.delete(tabId);
     const entry = buildDraft();
     if (!entry) return;
-    void invoke("save_draft", { draft: entry }).catch(() => {
+    void saveDraft(entry).catch(() => {
       // ignore oversized or transient draft errors
     });
   }, delayMs);
@@ -137,7 +129,7 @@ export function cancelDraftTimer(tabId: number): void {
 export async function clearDraft(draftId: string): Promise<void> {
   if (!isTauriRuntime() || !draftId) return;
   try {
-    await invoke("delete_draft", { id: draftId });
+    await deleteDraft(draftId);
   } catch {
     // ignore
   }
@@ -146,7 +138,7 @@ export async function clearDraft(draftId: string): Promise<void> {
 export async function loadCrashDrafts(): Promise<DraftEntry[]> {
   if (!isTauriRuntime()) return [];
   try {
-    return await invoke<DraftEntry[]>("list_drafts");
+    return await listDrafts();
   } catch {
     return [];
   }

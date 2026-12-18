@@ -9,9 +9,19 @@ import { formatError, showToast } from "../toast";
 import type { AppContext } from "./context";
 import { queryCustomFontsDom, querySettingsDom } from "./dom";
 import { RECENT_STORAGE_KEY } from "./state";
+import {
+  deleteCustomFont,
+  importCustomFont,
+  listCustomFonts,
+  resolveCustomFontUrl,
+} from "../ipc/files";
+import {
+  getAppVersion,
+  installWindowsIntegration,
+  uninstallWindowsIntegration,
+} from "../ipc/system";
 import type { CustomFontInfo } from "./types";
 import { isTauriRuntime } from "./utils";
-import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 
 export function registerSettingsUi(ctx: AppContext): void {
@@ -48,9 +58,7 @@ export function registerSettingsUi(ctx: AppContext): void {
     const hit = ctx.customFonts.find((f) => ctx.customFontCssValue(f.name) === fontFamilyCss);
     if (!hit || ctx.loadedCustomFontNames.has(hit.name)) return;
     try {
-      const fontUrl = await invoke<string>("resolve_custom_font_url", {
-        fileName: hit.file_name,
-      });
+      const fontUrl = await resolveCustomFontUrl(hit.file_name);
       const face = new FontFace(hit.name, `url("${fontUrl}")`);
       const loaded = await face.load();
       document.fonts.add(loaded);
@@ -161,7 +169,7 @@ export function registerSettingsUi(ctx: AppContext): void {
       delBtn.textContent = "删除";
       delBtn.onclick = async () => {
         try {
-          await invoke("delete_custom_font", { fileName: f.file_name });
+          await deleteCustomFont(f.file_name);
           ctx.loadedCustomFontNames.delete(f.name);
           if (ctx.editorFontFamily === cssVal) {
             ctx.editorFontFamily = DEFAULT_EDITOR_FONT;
@@ -184,7 +192,7 @@ export function registerSettingsUi(ctx: AppContext): void {
 
   async function refreshCustomFonts() {
     try {
-      ctx.customFonts = await invoke<CustomFontInfo[]>("list_custom_fonts");
+      ctx.customFonts = await listCustomFonts();
     } catch {
       ctx.customFonts = [];
     }
@@ -285,7 +293,7 @@ export function initSettingsUi(ctx: AppContext): void {
       const paths = Array.isArray(selected) ? selected : [selected];
       let lastImported: CustomFontInfo | null = null;
       for (const p of paths) {
-        lastImported = await invoke<CustomFontInfo>("import_custom_font", { sourcePath: p });
+        lastImported = await importCustomFont(p);
       }
       await ctx.refreshCustomFonts();
       if (lastImported) {
@@ -384,7 +392,7 @@ export function initSettingsUi(ctx: AppContext): void {
     ctx.settingsModal.classList.remove("hidden");
     void ctx.ensureSftpController().then((c) => c.refreshSettingsSection()).catch(() => {});
     try {
-      const ver = await invoke<string>("get_app_version");
+      const ver = await getAppVersion();
       ctx.appVersionEl.textContent = `v${ver}`;
     } catch {
       // ignore
@@ -401,7 +409,7 @@ export function initSettingsUi(ctx: AppContext): void {
 
   document.getElementById("btn-win-assoc")!.onclick = async () => {
     try {
-      const msg = await invoke<string>("install_windows_integration");
+      const msg = await installWindowsIntegration();
       ctx.sysActionStatus.textContent = msg;
     } catch (e) {
       ctx.sysActionStatus.textContent = `注册失败: ${e}`;
@@ -410,7 +418,7 @@ export function initSettingsUi(ctx: AppContext): void {
 
   document.getElementById("btn-win-unassoc")!.onclick = async () => {
     try {
-      const msg = await invoke<string>("uninstall_windows_integration");
+      const msg = await uninstallWindowsIntegration();
       ctx.sysActionStatus.textContent = msg;
     } catch (e) {
       ctx.sysActionStatus.textContent = `移除失败: ${e}`;
