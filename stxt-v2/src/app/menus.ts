@@ -2,6 +2,7 @@
 import { isFileTypeId } from "../fileTypes";
 import { clearAllHighlights, highlightSelectionOrLine, unhighlightSelectionOrAtCursor } from "../highlighter";
 import { persistSetting } from "../settings";
+import { largeFilePolicy } from "../largeFile";
 import type { AppContext } from "./context";
 import { queryAutoSaveButtonDom, queryGotoDom, queryMenuChecksDom, queryMenubarDom, queryNewTabMenuDom } from "./dom";
 import type { ViewMode } from "./types";
@@ -86,8 +87,13 @@ export function registerMenus(ctx: AppContext): void {
 
   function syncWordWrapUI() {
     ctx.checkWordWrap.textContent = ctx.wordWrapEnabled ? "✓" : "";
+    const tab = ctx.getActiveTab();
+    const wrapAllowed =
+      tab?.kind !== "text" || largeFilePolicy(tab.largeFile?.level ?? "normal").wordWrap;
     ctx.editorView.dispatch({
-      effects: ctx.wrapCompartment.reconfigure(ctx.wordWrapEnabled ? EditorView.lineWrapping : []),
+      effects: ctx.wrapCompartment.reconfigure(
+        wrapAllowed && ctx.wordWrapEnabled ? EditorView.lineWrapping : []
+      ),
     });
   }
 

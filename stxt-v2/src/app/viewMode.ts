@@ -1,10 +1,21 @@
 // 视图模式：Markdown 预览更新、目录显隐、编辑/阅读/双栏切换。
 import { formatError, showToast } from "../toast";
+import { largeFileNotice, largeFilePolicy } from "../largeFile";
 import type { AppContext } from "./context";
 import type { ViewMode } from "./types";
 
 export function registerViewMode(ctx: AppContext): void {
   function updatePreview(preserveScroll = false) {
+    const activeTab = ctx.getActiveTab();
+    if (
+      activeTab?.kind === "text" &&
+      largeFilePolicy(activeTab.largeFile?.level ?? "normal").preview === "disabled"
+    ) {
+      ctx.previewPane.textContent = activeTab.largeFile
+        ? largeFileNotice(activeTab.largeFile)
+        : "超大文件模式：Markdown 预览已禁用";
+      return;
+    }
     if (ctx.markdownPreview) {
       ctx.markdownPreview.update(preserveScroll);
       return;
@@ -65,6 +76,15 @@ export function registerViewMode(ctx: AppContext): void {
     }
 
     ctx.imagePane.classList.add("hidden");
+    // 超大文件禁用预览：强制编辑模式并提示
+    if (
+      tab?.kind === "text" &&
+      mode !== "edit" &&
+      largeFilePolicy(tab.largeFile?.level ?? "normal").preview === "disabled"
+    ) {
+      mode = "edit";
+      showToast("超大文件模式：Markdown 预览已禁用", "warn", 3000);
+    }
     if (tab) {
       tab.viewMode = mode;
     }

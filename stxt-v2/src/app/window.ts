@@ -5,6 +5,7 @@ import { formatError, showToast } from "../toast";
 import type { AppContext } from "./context";
 import { queryConfirmDom, queryPinDom, queryRemoteConflictDom } from "./dom";
 import { readTextFileWithEncoding } from "../ipc/files";
+import { inspectLargeFile, largeFilePolicy } from "../largeFile";
 import type { PendingConfirmAction } from "./types";
 import { isTauriRuntime, resolveEol } from "./utils";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -128,7 +129,9 @@ export function registerWindow(ctx: AppContext): void {
       tab.diskMtimeMs = res.mtime_ms ?? null;
       tab.diskSizeBytes = res.size_bytes ?? null;
       tab.externalAlertedMtimeMs = null;
-      tab.state = ctx.createEditorState(res.content, tab.path, tab.fileType);
+      tab.largeFile = inspectLargeFile(res.content, res.size_bytes);
+      tab.state = ctx.createEditorState(res.content, tab.path, tab.fileType, tab.largeFile);
+      if (largeFilePolicy(tab.largeFile.level).preview === "disabled") tab.viewMode = "edit";
       void clearDraft(tab.draftId);
       if (ctx.activeTabId === tab.id) {
         ctx.editorView.setState(tab.state);
