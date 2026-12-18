@@ -4,9 +4,9 @@ import { sftpApi } from "../sftpClient";
 import { formatError, showToast } from "../toast";
 import type { AppContext } from "./context";
 import { queryConfirmDom, queryPinDom, queryRemoteConflictDom } from "./dom";
-import type { FileReadResult, PendingConfirmAction } from "./types";
+import { readTextFileWithEncoding } from "../ipc/files";
+import type { PendingConfirmAction } from "./types";
 import { isTauriRuntime, resolveEol } from "./utils";
-import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 export function registerWindow(ctx: AppContext): void {
@@ -121,10 +121,7 @@ export function registerWindow(ctx: AppContext): void {
     try {
       const res = tab.remote
         ? await sftpApi.readTextFile(tab.remote.sessionId, tab.remote.remotePath, enc)
-        : await invoke<FileReadResult>("read_text_file_with_encoding", {
-            path: tab.path!,
-            encoding: enc,
-          });
+        : await readTextFileWithEncoding(tab.path!, enc);
       tab.encoding = res.encoding;
       tab.eol = resolveEol(res.eol);
       tab.dirty = false;

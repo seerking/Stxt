@@ -1,6 +1,12 @@
-import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { formatFileSize } from "./imageViewer";
+import {
+  cancelUpdate,
+  checkUpdate,
+  getPendingUpdateProgress,
+  installUpdate,
+  pauseUpdate,
+} from "./ipc/updater";
 import { formatError, showToast } from "./toast";
 
 interface UpdateProgressPayload {
@@ -13,15 +19,6 @@ interface UpdateProgressPayload {
   state: string;
 }
 
-interface UpdateInfoPayload {
-  has_update: boolean;
-  current_version: string;
-  latest_version: string;
-  download_url: string;
-  file_size: number;
-  release_notes: string;
-  sha256_available?: boolean;
-}
 
 export interface UpdaterUiDeps {
   getRouteMode: () => string;
@@ -108,7 +105,7 @@ export function initUpdaterUi(deps: UpdaterUiDeps): void {
       btnDoUpdate.classList.add("hidden");
     }
     try {
-      const info = await invoke<UpdateInfoPayload>("check_update");
+      const info = await checkUpdate();
       if (info.has_update) {
         pendingDownloadUrl = info.download_url;
         pendingExpectedSize = info.file_size || 0;
@@ -121,9 +118,7 @@ export function initUpdaterUi(deps: UpdaterUiDeps): void {
         }
         let existing = 0;
         try {
-          existing = await invoke<number>("get_pending_update_progress", {
-            downloadUrl: pendingDownloadUrl,
-          });
+          existing = await getPendingUpdateProgress(pendingDownloadUrl);
         } catch {
           existing = 0;
         }
@@ -164,11 +159,7 @@ export function initUpdaterUi(deps: UpdaterUiDeps): void {
     updateProgressBox.classList.remove("hidden");
     updateStatusEl.textContent = "正在连接下载线路（支持断点续传与 SHA-256 校验）...";
     try {
-      await invoke("install_update", {
-        downloadUrl: pendingDownloadUrl,
-        expectedSize: pendingExpectedSize,
-        routeMode: deps.getRouteMode(),
-      });
+      await installUpdate(pendingDownloadUrl, pendingExpectedSize, deps.getRouteMode());
     } catch (e) {
       isUpdating = false;
       btnDoUpdate.textContent = "重试继续下载（断点续传）";
@@ -182,7 +173,7 @@ export function initUpdaterUi(deps: UpdaterUiDeps): void {
 
   btnPauseUpdate.onclick = async () => {
     try {
-      await invoke("pause_update");
+      await pauseUpdate();
     } catch {
       // ignore
     }
@@ -190,7 +181,7 @@ export function initUpdaterUi(deps: UpdaterUiDeps): void {
 
   btnCancelUpdate.onclick = async () => {
     try {
-      await invoke("cancel_update");
+      await cancelUpdate();
       renderUpdateProgress({
         downloaded: 0,
         total: pendingExpectedSize,

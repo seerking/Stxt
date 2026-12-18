@@ -1,15 +1,10 @@
 import { EditorView } from "@codemirror/view";
-import { invoke } from "@tauri-apps/api/core";
 import { Marked } from "marked";
 import DOMPurify from "dompurify";
 import { ImageLightbox } from "./imageViewer";
+import { resolveImageMedia } from "./ipc/files";
+import { openExternalUrl } from "./ipc/system";
 import { formatError, showToast } from "./toast";
-
-interface ImageMediaResult {
-  url: string;
-  size_bytes: number;
-  mime: string;
-}
 
 function escapeHtml(raw: string): string {
   return raw
@@ -365,7 +360,7 @@ export class MarkdownPreviewController {
         }
         if (/^(https?:|mailto:)/i.test(href)) {
           if (isTauriRuntime()) {
-            void invoke("open_external_url", { url: href }).catch((err) => {
+            void openExternalUrl(href).catch((err) => {
               showToast(`打开链接失败：${formatError(err)}`, "error");
             });
           } else {
@@ -389,7 +384,7 @@ export class MarkdownPreviewController {
         if (cached) {
           imgEl.src = cached;
         } else {
-          void invoke<ImageMediaResult>("resolve_image_media", { path: targetPath })
+          void resolveImageMedia(targetPath)
             .then((res) => {
               this.cacheImageUrl(cacheKey, res.url);
               if (imgEl.isConnected) {

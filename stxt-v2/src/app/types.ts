@@ -7,28 +7,9 @@ import type { RemoteTabSource, SftpTabState } from "../sftpTypes";
 export type MarkdownPreviewController = import("../markdownPreview").MarkdownPreviewController;
 export type SftpWorkspaceController = import("../sftpPanel").SftpWorkspaceController;
 
-export type EolMode = "CRLF" | "LF";
-
-export interface FileMeta {
-  exists: boolean;
-  mtime_ms: number;
-  size_bytes: number;
-}
-
-export interface FileReadResult {
-  content: string;
-  encoding: string;
-  eol?: EolMode;
-  mtime_ms?: number;
-  size_bytes?: number;
-  detected_image_mime?: string;
-}
-
-export interface ImageMediaResult {
-  url: string;
-  size_bytes: number;
-  mime: string;
-}
+// IPC 载荷类型统一定义在 ipc/types.ts（与 Rust serde 结构体对齐），此处 re-export 保持现有 import 不变。
+export type { CustomFontInfo, EolMode, FileMeta, FileReadResult, ImageMediaResult } from "../ipc/types";
+import type { EolMode } from "../ipc/types";
 
 export type ViewMode = "edit" | "md-read" | "md-split";
 
@@ -50,12 +31,6 @@ export interface TabItem {
   imageData?: ImageTabData;
   remote?: RemoteTabSource;
   sftpState?: SftpTabState;
-}
-
-export interface CustomFontInfo {
-  name: string;
-  file_name: string;
-  ext: string;
 }
 
 export type PendingConfirmAction =

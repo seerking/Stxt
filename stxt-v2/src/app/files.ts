@@ -9,9 +9,15 @@ import { formatError, showToast } from "../toast";
 import type { AppContext } from "./context";
 import { queryDropOverlayDom } from "./dom";
 import { RECENT_STORAGE_KEY } from "./state";
-import type { FileMeta, FileReadResult, ImageMediaResult, TabItem } from "./types";
+import {
+  listSiblingImages,
+  readTextFile,
+  resolveImageMedia,
+  statFile,
+  writeTextFile,
+} from "../ipc/files";
+import type { TabItem } from "./types";
 import { isTauriRuntime, normalizePathKey, resolveEol } from "./utils";
-import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 
 export function registerFiles(ctx: AppContext): void {
@@ -87,14 +93,14 @@ export function registerFiles(ctx: AppContext): void {
     try {
       const res = tab.remote
         ? await sftpApi.readImageFile(tab.remote.sessionId, tab.remote.remotePath)
-        : await invoke<ImageMediaResult>("resolve_image_media", { path: tab.path });
+        : await resolveImageMedia(tab.path);
       tab.imageData.dataUrl = res.url;
       tab.imageData.sizeBytes = res.size_bytes;
       tab.imageData.mime = res.mime;
       try {
         const siblings = tab.remote
           ? await sftpApi.listSiblingImages(tab.remote.sessionId, tab.remote.remotePath)
-          : await invoke<string[]>("list_sibling_images", { path: tab.path });
+          : await listSiblingImages(tab.path);
         tab.imageData.siblings = siblings;
         const needle = tab.remote ? tab.remote.remotePath : tab.path!;
         tab.imageData.siblingIndex = siblings.findIndex(
@@ -124,7 +130,7 @@ export function registerFiles(ctx: AppContext): void {
     try {
       const res = tab.remote
         ? await sftpApi.readImageFile(tab.remote.sessionId, nextPath)
-        : await invoke<ImageMediaResult>("resolve_image_media", { path: nextPath });
+        : await resolveImageMedia(nextPath);
       if (tab.remote) {
         tab.remote = { ...tab.remote, remotePath: nextPath };
         tab.path = makeRemoteVirtualPath(tab.remote.siteLabel, nextPath);
@@ -158,7 +164,7 @@ export function registerFiles(ctx: AppContext): void {
     try {
       const res = tab.remote
         ? await sftpApi.readTextFile(tab.remote.sessionId, tab.remote.remotePath)
-        : await invoke<FileReadResult>("read_text_file", { path: tab.path! });
+        : await readTextFile(tab.path!);
       tab.encoding = res.encoding;
       tab.eol = resolveEol(res.eol);
       tab.dirty = false;
@@ -186,7 +192,7 @@ export function registerFiles(ctx: AppContext): void {
     if (tab.diskMtimeMs === null) return;
     if (ctx.savingTabIds.has(tab.id)) return;
     try {
-      const meta = await invoke<FileMeta>("stat_file", { path: tab.path });
+      const meta = await statFile(tab.path);
       if (!meta.exists) return;
       const changed =
         meta.mtime_ms !== tab.diskMtimeMs ||
@@ -229,7 +235,7 @@ export function registerFiles(ctx: AppContext): void {
       }
       return;
     }
-    const res = await invoke<FileReadResult>("read_text_file", { path: p });
+    const res = await readTextFile(p);
     if (res.detected_image_mime) {
       if (lazyIfImage) {
         ctx.createImageTab(name, p, undefined, false);
@@ -365,7 +371,7 @@ export function registerFiles(ctx: AppContext): void {
     // 保存前最后一道外部修改闸门：避免静默覆盖外部程序已保存的变更
     if (isSameExistingTarget && !skipExternalCheck && tab.diskMtimeMs !== null && isTauriRuntime()) {
       try {
-        const diskMeta = await invoke<FileMeta>("stat_file", { path: targetPath });
+        const diskMeta = await statFile(targetPath);
         if (
           diskMeta.exists &&
           (diskMeta.mtime_ms !== tab.diskMtimeMs ||
@@ -396,12 +402,7 @@ export function registerFiles(ctx: AppContext): void {
 
     ctx.savingTabIds.add(tabId);
     try {
-      const newMeta = await invoke<FileMeta>("write_text_file", {
-        path: targetPath,
-        content,
-        encoding: tab.encoding,
-        eol: tab.eol,
-      });
+      const newMeta = await writeTextFile(targetPath, content, tab.encoding, tab.eol);
       tab.remote = undefined;
       tab.path = targetPath;
       tab.title = targetPath.split(/[\\/]/).pop() || targetPath;
