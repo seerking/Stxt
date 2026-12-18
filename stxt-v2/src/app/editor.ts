@@ -1,0 +1,118 @@
+// 编辑器核心：EditorState 创建、草稿/高亮持久化调度。
+import { cachedLangExtension, detectFileTypeFromName } from "../fileTypes";
+import type { FileTypeId } from "../fileTypes";
+import { hasHighlights, highlightField, loadSavedHighlights, saveHighlightsForPath, setHighlightsEffect } from "../highlighter";
+import { scheduleDraftSave, schedulePortableStoreSync } from "../persistence";
+import type { AppContext } from "./context";
+import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
+import { searchKeymap } from "@codemirror/search";
+import { EditorState } from "@codemirror/state";
+import { oneDark } from "@codemirror/theme-one-dark";
+import { EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
+
+export function registerEditor(ctx: AppContext): void {
+  function isMarkdownFile(path: string | null, title?: string): boolean {
+    return detectFileTypeFromName(path || title) === "md";
+  }
+
+  function scheduleHighlightPersist(tabId: number, path: string | null, state: EditorState) {
+    if (!path || !hasHighlights(state)) return;
+    const prev = ctx.highlightSaveTimers.get(tabId);
+    if (prev !== undefined) window.clearTimeout(prev);
+    const timer = window.setTimeout(() => {
+      ctx.highlightSaveTimers.delete(tabId);
+      const tab = ctx.tabs.find((t) => t.id === tabId);
+      if (tab && tab.kind === "text" && tab.path) {
+        saveHighlightsForPath(tab.path, tab.id === ctx.activeTabId ? ctx.editorView.state : tab.state);
+        schedulePortableStoreSync();
+      }
+    }, 500);
+    ctx.highlightSaveTimers.set(tabId, timer);
+  }
+
+  function scheduleTabDraft(tabId: number) {
+    scheduleDraftSave(tabId, () => {
+      const tab = ctx.tabs.find((t) => t.id === tabId);
+      if (!tab || tab.kind !== "text" || !tab.dirty) return null;
+      const state = tab.id === ctx.activeTabId ? ctx.editorView.state : tab.state;
+      return {
+        id: tab.draftId,
+        path: tab.path,
+        title: tab.title,
+        content: state.doc.toString(),
+        encoding: tab.encoding,
+        eol: tab.eol,
+        file_type: tab.fileType,
+        updated_at_ms: Date.now(),
+      };
+    });
+  }
+
+  function createEditorState(content: string, path: string | null, fileType: FileTypeId = detectFileTypeFromName(path)): EditorState {
+    const baseState = EditorState.create({
+      doc: content,
+      extensions: [
+        lineNumbers(),
+        highlightActiveLineGutter(),
+        highlightActiveLine(),
+        highlightField,
+        history(),
+        keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
+        ctx.langCompartment.of(cachedLangExtension(fileType)),
+        ctx.wrapCompartment.of(ctx.wordWrapEnabled ? EditorView.lineWrapping : []),
+        ctx.themeCompartment.of(ctx.isDark ? oneDark : []),
+        EditorView.updateListener.of((update) => {
+          const tab = ctx.getActiveTab();
+          if (!tab || tab.kind !== "text") return;
+          if (update.docChanged) {
+            const wasDirty = tab.dirty;
+            tab.dirty = true;
+            tab.state = update.state;
+            if (!wasDirty) {
+              ctx.renderTabs();
+            }
+            if (tab.viewMode !== "edit") {
+              if (ctx.markdownPreview) {
+                ctx.markdownPreview.scheduleUpdate();
+              } else {
+                ctx.updatePreview(true);
+              }
+            }
+            ctx.scheduleAutoSave(tab.id);
+            ctx.scheduleTabDraft(tab.id);
+            ctx.scheduleHighlightPersist(tab.id, tab.path, update.state);
+          } else if (update.selectionSet || update.transactions.some((tr) => tr.effects.length > 0)) {
+            tab.state = update.state;
+          }
+          ctx.updateStatusBar();
+        }),
+      ],
+    });
+
+    const saved = loadSavedHighlights(path, baseState.doc.length);
+    if (saved.length > 0) {
+      return baseState.update({ effects: setHighlightsEffect.of(saved) }).state;
+    }
+    return baseState;
+  }
+
+  function ensureEditableModeForAction() {
+    const tab = ctx.getActiveTab();
+    if (tab && tab.viewMode === "md-read") {
+      ctx.applyViewMode("md-split", true);
+    }
+  }
+
+  ctx.isMarkdownFile = isMarkdownFile;
+  ctx.scheduleHighlightPersist = scheduleHighlightPersist;
+  ctx.scheduleTabDraft = scheduleTabDraft;
+  ctx.createEditorState = createEditorState;
+  ctx.ensureEditableModeForAction = ensureEditableModeForAction;
+}
+
+export function initEditorView(ctx: AppContext): void {
+  ctx.editorView = new EditorView({
+    state: ctx.createEditorState("", null, "txt"),
+    parent: ctx.editorPane,
+  });
+}

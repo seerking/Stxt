@@ -1,0 +1,315 @@
+// 标签页：渲染、切换、新建（文本/图片/SFTP/远程）与文件类型切换。
+import { buildUntitledTitle, cachedLangExtension, detectFileTypeFromName, replaceUntitledExtension } from "../fileTypes";
+import type { FileTypeId } from "../fileTypes";
+import { createDefaultImageData, isImageFile } from "../imageViewer";
+import type { ImageTabData } from "../imageViewer";
+import { sftpApi } from "../sftpClient";
+import { createInitialSftpTabState, makeRemoteVirtualPath } from "../sftpTypes";
+import type { RemoteTabSource } from "../sftpTypes";
+import { formatError, showToast } from "../toast";
+import type { AppContext } from "./context";
+import type { EolMode, TabItem, ViewMode } from "./types";
+import { defaultEolForPlatform, resolveEol } from "./utils";
+import { oneDark } from "@codemirror/theme-one-dark";
+import { EditorView } from "@codemirror/view";
+
+export function registerTabs(ctx: AppContext): void {
+  function getActiveTab(): TabItem | undefined {
+    return ctx.tabs.find((t) => t.id === ctx.activeTabId);
+  }
+
+  function renderTabs() {
+    ctx.tabsContainer.innerHTML = "";
+    for (const tab of ctx.tabs) {
+      const el = document.createElement("div");
+      el.className = `tab-item${tab.id === ctx.activeTabId ? " active" : ""}${tab.kind === "sftp" ? " tab-sftp" : ""}${tab.remote ? " tab-remote" : ""}`;
+      el.onclick = () => ctx.switchTab(tab.id);
+      el.onmousedown = (e) => {
+        if (e.button === 1) {
+          e.preventDefault();
+          ctx.closeTab(tab.id);
+        }
+      };
+
+      if (tab.kind === "sftp") {
+        const dot = document.createElement("span");
+        dot.className = `sftp-tab-dot ${tab.sftpState?.connected ? "connected" : "disconnected"}`;
+        el.appendChild(dot);
+      } else if (tab.dirty) {
+        const dot = document.createElement("span");
+        dot.className = "tab-dirty";
+        el.appendChild(dot);
+      }
+
+      if (tab.remote) {
+        const badge = document.createElement("span");
+        badge.className = "tab-remote-badge";
+        badge.textContent = "SFTP";
+        badge.title = `${tab.remote.siteLabel}:${tab.remote.remotePath}`;
+        el.appendChild(badge);
+      }
+
+      const title = document.createElement("span");
+      title.className = "tab-title";
+      title.textContent = tab.title;
+      el.appendChild(title);
+
+      const closeBtn = document.createElement("button");
+      closeBtn.className = "tab-close";
+      closeBtn.title = "关闭标签";
+      closeBtn.innerHTML =
+        '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
+      closeBtn.onclick = (e) => {
+        e.stopPropagation();
+        ctx.closeTab(tab.id);
+      };
+      el.appendChild(closeBtn);
+
+      ctx.tabsContainer.appendChild(el);
+    }
+  }
+
+  function switchTab(id: number) {
+    const current = ctx.getActiveTab();
+    if (current && current.kind === "text") {
+      current.state = ctx.editorView.state;
+    }
+    const target = ctx.tabs.find((t) => t.id === id);
+    if (!target) return;
+    ctx.activeTabId = id;
+    if (target.kind === "sftp") {
+      ctx.renderTabs();
+      ctx.applyViewMode("edit", false);
+      if (target.sftpState) {
+        const state = target.sftpState;
+        void ctx.ensureSftpController()
+          .then((ctrl) => {
+            // 加载期间可能已切走或关闭该标签，只绑定仍激活的标签
+            if (ctx.activeTabId === target.id && ctx.tabs.includes(target)) {
+              return ctrl.bindTab(state);
+            }
+          })
+          .catch((err) => showToast(`SFTP 面板加载失败：${formatError(err)}`, "error"));
+      }
+      return;
+    }
+    if (target.kind === "image") {
+      ctx.renderTabs();
+      ctx.applyViewMode("edit", false);
+      if (target.imageData) {
+        ctx.imageViewer.bindTab(target.imageData);
+      }
+      void ctx.ensureImageTabLoaded(target);
+      return;
+    }
+    ctx.editorView.setState(target.state);
+    ctx.editorView.dispatch({
+      effects: [
+        ctx.themeCompartment.reconfigure(ctx.isDark ? oneDark : []),
+        ctx.wrapCompartment.reconfigure(ctx.wordWrapEnabled ? EditorView.lineWrapping : []),
+      ],
+    });
+    ctx.renderTabs();
+    ctx.updateStatusBar();
+    ctx.ensureLangForTab(target);
+    ctx.applyViewMode(target.viewMode, target.viewMode !== "md-read");
+    void ctx.checkExternalModification(target);
+  }
+
+  function createNewTab(
+    title?: string,
+    path: string | null = null,
+    content = "",
+    encoding = ctx.defaultNewEncoding,
+    fileType?: FileTypeId,
+    initialViewMode?: ViewMode,
+    eol: EolMode = defaultEolForPlatform(),
+    diskMeta?: {
+      mtimeMs?: number;
+      sizeBytes?: number;
+      draftId?: string;
+      dirty?: boolean;
+      remote?: RemoteTabSource;
+    }
+  ): TabItem {
+    const id = ctx.nextTabId++;
+    const resolvedType: FileTypeId = fileType ?? detectFileTypeFromName(path || title);
+    const resolvedTitle = title ?? buildUntitledTitle(resolvedType, ctx.tabs.map((t) => t.title));
+    const state = ctx.createEditorState(content, path, resolvedType);
+    const viewMode: ViewMode =
+      initialViewMode ??
+      (resolvedType === "md" && path !== null && ctx.mdDefaultReader ? "md-read" : "edit");
+    const tab: TabItem = {
+      id,
+      draftId: diskMeta?.draftId ?? `draft_${Date.now()}_${id}`,
+      kind: "text",
+      title: resolvedTitle,
+      path,
+      encoding,
+      eol,
+      fileType: resolvedType,
+      dirty: Boolean(diskMeta?.dirty),
+      viewMode,
+      state,
+      diskMtimeMs: diskMeta?.mtimeMs ?? null,
+      diskSizeBytes: diskMeta?.sizeBytes ?? null,
+      externalAlertedMtimeMs: null,
+      remote: diskMeta?.remote,
+    };
+    ctx.tabs.push(tab);
+    ctx.switchTab(id);
+    return tab;
+  }
+
+  function createNewTabByType(typeId: FileTypeId) {
+    const title = buildUntitledTitle(typeId, ctx.tabs.map((t) => t.title));
+    const viewMode: ViewMode = typeId === "md" ? "md-split" : "edit";
+    ctx.createNewTab(title, null, "", ctx.defaultNewEncoding, typeId, viewMode);
+  }
+
+  function setActiveTabFileType(typeId: FileTypeId) {
+    const tab = ctx.getActiveTab();
+    if (!tab || tab.kind !== "text") return;
+    tab.fileType = typeId;
+    if (!tab.path) {
+      const otherTitles = ctx.tabs.filter((t) => t.id !== tab.id).map((t) => t.title);
+      tab.title = replaceUntitledExtension(tab.title, typeId, otherTitles);
+    }
+    ctx.editorView.dispatch({
+      effects: ctx.langCompartment.reconfigure(cachedLangExtension(typeId)),
+    });
+    tab.state = ctx.editorView.state;
+    ctx.ensureLangForTab(tab);
+    ctx.renderTabs();
+    ctx.updateStatusBar();
+    if (tab.viewMode !== "edit") {
+      ctx.updatePreview();
+    }
+  }
+
+  function createImageTab(
+    title: string,
+    path: string | null,
+    initialData?: Partial<ImageTabData>,
+    activate = true,
+    remote?: RemoteTabSource
+  ): TabItem {
+    const id = ctx.nextTabId++;
+    const imageData = { ...createDefaultImageData(), bgMode: ctx.defaultImageBg, ...initialData };
+    const tab: TabItem = {
+      id,
+      draftId: `img_${id}`,
+      kind: "image",
+      title,
+      path,
+      encoding: "IMG",
+      eol: defaultEolForPlatform(),
+      fileType: "txt",
+      dirty: false,
+      viewMode: "edit",
+      state: ctx.createEditorState("", null, "txt"),
+      diskMtimeMs: null,
+      diskSizeBytes: null,
+      externalAlertedMtimeMs: null,
+      imageData,
+      remote,
+    };
+    ctx.tabs.push(tab);
+    if (activate) {
+      ctx.switchTab(id);
+    } else {
+      ctx.renderTabs();
+    }
+    return tab;
+  }
+
+  function openSftpTab(autoOpenConnect = true): TabItem {
+    const id = ctx.nextTabId++;
+    const sessionId = `sftp_${Date.now()}_${id}`;
+    const sftpState = createInitialSftpTabState(sessionId, ctx.sftpShowHidden);
+    ctx.sftpController?.registerTabState(sftpState);
+    const tab: TabItem = {
+      id,
+      draftId: `sftp_${id}`,
+      kind: "sftp",
+      title: "SFTP 管理器",
+      path: null,
+      encoding: "UTF-8",
+      eol: "LF",
+      fileType: "txt",
+      dirty: false,
+      viewMode: "edit",
+      state: ctx.createEditorState("", null, "txt"),
+      diskMtimeMs: null,
+      diskSizeBytes: null,
+      externalAlertedMtimeMs: null,
+      sftpState,
+    };
+    ctx.tabs.push(tab);
+    ctx.switchTab(id);
+    if (autoOpenConnect) {
+      void ctx.ensureSftpController()
+        .then((ctrl) => {
+          if (ctx.tabs.includes(tab) && ctx.activeTabId === tab.id) {
+            return ctrl.openConnectModal();
+          }
+        })
+        .catch((err) => showToast(`SFTP 面板加载失败：${formatError(err)}`, "error"));
+    }
+    return tab;
+  }
+
+  async function openRemoteFile(
+    sessionId: string,
+    siteLabel: string,
+    remotePath: string,
+    name: string
+  ) {
+    const existing = ctx.tabs.find(
+      (t) => t.remote?.sessionId === sessionId && t.remote?.remotePath === remotePath
+    );
+    if (existing) {
+      ctx.switchTab(existing.id);
+      return;
+    }
+    const virtualPath = makeRemoteVirtualPath(siteLabel, remotePath);
+    const remote: RemoteTabSource = { sessionId, siteLabel, remotePath };
+    if (isImageFile(remotePath, name)) {
+      ctx.createImageTab(name, virtualPath, undefined, true, remote);
+      return;
+    }
+    try {
+      const res = await sftpApi.readTextFile(sessionId, remotePath);
+      if (res.detected_image_mime) {
+        ctx.createImageTab(name, virtualPath, undefined, true, remote);
+        return;
+      }
+      ctx.createNewTab(
+        name,
+        virtualPath,
+        res.content,
+        res.encoding,
+        detectFileTypeFromName(name),
+        undefined,
+        resolveEol(res.eol),
+        {
+          mtimeMs: res.mtime_ms,
+          sizeBytes: res.size_bytes,
+          remote,
+        }
+      );
+    } catch (e) {
+      showToast(`打开远程文件失败 (${name})：${formatError(e)}`, "error");
+    }
+  }
+
+  ctx.getActiveTab = getActiveTab;
+  ctx.renderTabs = renderTabs;
+  ctx.switchTab = switchTab;
+  ctx.createNewTab = createNewTab;
+  ctx.createNewTabByType = createNewTabByType;
+  ctx.setActiveTabFileType = setActiveTabFileType;
+  ctx.createImageTab = createImageTab;
+  ctx.openSftpTab = openSftpTab;
+  ctx.openRemoteFile = openRemoteFile;
+}
