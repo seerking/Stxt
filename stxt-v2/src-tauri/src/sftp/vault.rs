@@ -1,3 +1,4 @@
+use crate::error::AppError;
 use crate::fs_ops::atomic_write_bytes;
 use aes_gcm::{
     aead::{Aead, Generate, KeyInit},
@@ -126,7 +127,7 @@ fn random_salt_16() -> [u8; 16] {
     salt
 }
 
-fn derive_key(master_password: &str, salt: &[u8; 16]) -> Result<Zeroizing<[u8; 32]>, String> {
+fn derive_key(master_password: &str, salt: &[u8; 16]) -> Result<Zeroizing<[u8; 32]>, AppError> {
     let mut out = Zeroizing::new([0u8; 32]);
     Argon2::default()
         .hash_password_into(master_password.as_bytes(), salt, out.as_mut())
@@ -138,7 +139,7 @@ fn encrypt_payload(
     key: &[u8; 32],
     salt: &[u8; 16],
     payload: &VaultPayload,
-) -> Result<VaultFile, String> {
+) -> Result<VaultFile, AppError> {
     let plain = Zeroizing::new(
         serde_json::to_vec(payload).map_err(|e| format!("序列化站点数据失败: {e}"))?,
     );
@@ -156,7 +157,7 @@ fn encrypt_payload(
     })
 }
 
-fn decrypt_payload(key: &[u8; 32], file: &VaultFile) -> Result<VaultPayload, String> {
+fn decrypt_payload(key: &[u8; 32], file: &VaultFile) -> Result<VaultPayload, AppError> {
     let nonce_vec = BASE64
         .decode(&file.nonce_b64)
         .map_err(|_| "站点加密库格式损坏（无效 nonce）".to_string())?;
@@ -175,28 +176,28 @@ fn decrypt_payload(key: &[u8; 32], file: &VaultFile) -> Result<VaultPayload, Str
             .map_err(|_| "主密码错误或站点库数据已被篡改".to_string())?,
     );
     serde_json::from_slice::<VaultPayload>(plain.as_slice())
-        .map_err(|e| format!("解析站点数据失败: {e}"))
+        .map_err(|e| format!("解析站点数据失败: {e}")).map_err(AppError::from)
 }
 
 fn vault_path(data_dir: &Path) -> std::path::PathBuf {
     data_dir.join(VAULT_FILE_NAME)
 }
 
-fn write_vault_file(data_dir: &Path, vf: &VaultFile) -> Result<(), String> {
+fn write_vault_file(data_dir: &Path, vf: &VaultFile) -> Result<(), AppError> {
     let bytes = serde_json::to_vec_pretty(vf).map_err(|e| format!("序列化加密库失败: {e}"))?;
     atomic_write_bytes(&vault_path(data_dir), &bytes)
 }
 
-fn read_vault_file(data_dir: &Path) -> Result<VaultFile, String> {
+fn read_vault_file(data_dir: &Path) -> Result<VaultFile, AppError> {
     let p = vault_path(data_dir);
     let bytes = fs::read(&p).map_err(|e| format!("读取站点加密库失败: {e}"))?;
     serde_json::from_slice::<VaultFile>(&bytes)
-        .map_err(|e| format!("解析站点加密库文件失败: {e}"))
+        .map_err(|e| format!("解析站点加密库文件失败: {e}")).map_err(AppError::from)
 }
 
-fn validate_master_password(pw: &str) -> Result<(), String> {
+fn validate_master_password(pw: &str) -> Result<(), AppError> {
     if pw.chars().count() < MIN_MASTER_PASSWORD_LEN {
-        return Err(format!("主密码长度至少为 {MIN_MASTER_PASSWORD_LEN} 位"));
+        return Err(AppError::from(format!("主密码长度至少为 {MIN_MASTER_PASSWORD_LEN} 位")));
     }
     Ok(())
 }
@@ -218,10 +219,10 @@ impl VaultStore {
         }
     }
 
-    pub fn init(&mut self, data_dir: &Path, master_password: &str) -> Result<VaultStatus, String> {
+    pub fn init(&mut self, data_dir: &Path, master_password: &str) -> Result<VaultStatus, AppError> {
         validate_master_password(master_password)?;
         if vault_path(data_dir).is_file() {
-            return Err("主密码库已存在，请先解锁或选择重置".to_string());
+            return Err(AppError::from("主密码库已存在，请先解锁或选择重置".to_string()));
         }
         let salt = random_salt_16();
         let key = derive_key(master_password, &salt)?;
@@ -240,10 +241,10 @@ impl VaultStore {
         &mut self,
         data_dir: &Path,
         master_password: &str,
-    ) -> Result<Vec<SiteSummary>, String> {
+    ) -> Result<Vec<SiteSummary>, AppError> {
         let vf = read_vault_file(data_dir)?;
         if vf.version != VAULT_VERSION {
-            return Err(format!("不支持的站点库版本: {}", vf.version));
+            return Err(AppError::from(format!("不支持的站点库版本: {}", vf.version)));
         }
         let salt_vec = BASE64
             .decode(&vf.salt_b64)
@@ -271,7 +272,7 @@ impl VaultStore {
         data_dir: &Path,
         old_password: &str,
         new_password: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), AppError> {
         validate_master_password(new_password)?;
         // Verify old password against file on disk
         let vf = read_vault_file(data_dir)?;
@@ -296,7 +297,7 @@ impl VaultStore {
         Ok(())
     }
 
-    pub fn reset(&mut self, data_dir: &Path) -> Result<(), String> {
+    pub fn reset(&mut self, data_dir: &Path) -> Result<(), AppError> {
         self.unlocked = None;
         let p = vault_path(data_dir);
         if p.exists() {
@@ -305,7 +306,7 @@ impl VaultStore {
         Ok(())
     }
 
-    pub fn list_sites(&self) -> Result<Vec<SiteSummary>, String> {
+    pub fn list_sites(&self) -> Result<Vec<SiteSummary>, AppError> {
         let u = self
             .unlocked
             .as_ref()
@@ -313,7 +314,7 @@ impl VaultStore {
         Ok(u.sites.iter().map(SiteSummary::from).collect())
     }
 
-    pub fn get_site_full(&self, id: &str) -> Result<SiteProfile, String> {
+    pub fn get_site_full(&self, id: &str) -> Result<SiteProfile, AppError> {
         let u = self
             .unlocked
             .as_ref()
@@ -322,14 +323,14 @@ impl VaultStore {
             .iter()
             .find(|s| s.id == id)
             .cloned()
-            .ok_or_else(|| "未找到指定 SFTP 站点".to_string())
+            .ok_or_else(|| "未找到指定 SFTP 站点".to_string()).map_err(AppError::from)
     }
 
     pub fn save_site(
         &mut self,
         data_dir: &Path,
         input: SiteSaveInput,
-    ) -> Result<SiteSummary, String> {
+    ) -> Result<SiteSummary, AppError> {
         let u = self
             .unlocked
             .as_mut()
@@ -337,10 +338,10 @@ impl VaultStore {
         let host = input.host.trim().to_string();
         let username = input.username.trim().to_string();
         if host.is_empty() {
-            return Err("服务器主机地址不能为空".to_string());
+            return Err(AppError::from("服务器主机地址不能为空".to_string()));
         }
         if username.is_empty() {
-            return Err("登录用户名不能为空".to_string());
+            return Err(AppError::from("登录用户名不能为空".to_string()));
         }
         let port = if input.port == 0 { 22 } else { input.port };
         let name = if input.name.trim().is_empty() {
@@ -408,7 +409,7 @@ impl VaultStore {
         Ok(saved_summary)
     }
 
-    pub fn delete_site(&mut self, data_dir: &Path, id: &str) -> Result<(), String> {
+    pub fn delete_site(&mut self, data_dir: &Path, id: &str) -> Result<(), AppError> {
         let u = self
             .unlocked
             .as_mut()

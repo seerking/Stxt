@@ -1,5 +1,5 @@
 // 便携存储 / 崩溃草稿 command 的类型化封装（storage.rs）。
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./errors";
 import type { DataDirInfo, DraftEntry } from "./types";
 
 /** 当前前端未调用，保留封装与 Rust command 对齐。 */

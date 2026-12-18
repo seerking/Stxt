@@ -1,5 +1,5 @@
 // 自动更新 command 的类型化封装（updater.rs）。
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./errors";
 import type { UpdateInfo } from "./types";
 
 export function checkUpdate(): Promise<UpdateInfo> {

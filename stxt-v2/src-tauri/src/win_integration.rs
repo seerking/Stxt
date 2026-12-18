@@ -1,3 +1,4 @@
+use crate::error::AppError;
 pub fn is_safe_external_url(url: &str) -> bool {
     let trimmed = url.trim();
     if trimmed.is_empty()
@@ -13,9 +14,9 @@ pub fn is_safe_external_url(url: &str) -> bool {
 }
 
 #[tauri::command]
-pub async fn open_external_url(url: String) -> Result<(), String> {
+pub async fn open_external_url(url: String) -> Result<(), AppError> {
     if !is_safe_external_url(&url) {
-        return Err("仅允许在系统浏览器打开 http / https / mailto 链接".to_string());
+        return Err(AppError::from("仅允许在系统浏览器打开 http / https / mailto 链接".to_string()));
     }
     tauri::async_runtime::spawn_blocking(move || {
         #[cfg(target_os = "windows")]
@@ -51,7 +52,7 @@ pub async fn open_external_url(url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn install_windows_integration() -> Result<String, String> {
+pub async fn install_windows_integration() -> Result<String, AppError> {
     tauri::async_runtime::spawn_blocking(|| {
         #[cfg(target_os = "windows")]
         {
@@ -108,7 +109,7 @@ pub async fn install_windows_integration() -> Result<String, String> {
                     .map_err(|e| format!("{label}失败: {e}"))?;
                 if !out.status.success() {
                     let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                    return Err(format!("{label}失败: {stderr}"));
+                    return Err(AppError::from(format!("{label}失败: {stderr}")));
                 }
             }
             Ok("已注册系统右键菜单（用 Stxt 打开）".to_string())
@@ -121,7 +122,7 @@ pub async fn install_windows_integration() -> Result<String, String> {
 }
 
 #[tauri::command]
-pub async fn uninstall_windows_integration() -> Result<String, String> {
+pub async fn uninstall_windows_integration() -> Result<String, AppError> {
     tauri::async_runtime::spawn_blocking(|| {
         #[cfg(target_os = "windows")]
         {
@@ -139,7 +140,7 @@ pub async fn uninstall_windows_integration() -> Result<String, String> {
                 if stderr.contains("找不到") || stderr.to_ascii_lowercase().contains("unable to find") {
                     return Ok("系统右键菜单未注册或已移除".to_string());
                 }
-                return Err(format!("移除右键菜单失败: {stderr}"));
+                return Err(AppError::from(format!("移除右键菜单失败: {stderr}")));
             }
             Ok("已移除系统右键菜单（用 Stxt 打开）".to_string())
         }

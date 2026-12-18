@@ -1,3 +1,4 @@
+use crate::error::AppError;
 use crate::fs_ops::{
     atomic_write_bytes, decode_bytes_auto, decode_bytes_with_encoding, default_eol, detect_eol,
     detect_image_mime_from_bytes, detect_unsupported_image_format, encode_text_lossless,
@@ -209,7 +210,7 @@ async fn establish_connection(
     data_dir: PathBuf,
     creds: &SessionCredentials,
     trust_host_key: Option<String>,
-) -> Result<Result<(Handle<SftpClientHandler>, Arc<SftpSession>, String), HostKeyChallenge>, String> {
+) -> Result<Result<(Handle<SftpClientHandler>, Arc<SftpSession>, String), HostKeyChallenge>, AppError> {
     let challenge_slot = Arc::new(Mutex::new(None));
     let handler = SftpClientHandler {
         data_dir,
@@ -234,13 +235,13 @@ async fn establish_connection(
                     return Ok(Err(challenge));
                 }
             }
-            return Err(format!("连接服务器 {}:{} 失败: {e}", creds.host, creds.port));
+            return Err(AppError::from(format!("连接服务器 {}:{} 失败: {e}", creds.host, creds.port)));
         }
         Err(_) => {
-            return Err(format!(
+            return Err(AppError::from(format!(
                 "连接服务器 {}:{} 超时（{CONNECT_TIMEOUT_SECS}s）",
                 creds.host, creds.port
-            ));
+            )));
         }
     };
 
@@ -253,7 +254,7 @@ async fn establish_connection(
     .map_err(|e| format!("SSH 认证失败: {e}"))?;
 
     if !auth.success() {
-        return Err("用户名或密码错误，服务器拒绝了认证".to_string());
+        return Err(AppError::from("用户名或密码错误，服务器拒绝了认证".to_string()));
     }
 
     let channel = ssh
@@ -351,7 +352,7 @@ impl SessionPool {
         data_dir: PathBuf,
         creds: SessionCredentials,
         trust_host_key: Option<String>,
-    ) -> Result<ConnectOutcome, String> {
+    ) -> Result<ConnectOutcome, AppError> {
         match establish_connection(data_dir.clone(), &creds, trust_host_key).await? {
             Ok((ssh, sftp, home_dir)) => {
                 let outcome = ConnectOutcome::Connected {
@@ -388,14 +389,14 @@ impl SessionPool {
         }
     }
 
-    async fn get_session_cell(&self, session_id: &str) -> Result<Arc<AsyncMutex<ActiveSession>>, String> {
+    async fn get_session_cell(&self, session_id: &str) -> Result<Arc<AsyncMutex<ActiveSession>>, AppError> {
         let map = self.sessions.lock().await;
         map.get(session_id)
             .cloned()
-            .ok_or_else(|| "SFTP 会话未连接或已断开，请重新连接".to_string())
+            .ok_or_else(|| "SFTP 会话未连接或已断开，请重新连接".to_string()).map_err(AppError::from)
     }
 
-    pub async fn get_sftp(&self, session_id: &str) -> Result<(Arc<SftpSession>, u64), String> {
+    pub async fn get_sftp(&self, session_id: &str) -> Result<(Arc<SftpSession>, u64), AppError> {
         let cell = self.get_session_cell(session_id).await?;
         let guard = cell.lock().await;
         Ok((guard.sftp.clone(), guard.generation))
@@ -405,7 +406,7 @@ impl SessionPool {
         &self,
         session_id: &str,
         failed_generation: u64,
-    ) -> Result<Arc<SftpSession>, String> {
+    ) -> Result<Arc<SftpSession>, AppError> {
         let cell = self.get_session_cell(session_id).await?;
         let mut guard = cell.lock().await;
         if guard.generation > failed_generation {
@@ -421,7 +422,7 @@ impl SessionPool {
                 guard.generation += 1;
                 Ok(sftp)
             }
-            Err(_) => Err("重连失败：服务器主机指纹已变更，请手动断开后重新连接确认".to_string()),
+            Err(_) => Err(AppError::from("重连失败：服务器主机指纹已变更，请手动断开后重新连接确认".to_string())),
         }
     }
 
@@ -429,7 +430,7 @@ impl SessionPool {
         &self,
         session_id: &str,
         op: F,
-    ) -> Result<T, String>
+    ) -> Result<T, AppError>
     where
         F: Fn(Arc<SftpSession>) -> Fut,
         Fut: std::future::Future<Output = Result<T, SftpError>>,
@@ -439,9 +440,9 @@ impl SessionPool {
             Ok(v) => Ok(v),
             Err(e) if is_reconnectable_error(&e) => {
                 let fresh = self.reconnect_if_stale(session_id, gen).await?;
-                op(fresh).await.map_err(|e2| format_sftp_error(&e2))
+                op(fresh).await.map_err(|e2| format_sftp_error(&e2)).map_err(AppError::from)
             }
-            Err(e) => Err(format_sftp_error(&e)),
+            Err(e) => Err(AppError::from(format_sftp_error(&e))),
         }
     }
 
@@ -450,7 +451,7 @@ impl SessionPool {
         session_id: &str,
         path: &str,
         show_hidden: bool,
-    ) -> Result<RemoteDirListing, String> {
+    ) -> Result<RemoteDirListing, AppError> {
         let req_path = path.trim().to_string();
         self.run_with_reconnect(session_id, move |sftp| {
             let req = req_path.clone();
@@ -538,7 +539,7 @@ impl SessionPool {
         .await
     }
 
-    pub async fn stat(&self, session_id: &str, path: &str) -> Result<RemoteFileMeta, String> {
+    pub async fn stat(&self, session_id: &str, path: &str) -> Result<RemoteFileMeta, AppError> {
         let norm = normalize_remote_path(path);
         self.run_with_reconnect(session_id, move |sftp| {
             let p = norm.clone();
@@ -567,7 +568,7 @@ impl SessionPool {
         .await
     }
 
-    pub async fn create_dir(&self, session_id: &str, path: &str) -> Result<(), String> {
+    pub async fn create_dir(&self, session_id: &str, path: &str) -> Result<(), AppError> {
         let norm = normalize_remote_path(path);
         self.run_with_reconnect(session_id, move |sftp| {
             let p = norm.clone();
@@ -576,7 +577,7 @@ impl SessionPool {
         .await
     }
 
-    pub async fn create_file(&self, session_id: &str, path: &str) -> Result<(), String> {
+    pub async fn create_file(&self, session_id: &str, path: &str) -> Result<(), AppError> {
         let norm = normalize_remote_path(path);
         self.run_with_reconnect(session_id, move |sftp| {
             let p = norm.clone();
@@ -596,7 +597,7 @@ impl SessionPool {
         .await
     }
 
-    pub async fn rename(&self, session_id: &str, from: &str, to: &str) -> Result<(), String> {
+    pub async fn rename(&self, session_id: &str, from: &str, to: &str) -> Result<(), AppError> {
         let from_norm = normalize_remote_path(from);
         let to_norm = normalize_remote_path(to);
         self.run_with_reconnect(session_id, move |sftp| {
@@ -614,11 +615,11 @@ impl SessionPool {
         .await
     }
 
-    pub async fn delete_paths(&self, session_id: &str, paths: Vec<String>) -> Result<(), String> {
+    pub async fn delete_paths(&self, session_id: &str, paths: Vec<String>) -> Result<(), AppError> {
         let norm_paths: Vec<String> = paths.iter().map(|p| normalize_remote_path(p)).collect();
         for p in &norm_paths {
             if p == "/" {
-                return Err("出于安全保护，禁止删除根目录 /".to_string());
+                return Err(AppError::from("出于安全保护，禁止删除根目录 /".to_string()));
             }
         }
         self.run_with_reconnect(session_id, move |sftp| {
@@ -639,7 +640,7 @@ impl SessionPool {
         path: &str,
         mode: u32,
         recursive: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), AppError> {
         let norm = normalize_remote_path(path);
         let safe_mode = mode & 0o7777;
         self.run_with_reconnect(session_id, move |sftp| {
@@ -654,7 +655,7 @@ impl SessionPool {
         session_id: &str,
         path: &str,
         encoding: Option<String>,
-    ) -> Result<FileReadResult, String> {
+    ) -> Result<FileReadResult, AppError> {
         let norm = normalize_remote_path(path);
         self.run_with_reconnect(session_id, move |sftp| {
             let p = norm.clone();
@@ -710,7 +711,7 @@ impl SessionPool {
         content: String,
         encoding: String,
         eol: Option<String>,
-    ) -> Result<FileMeta, String> {
+    ) -> Result<FileMeta, AppError> {
         let normalized = normalize_eol(&content, eol.as_deref());
         let bytes = encode_text_lossless(&normalized, &encoding)?;
         let norm = normalize_remote_path(path);
@@ -779,7 +780,7 @@ impl SessionPool {
         registry: &MediaRegistry,
         session_id: &str,
         path: &str,
-    ) -> Result<ImageMediaResult, String> {
+    ) -> Result<ImageMediaResult, AppError> {
         let norm = normalize_remote_path(path);
         let norm_for_read = norm.clone();
 
@@ -849,7 +850,7 @@ impl SessionPool {
         &self,
         session_id: &str,
         path: &str,
-    ) -> Result<Vec<String>, String> {
+    ) -> Result<Vec<String>, AppError> {
         let norm = normalize_remote_path(path);
         let Some(parent) = parent_remote_path(&norm) else {
             return Ok(vec![norm]);

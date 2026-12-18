@@ -1,3 +1,4 @@
+use crate::error::AppError;
 use crate::fs_ops::{detect_image_mime_for_path, font_mime_for_ext, resolve_custom_fonts_dir};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -140,17 +141,17 @@ fn mtime_tag(meta: &fs::Metadata) -> u64 {
 pub async fn resolve_image_media(
     state: tauri::State<'_, MediaRegistry>,
     path: String,
-) -> Result<ImageMediaResult, String> {
+) -> Result<ImageMediaResult, AppError> {
     let p = PathBuf::from(&path);
     let p_check = p.clone();
     let (size_bytes, vtag, mime) =
-        tauri::async_runtime::spawn_blocking(move || -> Result<(u64, u64, &'static str), String> {
+        tauri::async_runtime::spawn_blocking(move || -> Result<(u64, u64, &'static str), AppError> {
             let meta = fs::metadata(&p_check).map_err(|e| format!("读取图片信息失败: {e}"))?;
             if !meta.is_file() {
-                return Err("目标不是有效图片文件".to_string());
+                return Err(AppError::from("目标不是有效图片文件".to_string()));
             }
             if meta.len() > MAX_IMAGE_BYTES {
-                return Err("图片超过 50MB 限制".to_string());
+                return Err(AppError::from("图片超过 50MB 限制".to_string()));
             }
             let mime = detect_image_mime_for_path(&p_check)
                 .ok_or_else(|| "不支持的图片格式".to_string())?;
@@ -173,9 +174,9 @@ pub async fn resolve_custom_font_url(
     app: tauri::AppHandle,
     state: tauri::State<'_, MediaRegistry>,
     file_name: String,
-) -> Result<String, String> {
+) -> Result<String, AppError> {
     if file_name.contains('/') || file_name.contains('\\') || file_name.contains("..") {
-        return Err("非法字体文件名".to_string());
+        return Err(AppError::from("非法字体文件名".to_string()));
     }
     let dir = resolve_custom_fonts_dir(&app)?;
     let p = dir.join(&file_name);
@@ -187,10 +188,10 @@ pub async fn resolve_custom_font_url(
     let mime = font_mime_for_ext(&ext).ok_or_else(|| "不支持的字体格式".to_string())?;
 
     let p_check = p.clone();
-    let vtag = tauri::async_runtime::spawn_blocking(move || -> Result<u64, String> {
+    let vtag = tauri::async_runtime::spawn_blocking(move || -> Result<u64, AppError> {
         let meta = fs::metadata(&p_check).map_err(|e| format!("读取字体信息失败: {e}"))?;
         if meta.len() > MAX_FONT_BYTES {
-            return Err("字体文件超过 30MB 限制".to_string());
+            return Err(AppError::from("字体文件超过 30MB 限制".to_string()));
         }
         Ok(mtime_tag(&meta))
     })

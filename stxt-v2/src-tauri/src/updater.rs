@@ -1,3 +1,4 @@
+use crate::error::AppError;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
@@ -153,7 +154,7 @@ pub fn parse_sha256_for_asset(sums_text: &str, asset_name: &str) -> Option<Strin
     None
 }
 
-fn sha256_file_hex(path: &Path) -> Result<String, String> {
+fn sha256_file_hex(path: &Path) -> Result<String, AppError> {
     let mut f = File::open(path).map_err(|e| format!("打开待校验文件失败: {e}"))?;
     let mut hasher = Sha256::new();
     let mut buf = [0u8; 65536];
@@ -173,9 +174,9 @@ fn sha256_file_hex(path: &Path) -> Result<String, String> {
     Ok(hex)
 }
 
-fn fetch_sha256_from_github(agent: &ureq::Agent, sha256_url: &str) -> Result<String, String> {
+fn fetch_sha256_from_github(agent: &ureq::Agent, sha256_url: &str) -> Result<String, AppError> {
     if !is_allowed_release_url(sha256_url, "SHA256SUMS.txt") {
-        return Err("非法的校验和下载地址".to_string());
+        return Err(AppError::from("非法的校验和下载地址".to_string()));
     }
     let resp = agent
         .get(sha256_url)
@@ -186,10 +187,10 @@ fn fetch_sha256_from_github(agent: &ureq::Agent, sha256_url: &str) -> Result<Str
         .into_string()
         .map_err(|e| format!("读取 SHA256SUMS.txt 失败: {e}"))?;
     parse_sha256_for_asset(&text, "Stxt.exe")
-        .ok_or_else(|| "SHA256SUMS.txt 中未找到 Stxt.exe 的有效校验值".to_string())
+        .ok_or_else(|| "SHA256SUMS.txt 中未找到 Stxt.exe 的有效校验值".to_string()).map_err(AppError::from)
 }
 
-fn update_part_paths() -> Result<(PathBuf, PathBuf, PathBuf, PathBuf), String> {
+fn update_part_paths() -> Result<(PathBuf, PathBuf, PathBuf, PathBuf), AppError> {
     let exe_path = std::env::current_exe().map_err(|e| e.to_string())?;
     let part_path = exe_path.with_extension("exe.part");
     let meta_path = exe_path.with_extension("exe.part.meta");
@@ -197,7 +198,7 @@ fn update_part_paths() -> Result<(PathBuf, PathBuf, PathBuf, PathBuf), String> {
     Ok((exe_path, part_path, meta_path, new_path))
 }
 
-fn check_exe_dir_writable(exe_path: &Path) -> Result<(), String> {
+fn check_exe_dir_writable(exe_path: &Path) -> Result<(), AppError> {
     let dir = exe_path
         .parent()
         .ok_or_else(|| "无法定位程序所在目录".to_string())?;
@@ -207,16 +208,16 @@ fn check_exe_dir_writable(exe_path: &Path) -> Result<(), String> {
             let _ = fs::remove_file(&probe);
             Ok(())
         }
-        Err(_) => Err(
+        Err(_) => Err(AppError::from(
             "当前程序目录无写入权限（例如 Program Files），请以管理员运行或前往 GitHub Releases 手动更新"
                 .to_string(),
-        ),
+        )),
     }
 }
 
 #[tauri::command]
-pub async fn check_update(state: tauri::State<'_, UpdateState>) -> Result<UpdateInfo, String> {
-    let info_and_rel = tauri::async_runtime::spawn_blocking(move || -> Result<(UpdateInfo, Option<VerifiedRelease>), String> {
+pub async fn check_update(state: tauri::State<'_, UpdateState>) -> Result<UpdateInfo, AppError> {
+    let info_and_rel = tauri::async_runtime::spawn_blocking(move || -> Result<(UpdateInfo, Option<VerifiedRelease>), AppError> {
         let current = env!("CARGO_PKG_VERSION").to_string();
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(10))
@@ -307,7 +308,7 @@ pub async fn check_update(state: tauri::State<'_, UpdateState>) -> Result<Update
 }
 
 #[tauri::command]
-pub fn get_pending_update_progress(download_url: String) -> Result<u64, String> {
+pub fn get_pending_update_progress(download_url: String) -> Result<u64, AppError> {
     if !is_allowed_release_url(&download_url, "Stxt.exe") {
         return Ok(0);
     }
@@ -323,13 +324,13 @@ pub fn get_pending_update_progress(download_url: String) -> Result<u64, String> 
 }
 
 #[tauri::command]
-pub fn pause_update(state: tauri::State<'_, UpdateState>) -> Result<(), String> {
+pub fn pause_update(state: tauri::State<'_, UpdateState>) -> Result<(), AppError> {
     state.paused.store(true, Ordering::SeqCst);
     Ok(())
 }
 
 #[tauri::command]
-pub fn cancel_update(state: tauri::State<'_, UpdateState>) -> Result<(), String> {
+pub fn cancel_update(state: tauri::State<'_, UpdateState>) -> Result<(), AppError> {
     state.canceled.store(true, Ordering::SeqCst);
     // 仅在下载线程未运行时直接删文件，避免 Windows 上共享句柄锁导致删除失败；
     // 若正在下载，下载循环会立即 drop 文件句柄并负责清理。
@@ -350,11 +351,11 @@ pub async fn install_update(
     download_url: String,
     expected_size: Option<u64>,
     route_mode: Option<String>,
-) -> Result<String, String> {
+) -> Result<String, AppError> {
     use tauri::Emitter;
 
     if !is_allowed_release_url(&download_url, "Stxt.exe") {
-        return Err("拒绝下载：非官方 GitHub Release 更新地址".to_string());
+        return Err(AppError::from("拒绝下载：非官方 GitHub Release 更新地址".to_string()));
     }
 
     if state
@@ -362,7 +363,7 @@ pub async fn install_update(
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
-        return Err("更新下载任务已在运行中".to_string());
+        return Err(AppError::from("更新下载任务已在运行中".to_string()));
     }
 
     state.paused.store(false, Ordering::SeqCst);
@@ -373,7 +374,7 @@ pub async fn install_update(
     let expected = expected_size.unwrap_or(0);
 
     let app_handle = app.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+    let result = tauri::async_runtime::spawn_blocking(move || -> Result<String, AppError> {
         use tauri::Manager;
         let upd_state = app_handle.state::<UpdateState>();
         let _guard = RunningGuard(&upd_state.running);
@@ -648,7 +649,7 @@ pub async fn install_update(
         }
 
         if !completed {
-            return Err(format!("下载更新失败（已保留断点，可重试续传）: {last_err}"));
+            return Err(AppError::from(format!("下载更新失败（已保留断点，可重试续传）: {last_err}")));
         }
 
         // 强制 SHA-256 完整性校验，阻断篡改包与损坏包
@@ -656,11 +657,11 @@ pub async fn install_update(
         if actual_sha256 != expected_sha256 {
             let _ = fs::remove_file(&part_path);
             let _ = fs::remove_file(&meta_path);
-            return Err(format!(
+            return Err(AppError::from(format!(
                 "安装包 SHA-256 校验失败，已拒绝安装并清理文件（期望 {}...，实际 {}...）",
                 &expected_sha256[..12],
                 &actual_sha256[..12]
-            ));
+            )));
         }
 
         let _ = fs::remove_file(&meta_path);

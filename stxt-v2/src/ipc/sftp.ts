@@ -1,6 +1,6 @@
 // SFTP command 的类型化封装（src-tauri/src/sftp/mod.rs，共 40 个 command）
 // 与事件监听。参数名按 Tauri 约定 camelCase 传递。
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./errors";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import type {
   ConflictAction,

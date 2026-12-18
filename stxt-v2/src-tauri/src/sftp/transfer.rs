@@ -1,3 +1,4 @@
+use crate::error::AppError;
 use crate::sftp::session::{
     format_sftp_error, join_remote_path, normalize_remote_path, parent_remote_path, SessionPool,
 };
@@ -197,7 +198,7 @@ impl TransferManager {
         None
     }
 
-    pub async fn pause_task(&self, app: &AppHandle, task_id: &str) -> Result<(), String> {
+    pub async fn pause_task(&self, app: &AppHandle, task_id: &str) -> Result<(), AppError> {
         let cell = self
             .find_task(task_id)
             .await
@@ -217,7 +218,7 @@ impl TransferManager {
         app: AppHandle,
         pool: Arc<SessionPool>,
         task_id: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), AppError> {
         let cell = self
             .find_task(task_id)
             .await
@@ -243,7 +244,7 @@ impl TransferManager {
         app: AppHandle,
         pool: Arc<SessionPool>,
         task_id: &str,
-    ) -> Result<(), String> {
+    ) -> Result<(), AppError> {
         let cell = self
             .find_task(task_id)
             .await
@@ -266,7 +267,7 @@ impl TransferManager {
         Ok(())
     }
 
-    pub async fn cancel_task(&self, app: &AppHandle, task_id: &str) -> Result<(), String> {
+    pub async fn cancel_task(&self, app: &AppHandle, task_id: &str) -> Result<(), AppError> {
         let cell = self
             .find_task(task_id)
             .await
@@ -292,7 +293,7 @@ impl TransferManager {
         task_id: &str,
         action: ConflictAction,
         apply_to_all: bool,
-    ) -> Result<(), String> {
+    ) -> Result<(), AppError> {
         let tx = self
             .pending_conflicts
             .lock()
@@ -311,7 +312,7 @@ impl TransferManager {
         direction: TransferDirection,
         source_paths: Vec<String>,
         dest_dir: String,
-    ) -> Result<Vec<TransferTaskView>, String> {
+    ) -> Result<Vec<TransferTaskView>, AppError> {
         if source_paths.is_empty() {
             return Ok(Vec::new());
         }
@@ -513,7 +514,7 @@ impl TransferManager {
                     Err(e) => {
                         let mut rt = cell.lock().await;
                         rt.view.status = TransferStatus::Failed;
-                        rt.view.error = Some(e.clone());
+                        rt.view.error = Some(e.message.clone());
                         rt.view.speed_bps = 0;
                         let _ = app.emit("sftp-transfer-update", rt.view.clone());
                         emit_sftp_log(&app, &session_id, "error", format!("冲突检查失败: {e}"));
@@ -587,7 +588,7 @@ impl TransferManager {
                     let mut rt = cell.lock().await;
                     rt.view.status = TransferStatus::Failed;
                     rt.view.speed_bps = 0;
-                    rt.view.error = Some(e.clone());
+                    rt.view.error = Some(e.message.clone());
                     let _ = app.emit("sftp-transfer-update", rt.view.clone());
                     emit_sftp_log(
                         &app,
@@ -607,7 +608,7 @@ impl TransferManager {
         cell: &Arc<AsyncMutex<TaskRuntime>>,
         task_id: &str,
         batch_id: &str,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, AppError> {
         let (session_id, direction, local_path, remote_path, file_name) = {
             let rt = cell.lock().await;
             (
@@ -774,7 +775,7 @@ async fn run_resumable_upload(
     ctx: &TransferContext<'_>,
     local_path: &str,
     remote_path: &str,
-) -> Result<TransferOutcome, String> {
+) -> Result<TransferOutcome, AppError> {
     let local_meta = tfs::metadata(local_path)
         .await
         .map_err(|e| format!("读取本地文件失败: {e}"))?;
@@ -899,7 +900,7 @@ async fn run_resumable_download(
     ctx: &TransferContext<'_>,
     remote_path: &str,
     local_path: &str,
-) -> Result<TransferOutcome, String> {
+) -> Result<TransferOutcome, AppError> {
     let (sftp, gen) = ctx.pool.get_sftp(ctx.session_id).await?;
     let (sftp, remote_meta) = match sftp.metadata(remote_path.to_string()).await {
         Ok(m) => (sftp, m),
@@ -1039,7 +1040,7 @@ fn collect_local_tree(
     remote_dir: &str,
     dirs_out: &mut Vec<String>,
     files_out: &mut Vec<(String, String, String, u64)>,
-) -> Result<(), String> {
+) -> Result<(), AppError> {
     let entries = std::fs::read_dir(local_dir)
         .map_err(|e| format!("遍历本地目录 {} 失败: {e}", local_dir.display()))?;
     for entry in entries.flatten() {

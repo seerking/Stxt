@@ -16,6 +16,7 @@ import {
   resolveCustomFontUrl,
 } from "../ipc/files";
 import {
+  exportDiagnostics,
   getAppVersion,
   installWindowsIntegration,
   uninstallWindowsIntegration,
@@ -179,7 +180,7 @@ export function registerSettingsUi(ctx: AppContext): void {
           ctx.fontImportStatus.textContent = `已删除字体：${f.name}`;
           ctx.fontImportStatus.classList.remove("hidden");
         } catch (e) {
-          ctx.fontImportStatus.textContent = `删除失败: ${e}`;
+          ctx.fontImportStatus.textContent = `删除失败: ${formatError(e)}`;
           ctx.fontImportStatus.classList.remove("hidden");
         }
       };
@@ -304,7 +305,7 @@ export function initSettingsUi(ctx: AppContext): void {
         ctx.fontImportStatus.classList.remove("hidden");
       }
     } catch (e) {
-      ctx.fontImportStatus.textContent = `导入字体失败: ${e}`;
+      ctx.fontImportStatus.textContent = `导入字体失败: ${formatError(e)}`;
       ctx.fontImportStatus.classList.remove("hidden");
     }
   };
@@ -364,6 +365,15 @@ export function initSettingsUi(ctx: AppContext): void {
     ctx.renderRecentMenu();
     ctx.sysActionStatus.textContent = "已清空最近打开历史记录";
   };
+  document.getElementById("btn-export-diagnostics")!.onclick = async () => {
+    try {
+      const text = await exportDiagnostics();
+      await navigator.clipboard.writeText(text);
+      ctx.sysActionStatus.textContent = "诊断信息已复制到剪贴板";
+    } catch (e) {
+      ctx.sysActionStatus.textContent = `复制诊断失败: ${formatError(e)}`;
+    }
+  };
   document.getElementById("btn-clear-hl-cache")!.onclick = () => {
     localStorage.removeItem("stxt_highlights_v1");
     ctx.sysActionStatus.textContent = "已清理本地荧光高亮缓存（不影响原文件）";
@@ -412,7 +422,7 @@ export function initSettingsUi(ctx: AppContext): void {
       const msg = await installWindowsIntegration();
       ctx.sysActionStatus.textContent = msg;
     } catch (e) {
-      ctx.sysActionStatus.textContent = `注册失败: ${e}`;
+      ctx.sysActionStatus.textContent = `注册失败: ${formatError(e)}`;
     }
   };
 
@@ -421,7 +431,7 @@ export function initSettingsUi(ctx: AppContext): void {
       const msg = await uninstallWindowsIntegration();
       ctx.sysActionStatus.textContent = msg;
     } catch (e) {
-      ctx.sysActionStatus.textContent = `移除失败: ${e}`;
+      ctx.sysActionStatus.textContent = `移除失败: ${formatError(e)}`;
     }
   };
 }

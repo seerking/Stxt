@@ -1,3 +1,4 @@
+use crate::error::AppError;
 use serde::Serialize;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -166,17 +167,17 @@ pub fn list_local_roots() -> Vec<LocalRoot> {
     roots
 }
 
-pub fn list_local_dir(path: &str, show_hidden: bool) -> Result<LocalDirListing, String> {
+pub fn list_local_dir(path: &str, show_hidden: bool) -> Result<LocalDirListing, AppError> {
     let target = if path.trim().is_empty() {
         PathBuf::from(default_local_dir())
     } else {
         PathBuf::from(path.trim())
     };
     if !target.exists() {
-        return Err(format!("本地目录不存在: {}", target.display()));
+        return Err(AppError::from(format!("本地目录不存在: {}", target.display())));
     }
     if !target.is_dir() {
-        return Err(format!("目标不是目录: {}", target.display()));
+        return Err(AppError::from(format!("目标不是目录: {}", target.display())));
     }
 
     let read = fs::read_dir(&target).map_err(|e| format!("读取本地目录失败: {e}"))?;
@@ -238,24 +239,24 @@ pub fn list_local_dir(path: &str, show_hidden: bool) -> Result<LocalDirListing, 
     })
 }
 
-pub fn create_local_dir(path: &str) -> Result<(), String> {
-    fs::create_dir_all(path).map_err(|e| format!("创建本地文件夹失败: {e}"))
+pub fn create_local_dir(path: &str) -> Result<(), AppError> {
+    fs::create_dir_all(path).map_err(|e| format!("创建本地文件夹失败: {e}")).map_err(AppError::from)
 }
 
-pub fn create_local_file(path: &str) -> Result<(), String> {
+pub fn create_local_file(path: &str) -> Result<(), AppError> {
     let p = Path::new(path);
     if p.exists() {
-        return Err("同名本地文件已存在".to_string());
+        return Err(AppError::from("同名本地文件已存在".to_string()));
     }
     File::create(p).map_err(|e| format!("新建本地文件失败: {e}"))?;
     Ok(())
 }
 
-pub fn rename_local_path(from: &str, to: &str) -> Result<(), String> {
+pub fn rename_local_path(from: &str, to: &str) -> Result<(), AppError> {
     if Path::new(to).exists() {
-        return Err("目标名称已存在".to_string());
+        return Err(AppError::from("目标名称已存在".to_string()));
     }
-    fs::rename(from, to).map_err(|e| format!("重命名失败: {e}"))
+    fs::rename(from, to).map_err(|e| format!("重命名失败: {e}")).map_err(AppError::from)
 }
 
 /// 删除保护：把路径与受保护位置做规范化比较（Windows 不区分大小写、统一斜杠）。
@@ -352,7 +353,7 @@ fn system_roots_from_env() -> Vec<PathBuf> {
 /// 本地删除统一走回收站（可恢复），并在后端做路径保护：
 /// 先校验全部目标，任一受保护则整体拒绝，避免删一半才报错。
 /// 符号链接只删链接本身，不跟随到目标。
-pub fn delete_local_paths(paths: &[String]) -> Result<(), String> {
+pub fn delete_local_paths(paths: &[String]) -> Result<(), AppError> {
     let home = home_dir();
     let system_roots = system_roots_from_env();
     let mut targets: Vec<PathBuf> = Vec::new();
@@ -373,14 +374,14 @@ pub fn delete_local_paths(paths: &[String]) -> Result<(), String> {
                 _ => p.to_path_buf(),
             };
             if is_protected_delete_path(&link_path, home.as_deref(), &system_roots) {
-                return Err(format!("已拒绝删除受保护位置: {}", p.display()));
+                return Err(AppError::from(format!("已拒绝删除受保护位置: {}", p.display())));
             }
             targets.push(p.to_path_buf());
         } else {
             let canonical = fs::canonicalize(p)
                 .map_err(|e| format!("检查删除目标失败: {}: {e}", p.display()))?;
             if is_protected_delete_path(&canonical, home.as_deref(), &system_roots) {
-                return Err(format!("已拒绝删除受保护位置: {}", p.display()));
+                return Err(AppError::from(format!("已拒绝删除受保护位置: {}", p.display())));
             }
             targets.push(p.to_path_buf());
         }
@@ -392,10 +393,10 @@ pub fn delete_local_paths(paths: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-pub fn reveal_local_path(path: &str) -> Result<(), String> {
+pub fn reveal_local_path(path: &str) -> Result<(), AppError> {
     let p = Path::new(path);
     if !p.exists() {
-        return Err("目标路径不存在".to_string());
+        return Err(AppError::from("目标路径不存在".to_string()));
     }
     #[cfg(target_os = "windows")]
     {
