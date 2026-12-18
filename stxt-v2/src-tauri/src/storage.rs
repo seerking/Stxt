@@ -1,3 +1,4 @@
+use crate::error::AppError;
 use crate::fs_ops::atomic_write_bytes;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
@@ -38,7 +39,7 @@ fn is_dir_writable(dir: &Path) -> bool {
     }
 }
 
-pub fn resolve_data_dir(app: &tauri::AppHandle) -> Result<(PathBuf, bool), String> {
+pub fn resolve_data_dir(app: &tauri::AppHandle) -> Result<(PathBuf, bool), AppError> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(exe_dir) = exe.parent() {
             let portable_dir = exe_dir.join("data");
@@ -55,24 +56,24 @@ pub fn resolve_data_dir(app: &tauri::AppHandle) -> Result<(PathBuf, bool), Strin
     Ok((app_dir, false))
 }
 
-pub fn sanitize_draft_id(raw: &str) -> Result<String, String> {
+pub fn sanitize_draft_id(raw: &str) -> Result<String, AppError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.len() > 80 {
-        return Err("非法草稿 ID".to_string());
+        return Err(AppError::from("非法草稿 ID".to_string()));
     }
     if !trimmed
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
     {
-        return Err("非法草稿 ID 字符".to_string());
+        return Err(AppError::from("非法草稿 ID 字符".to_string()));
     }
     Ok(trimmed.to_string())
 }
 
-fn save_draft_in_dir(drafts_dir: &Path, entry: &DraftEntry) -> Result<(), String> {
+fn save_draft_in_dir(drafts_dir: &Path, entry: &DraftEntry) -> Result<(), AppError> {
     let safe_id = sanitize_draft_id(&entry.id)?;
     if entry.content.len() > MAX_DRAFT_BYTES {
-        return Err("草稿超过 20MB 限制，已跳过写入".to_string());
+        return Err(AppError::from("草稿超过 20MB 限制，已跳过写入".to_string()));
     }
     fs::create_dir_all(drafts_dir).map_err(|e| format!("创建草稿目录失败: {e}"))?;
     let target = drafts_dir.join(format!("{safe_id}.json"));
@@ -104,7 +105,7 @@ fn list_drafts_in_dir(drafts_dir: &Path) -> Vec<DraftEntry> {
     out
 }
 
-fn delete_draft_in_dir(drafts_dir: &Path, id: &str) -> Result<(), String> {
+fn delete_draft_in_dir(drafts_dir: &Path, id: &str) -> Result<(), AppError> {
     let safe_id = sanitize_draft_id(id)?;
     let target = drafts_dir.join(format!("{safe_id}.json"));
     if target.exists() {
@@ -114,7 +115,7 @@ fn delete_draft_in_dir(drafts_dir: &Path, id: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn get_data_dir_info(app: tauri::AppHandle) -> Result<DataDirInfo, String> {
+pub async fn get_data_dir_info(app: tauri::AppHandle) -> Result<DataDirInfo, AppError> {
     tauri::async_runtime::spawn_blocking(move || {
         let (dir, portable) = resolve_data_dir(&app)?;
         Ok(DataDirInfo {
@@ -127,7 +128,7 @@ pub async fn get_data_dir_info(app: tauri::AppHandle) -> Result<DataDirInfo, Str
 }
 
 #[tauri::command]
-pub async fn load_app_store(app: tauri::AppHandle) -> Result<Option<serde_json::Value>, String> {
+pub async fn load_app_store(app: tauri::AppHandle) -> Result<Option<serde_json::Value>, AppError> {
     let (dir, _) = resolve_data_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let p = dir.join("stxt-store.json");
@@ -147,7 +148,7 @@ pub async fn load_app_store(app: tauri::AppHandle) -> Result<Option<serde_json::
 pub async fn save_app_store(
     app: tauri::AppHandle,
     store: serde_json::Value,
-) -> Result<(), String> {
+) -> Result<(), AppError> {
     let (dir, _) = resolve_data_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let p = dir.join("stxt-store.json");
@@ -160,7 +161,7 @@ pub async fn save_app_store(
 }
 
 #[tauri::command]
-pub async fn save_draft(app: tauri::AppHandle, draft: DraftEntry) -> Result<(), String> {
+pub async fn save_draft(app: tauri::AppHandle, draft: DraftEntry) -> Result<(), AppError> {
     let (dir, _) = resolve_data_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || save_draft_in_dir(&dir.join("drafts"), &draft))
         .await
@@ -168,7 +169,7 @@ pub async fn save_draft(app: tauri::AppHandle, draft: DraftEntry) -> Result<(), 
 }
 
 #[tauri::command]
-pub async fn delete_draft(app: tauri::AppHandle, id: String) -> Result<(), String> {
+pub async fn delete_draft(app: tauri::AppHandle, id: String) -> Result<(), AppError> {
     let (dir, _) = resolve_data_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || delete_draft_in_dir(&dir.join("drafts"), &id))
         .await
@@ -176,7 +177,7 @@ pub async fn delete_draft(app: tauri::AppHandle, id: String) -> Result<(), Strin
 }
 
 #[tauri::command]
-pub async fn list_drafts(app: tauri::AppHandle) -> Result<Vec<DraftEntry>, String> {
+pub async fn list_drafts(app: tauri::AppHandle) -> Result<Vec<DraftEntry>, AppError> {
     let (dir, _) = resolve_data_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || Ok(list_drafts_in_dir(&dir.join("drafts"))))
         .await

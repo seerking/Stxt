@@ -13,6 +13,8 @@ import { sftpApi } from "../ipc/sftp";
 import { loadAppStore, saveDraft } from "../ipc/storage";
 import { getCliFiles } from "../ipc/system";
 import { installUpdate } from "../ipc/updater";
+import { AppError, isAppError, normalizeError } from "../ipc/errors";
+import { formatError } from "../toast";
 
 describe("typed ipc argument mapping", () => {
   beforeEach(() => invokeMock.mockClear());
@@ -72,5 +74,23 @@ describe("typed ipc argument mapping", () => {
       expectedSize: 0,
       routeMode: "auto",
     });
+  });
+  it("unpacks structured AppError from invoke failures", async () => {
+    invokeMock.mockRejectedValueOnce({ code: "conflict", message: "目标名称已存在" });
+    await expect(saveDraft({
+      id: "d1", path: null, title: "t", content: "c",
+      encoding: "UTF-8", eol: "LF", file_type: "text", updated_at_ms: 1,
+    })).rejects.toMatchObject({ code: "conflict", message: "目标名称已存在" });
+    invokeMock.mockRejectedValueOnce("旧字符串错误");
+    const err = await getCliFiles().catch((e: unknown) => e);
+    expect(isAppError(err)).toBe(true);
+    expect((err as AppError).code).toBe("internal");
+    expect(formatError(err)).toBe("旧字符串错误");
+  });
+
+  it("normalizeError keeps message and defaults code", () => {
+    expect(normalizeError({ code: "sftp_auth", message: "认证失败" }).code).toBe("sftp_auth");
+    expect(normalizeError(new Error("boom")).message).toBe("boom");
+    expect(formatError(new AppError("io", "读取失败"))).toBe("读取失败");
   });
 });

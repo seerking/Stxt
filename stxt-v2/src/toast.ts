@@ -46,6 +46,16 @@ export function showToast(
 
 export function formatError(err: unknown): string {
   if (typeof err === "string") return err;
+  // 结构化错误（ipc/errors AppError）：只展示后端文案，不带 code
+  if (
+    err !== null &&
+    typeof err === "object" &&
+    "code" in err &&
+    "message" in err &&
+    typeof (err as { message: unknown }).message === "string"
+  ) {
+    return (err as { message: string }).message;
+  }
   if (err instanceof Error) return err.message;
   try {
     return JSON.stringify(err);

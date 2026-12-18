@@ -1,6 +1,6 @@
 // 本地文件 / 图片 / 自定义字体 command 的类型化封装（fs_ops.rs、local_media.rs）。
 // 参数名按 Tauri 约定 camelCase 传递，Rust 侧自动映射回 snake_case。
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "./errors";
 import type {
   CustomFontInfo,
   EolMode,

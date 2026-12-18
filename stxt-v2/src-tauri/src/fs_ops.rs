@@ -1,3 +1,4 @@
+use crate::error::AppError;
 use chardetng::EncodingDetector;
 use encoding_rs::{Encoding, GB18030, GBK, UTF_16BE, UTF_16LE, UTF_8};
 use serde::Serialize;
@@ -173,7 +174,7 @@ pub fn decode_bytes_with_encoding(bytes: &[u8], encoding: &str) -> (String, Stri
     (text.into_owned(), label)
 }
 
-pub fn encode_text_lossless(content: &str, encoding: &str) -> Result<Vec<u8>, String> {
+pub fn encode_text_lossless(content: &str, encoding: &str) -> Result<Vec<u8>, AppError> {
     let (enc, with_bom) = resolve_encoding(encoding);
     if enc == UTF_8 {
         let mut out = Vec::with_capacity(content.len() + if with_bom { 3 } else { 0 });
@@ -202,15 +203,15 @@ pub fn encode_text_lossless(content: &str, encoding: &str) -> Result<Vec<u8>, St
 
     let (bytes, _, had_unmappable) = enc.encode(content);
     if had_unmappable {
-        return Err(format!(
+        return Err(AppError::from(format!(
             "当前编码 ({}) 无法无损保存文档中的部分字符，请切换为 UTF-8 或 GB18030 后再保存",
             canonical_encoding_name(enc)
-        ));
+        )));
     }
     Ok(bytes.into_owned())
 }
 
-pub fn atomic_write_bytes(target: &Path, bytes: &[u8]) -> Result<(), String> {
+pub fn atomic_write_bytes(target: &Path, bytes: &[u8]) -> Result<(), AppError> {
     let parent = target
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -236,12 +237,12 @@ pub fn atomic_write_bytes(target: &Path, bytes: &[u8]) -> Result<(), String> {
 
     if let Err(e) = write_res {
         let _ = fs::remove_file(&tmp_path);
-        return Err(format!("写入临时文件失败: {e}"));
+        return Err(AppError::from(format!("写入临时文件失败: {e}")));
     }
 
     if let Err(e) = fs::rename(&tmp_path, target) {
         let _ = fs::remove_file(&tmp_path);
-        return Err(format!("替换目标文件失败: {e}"));
+        return Err(AppError::from(format!("替换目标文件失败: {e}")));
     }
     Ok(())
 }
@@ -261,7 +262,7 @@ fn file_meta_from_metadata(meta: &fs::Metadata) -> FileMeta {
 }
 
 #[tauri::command]
-pub async fn stat_file(path: String) -> Result<FileMeta, String> {
+pub async fn stat_file(path: String) -> Result<FileMeta, AppError> {
     tauri::async_runtime::spawn_blocking(move || match fs::metadata(&path) {
         Ok(meta) => Ok(file_meta_from_metadata(&meta)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(FileMeta {
@@ -269,18 +270,18 @@ pub async fn stat_file(path: String) -> Result<FileMeta, String> {
             mtime_ms: 0,
             size_bytes: 0,
         }),
-        Err(e) => Err(format!("读取文件元信息失败: {e}")),
+        Err(e) => Err(AppError::from(format!("读取文件元信息失败: {e}"))),
     })
     .await
     .map_err(|e| format!("查询文件信息任务异常: {e}"))?
 }
 
 #[tauri::command]
-pub async fn read_text_file(path: String) -> Result<FileReadResult, String> {
+pub async fn read_text_file(path: String) -> Result<FileReadResult, AppError> {
     tauri::async_runtime::spawn_blocking(move || {
         let meta = fs::metadata(&path).map_err(|e| format!("读取文件信息失败: {e}"))?;
         if meta.len() > MAX_TEXT_FILE_BYTES {
-            return Err("文件超过 100MB 保护上限，暂不支持直接载入编辑".to_string());
+            return Err(AppError::from("文件超过 100MB 保护上限，暂不支持直接载入编辑".to_string()));
         }
         let fm = file_meta_from_metadata(&meta);
         let bytes = fs::read(&path).map_err(|e| format!("读取文件失败: {e}"))?;
@@ -295,9 +296,9 @@ pub async fn read_text_file(path: String) -> Result<FileReadResult, String> {
             });
         }
         if let Some(fmt) = detect_unsupported_image_format(&bytes) {
-            return Err(format!(
+            return Err(AppError::from(format!(
                 "检测到 {fmt} 图片格式，当前版本暂不支持直接预览，请使用系统图片查看器打开"
-            ));
+            )));
         }
         let (content, encoding) = decode_bytes_auto(&bytes);
         let eol = detect_eol(&content).to_string();
@@ -318,11 +319,11 @@ pub async fn read_text_file(path: String) -> Result<FileReadResult, String> {
 pub async fn read_text_file_with_encoding(
     path: String,
     encoding: String,
-) -> Result<FileReadResult, String> {
+) -> Result<FileReadResult, AppError> {
     tauri::async_runtime::spawn_blocking(move || {
         let meta = fs::metadata(&path).map_err(|e| format!("读取文件信息失败: {e}"))?;
         if meta.len() > MAX_TEXT_FILE_BYTES {
-            return Err("文件超过 100MB 保护上限，暂不支持直接载入编辑".to_string());
+            return Err(AppError::from("文件超过 100MB 保护上限，暂不支持直接载入编辑".to_string()));
         }
         let fm = file_meta_from_metadata(&meta);
         let bytes = fs::read(&path).map_err(|e| format!("读取文件失败: {e}"))?;
@@ -347,7 +348,7 @@ pub async fn write_text_file(
     content: String,
     encoding: String,
     eol: Option<String>,
-) -> Result<FileMeta, String> {
+) -> Result<FileMeta, AppError> {
     tauri::async_runtime::spawn_blocking(move || {
         let normalized = normalize_eol(&content, eol.as_deref());
         let bytes = encode_text_lossless(&normalized, &encoding)?;
@@ -502,12 +503,12 @@ pub fn encode_base64(input: &[u8]) -> String {
 }
 
 #[tauri::command]
-pub async fn read_image_file(path: String) -> Result<ImageReadResult, String> {
+pub async fn read_image_file(path: String) -> Result<ImageReadResult, AppError> {
     tauri::async_runtime::spawn_blocking(move || {
         let p = Path::new(&path);
         let meta = fs::metadata(p).map_err(|e| format!("读取图片信息失败: {e}"))?;
         if meta.len() > MAX_IMAGE_BYTES {
-            return Err("图片超过 50MB 限制".to_string());
+            return Err(AppError::from("图片超过 50MB 限制".to_string()));
         }
         let bytes = fs::read(p).map_err(|e| format!("读取图片失败: {e}"))?;
         let mime = detect_image_mime_from_bytes(&bytes)
@@ -525,7 +526,7 @@ pub async fn read_image_file(path: String) -> Result<ImageReadResult, String> {
 }
 
 #[tauri::command]
-pub async fn list_sibling_images(path: String) -> Result<Vec<String>, String> {
+pub async fn list_sibling_images(path: String) -> Result<Vec<String>, AppError> {
     tauri::async_runtime::spawn_blocking(move || {
         let p = Path::new(&path);
         let parent = match p.parent() {
@@ -571,7 +572,7 @@ fn is_dir_writable(dir: &Path) -> bool {
     }
 }
 
-pub(crate) fn resolve_custom_fonts_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn resolve_custom_fonts_dir(app: &tauri::AppHandle) -> Result<PathBuf, AppError> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(exe_dir) = exe.parent() {
             let portable_dir = exe_dir.join("fonts");
@@ -593,7 +594,7 @@ pub(crate) fn resolve_custom_fonts_dir(app: &tauri::AppHandle) -> Result<PathBuf
 pub async fn import_custom_font(
     app: tauri::AppHandle,
     source_path: String,
-) -> Result<CustomFontInfo, String> {
+) -> Result<CustomFontInfo, AppError> {
     let dir = resolve_custom_fonts_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let src = Path::new(&source_path);
@@ -603,11 +604,11 @@ pub async fn import_custom_font(
             .map(|s| s.to_ascii_lowercase())
             .ok_or_else(|| "不支持的字体文件格式".to_string())?;
         if font_mime_for_ext(&ext).is_none() {
-            return Err("仅支持 .ttf / .otf / .woff2 / .woff 字体文件".to_string());
+            return Err(AppError::from("仅支持 .ttf / .otf / .woff2 / .woff 字体文件".to_string()));
         }
         let meta = fs::metadata(src).map_err(|e| format!("读取字体信息失败: {e}"))?;
         if meta.len() > MAX_FONT_BYTES {
-            return Err("单个字体文件不能超过 30MB".to_string());
+            return Err(AppError::from("单个字体文件不能超过 30MB".to_string()));
         }
         let file_name = src
             .file_name()
@@ -634,7 +635,7 @@ pub async fn import_custom_font(
 }
 
 #[tauri::command]
-pub async fn list_custom_fonts(app: tauri::AppHandle) -> Result<Vec<CustomFontInfo>, String> {
+pub async fn list_custom_fonts(app: tauri::AppHandle) -> Result<Vec<CustomFontInfo>, AppError> {
     let dir = match resolve_custom_fonts_dir(&app) {
         Ok(d) => d,
         Err(_) => return Ok(Vec::new()),
@@ -679,9 +680,9 @@ pub async fn list_custom_fonts(app: tauri::AppHandle) -> Result<Vec<CustomFontIn
 pub async fn read_custom_font_data(
     app: tauri::AppHandle,
     file_name: String,
-) -> Result<String, String> {
+) -> Result<String, AppError> {
     if file_name.contains('/') || file_name.contains('\\') || file_name.contains("..") {
-        return Err("非法字体文件名".to_string());
+        return Err(AppError::from("非法字体文件名".to_string()));
     }
     let dir = resolve_custom_fonts_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -701,9 +702,9 @@ pub async fn read_custom_font_data(
 }
 
 #[tauri::command]
-pub async fn delete_custom_font(app: tauri::AppHandle, file_name: String) -> Result<(), String> {
+pub async fn delete_custom_font(app: tauri::AppHandle, file_name: String) -> Result<(), AppError> {
     if file_name.contains('/') || file_name.contains('\\') || file_name.contains("..") {
-        return Err("非法字体文件名".to_string());
+        return Err(AppError::from("非法字体文件名".to_string()));
     }
     let dir = resolve_custom_fonts_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || {

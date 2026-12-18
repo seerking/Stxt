@@ -1,4 +1,6 @@
+pub mod error;
 pub mod fs_ops;
+pub mod logging;
 pub mod local_media;
 pub mod sftp;
 pub mod storage;
@@ -31,6 +33,16 @@ fn get_app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
+/// 导出诊断文本（版本/平台/日志尾部），前端复制到剪贴板。
+/// 日志只含事件与错误码，不含文件内容与凭证。
+#[tauri::command]
+fn export_diagnostics(app: tauri::AppHandle) -> Result<String, error::AppError> {
+    let (dir, portable) = storage::resolve_data_dir(&app)?;
+    logging::init(&dir);
+    logging::log_event("info", "diagnostics_export", "");
+    Ok(logging::diagnostics_text(portable))
+}
+
 #[tauri::command]
 fn get_cli_files() -> Vec<String> {
     let cwd = std::env::current_dir().ok();
@@ -46,6 +58,12 @@ fn get_cli_files() -> Vec<String> {
 pub fn build_app() -> tauri::Builder<tauri::Wry> {
     use tauri::{Emitter, Manager};
     tauri::Builder::default()
+        .setup(|app| {
+            if let Ok((dir, _)) = storage::resolve_data_dir(app.handle()) {
+                logging::init(&dir);
+            }
+            Ok(())
+        })
         .manage(updater::UpdateState::default())
         .manage(local_media::MediaRegistry::new())
         .manage(sftp::SftpState::default())
@@ -72,6 +90,7 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
         .invoke_handler(tauri::generate_handler![
             get_app_version,
             get_cli_files,
+            export_diagnostics,
             fs_ops::stat_file,
             fs_ops::read_text_file,
             fs_ops::read_text_file_with_encoding,

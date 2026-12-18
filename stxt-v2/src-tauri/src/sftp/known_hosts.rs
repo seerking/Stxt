@@ -1,3 +1,4 @@
+use crate::error::AppError;
 use crate::fs_ops::atomic_write_bytes;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -55,7 +56,7 @@ pub fn load_known_hosts(data_dir: &Path) -> Vec<KnownHostEntry> {
     serde_json::from_slice::<Vec<KnownHostEntry>>(&bytes).unwrap_or_default()
 }
 
-fn save_known_hosts(data_dir: &Path, entries: &[KnownHostEntry]) -> Result<(), String> {
+fn save_known_hosts(data_dir: &Path, entries: &[KnownHostEntry]) -> Result<(), AppError> {
     let bytes =
         serde_json::to_vec_pretty(entries).map_err(|e| format!("序列化已知主机失败: {e}"))?;
     atomic_write_bytes(&known_hosts_path(data_dir), &bytes)
@@ -97,7 +98,7 @@ pub fn trust_host_key(
     port: u16,
     algorithm: &str,
     fingerprint: &str,
-) -> Result<(), String> {
+) -> Result<(), AppError> {
     let id = make_host_key_id(host, port);
     let mut entries = load_known_hosts(data_dir);
     let ts = now_ms();
@@ -120,13 +121,13 @@ pub fn trust_host_key(
     save_known_hosts(data_dir, &entries)
 }
 
-pub fn remove_known_host(data_dir: &Path, host_key_id: &str) -> Result<(), String> {
+pub fn remove_known_host(data_dir: &Path, host_key_id: &str) -> Result<(), AppError> {
     let mut entries = load_known_hosts(data_dir);
     entries.retain(|e| e.host_key_id != host_key_id);
     save_known_hosts(data_dir, &entries)
 }
 
-pub fn clear_known_hosts(data_dir: &Path) -> Result<(), String> {
+pub fn clear_known_hosts(data_dir: &Path) -> Result<(), AppError> {
     save_known_hosts(data_dir, &[])
 }
 

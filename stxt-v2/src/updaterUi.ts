@@ -141,7 +141,7 @@ export function initUpdaterUi(deps: UpdaterUiDeps): void {
         updateStatusEl.textContent = `当前已是最新版本 v${info.current_version}`;
       }
     } catch (e) {
-      updateStatusEl.textContent = `检查更新失败: ${e}`;
+      updateStatusEl.textContent = `检查更新失败: ${formatError(e)}`;
     }
   };
 
@@ -166,7 +166,7 @@ export function initUpdaterUi(deps: UpdaterUiDeps): void {
       btnDoUpdate.classList.remove("hidden");
       btnPauseUpdate.classList.add("hidden");
       btnCancelUpdate.classList.remove("hidden");
-      updateStatusEl.textContent = `更新失败: ${e}`;
+      updateStatusEl.textContent = `更新失败: ${formatError(e)}`;
       showToast(`更新失败：${formatError(e)}`, "error", 6000);
     }
   };
