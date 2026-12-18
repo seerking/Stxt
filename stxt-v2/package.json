@@ -7,7 +7,10 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "test": "vitest run",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "version:bump": "node ../scripts/bump-version.mjs",
+    "version:check": "node ../scripts/bump-version.mjs --check",
+    "check:bundle": "node ../scripts/check-bundle.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "^6.7.1",

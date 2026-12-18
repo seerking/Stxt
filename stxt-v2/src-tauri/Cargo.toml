@@ -26,6 +26,7 @@ argon2 = "0.6"
 aes-gcm = "0.11"
 zeroize = { version = "1.8", features = ["derive"] }
 base64 = "0.22"
+trash = "5"
 
 [profile.release]
 lto = true

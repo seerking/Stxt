@@ -1,9 +1,4 @@
 import { Extension } from "@codemirror/state";
-import { markdown } from "@codemirror/lang-markdown";
-import { json } from "@codemirror/lang-json";
-import { html } from "@codemirror/lang-html";
-import { css } from "@codemirror/lang-css";
-import { javascript } from "@codemirror/lang-javascript";
 
 export type FileTypeId = "txt" | "md" | "json" | "html" | "css" | "js" | "ts";
 
@@ -89,23 +84,54 @@ export function detectFileTypeFromName(pathOrTitle: string | null | undefined): 
   return "txt";
 }
 
-export function langExtensionForFileType(id: FileTypeId): Extension {
-  switch (id) {
-    case "md":
-      return markdown();
-    case "json":
-      return json();
-    case "html":
-      return html();
-    case "css":
-      return css();
-    case "js":
-      return javascript({ jsx: true });
-    case "ts":
-      return javascript({ typescript: true, jsx: true });
-    default:
-      return [];
-  }
+// CodeMirror 语言包按文件类型动态加载，避免首屏解析全部语言高亮。
+// 已加载的扩展缓存后可同步取用（切换标签时不闪烁）；未加载时先返回空扩展，
+// 由调用方在 loadLangExtension 完成后经 Compartment 补注入。
+const langExtensionCache = new Map<FileTypeId, Extension>();
+const langExtensionPending = new Map<FileTypeId, Promise<Extension>>();
+
+export function cachedLangExtension(id: FileTypeId): Extension {
+  return langExtensionCache.get(id) ?? [];
+}
+
+export function loadLangExtension(id: FileTypeId): Promise<Extension> {
+  const cached = langExtensionCache.get(id);
+  if (cached) return Promise.resolve(cached);
+  const pending = langExtensionPending.get(id);
+  if (pending) return pending;
+  const task = (async (): Promise<Extension> => {
+    let ext: Extension;
+    switch (id) {
+      case "md":
+        ext = (await import("@codemirror/lang-markdown")).markdown();
+        break;
+      case "json":
+        ext = (await import("@codemirror/lang-json")).json();
+        break;
+      case "html":
+        ext = (await import("@codemirror/lang-html")).html();
+        break;
+      case "css":
+        ext = (await import("@codemirror/lang-css")).css();
+        break;
+      case "js":
+        ext = (await import("@codemirror/lang-javascript")).javascript({ jsx: true });
+        break;
+      case "ts":
+        ext = (await import("@codemirror/lang-javascript")).javascript({
+          typescript: true,
+          jsx: true,
+        });
+        break;
+      default:
+        ext = [];
+    }
+    langExtensionCache.set(id, ext);
+    langExtensionPending.delete(id);
+    return ext;
+  })();
+  langExtensionPending.set(id, task);
+  return task;
 }
 
 export function buildUntitledTitle(id: FileTypeId, existingTitles: readonly string[]): string {

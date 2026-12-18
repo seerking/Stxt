@@ -2,12 +2,12 @@
 
 基于 **Tauri 2（Rust）+ TypeScript + CodeMirror 6** 打造的 Windows 轻量桌面文本编辑器，兼顾秒开体验、Markdown 沉浸阅读与便捷看图。
 
-当前版本：**v2.0.18**（Windows 10/11 x64）。欢迎通过 [Issues](https://github.com/seerking/Stxt/issues) 反馈问题或提出建议。
+当前版本：**v2.0.20**（Windows 10/11 x64）。欢迎通过 [Issues](https://github.com/seerking/Stxt/issues) 反馈问题或提出建议。
 
 ## 下载与安装
 
-1. 打开 [Releases](https://github.com/seerking/Stxt/releases/latest)，下载单文件 `Stxt.exe` 或便携压缩包 `Stxt-win64-vX.Y.Z.zip`。
-2. 便携单文件设计，解压（或直接运行 `Stxt.exe`）即可使用，无需安装。
+1. 打开 [Releases](https://github.com/seerking/Stxt/releases/latest)，下载单文件 `Stxt.exe`、便携压缩包 `Stxt-win64-vX.Y.Z.zip`，或 MSI 安装包（`.msi`）。
+2. 便携单文件设计，解压（或直接运行 `Stxt.exe`）即可使用，无需安装；MSI 为可选的安装方式。
 
 **系统要求**
 
@@ -20,7 +20,7 @@
 
 ```powershell
 # 将下载文件与 SHA256SUMS.txt 放在同一目录后执行
-Get-FileHash .\Stxt-win64-v2.0.18.zip -Algorithm SHA256
+Get-FileHash .\Stxt-win64-v2.0.20.zip -Algorithm SHA256
 Get-FileHash .\Stxt.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
@@ -86,7 +86,9 @@ npm run tauri build
 构建产物位于：
 
 - 单文件可执行程序：`stxt-v2/src-tauri/target/release/stxt-v2.exe`
-- NSIS 安装包：`stxt-v2/src-tauri/target/release/bundle/nsis/`
+- MSI 安装包：`stxt-v2/src-tauri/target/release/bundle/msi/`
+
+> 官方 Release 发布物为 `Stxt.exe`、便携 ZIP、MSI 安装包与 `SHA256SUMS.txt`。
 
 ## 项目结构
 

@@ -258,18 +258,136 @@ pub fn rename_local_path(from: &str, to: &str) -> Result<(), String> {
     fs::rename(from, to).map_err(|e| format!("重命名失败: {e}"))
 }
 
+/// 删除保护：把路径与受保护位置做规范化比较（Windows 不区分大小写、统一斜杠）。
+fn normalize_path_key(path: &Path) -> String {
+    // Windows canonicalize 会带 \\?\ 前缀，比较前先剥掉
+    let raw = path
+        .to_string_lossy()
+        .replace('\\', "/")
+        .trim_start_matches("//?/")
+        .to_string();
+    let trimmed = raw.trim_end_matches('/');
+    let key = if trimmed.is_empty() { "/" } else { trimmed };
+    #[cfg(target_os = "windows")]
+    {
+        key.to_lowercase()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        key.to_string()
+    }
+}
+
+/// 纯函数：判断 canonicalize 后的路径是否属于禁止删除的位置。
+/// 包括文件系统/盘符根目录、用户主目录本身、系统目录及其子路径。
+/// `system_roots` 由调用方从环境变量（SystemRoot / ProgramFiles 等）收集，
+/// 便于单元测试注入固定值。
+pub fn is_protected_delete_path(
+    path: &Path,
+    home: Option<&Path>,
+    system_roots: &[PathBuf],
+) -> bool {
+    // 根目录没有父级（如 "/" 或 "C:\\"）
+    if path.parent().is_none() {
+        return true;
+    }
+    let key = normalize_path_key(path);
+    if key == "/" || (key.len() == 2 && key.ends_with(':')) {
+        return true;
+    }
+    if let Some(home_dir) = home {
+        if key == normalize_path_key(home_dir) {
+            return true;
+        }
+    }
+    // 常见系统目录：本身及其子路径都禁止删除
+    const SYSTEM_DIRS: &[&str] = &[
+        "c:/windows",
+        "c:/program files",
+        "c:/program files (x86)",
+        "c:/programdata",
+        "/system",
+        "/library",
+        "/usr",
+        "/etc",
+        "/bin",
+        "/sbin",
+    ];
+    for dir in SYSTEM_DIRS {
+        if key == *dir || key.starts_with(&format!("{dir}/")) {
+            return true;
+        }
+    }
+    // 用户目录的父级本身（如 C:/Users、/Users、/home）禁止删除，但其下子路径允许
+    if matches!(key.as_str(), "c:/users" | "/users" | "/home") {
+        return true;
+    }
+    for root in system_roots {
+        let root_key = normalize_path_key(root);
+        if !root_key.is_empty() && (key == root_key || key.starts_with(&format!("{root_key}/"))) {
+            return true;
+        }
+    }
+    false
+}
+
+fn home_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var_os("USERPROFILE").map(PathBuf::from)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::env::var_os("HOME").map(PathBuf::from)
+    }
+}
+
+fn system_roots_from_env() -> Vec<PathBuf> {
+    ["SystemRoot", "WINDIR", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"]
+        .iter()
+        .filter_map(|name| std::env::var_os(name).map(PathBuf::from))
+        .collect()
+}
+
+/// 本地删除统一走回收站（可恢复），并在后端做路径保护：
+/// 先校验全部目标，任一受保护则整体拒绝，避免删一半才报错。
+/// 符号链接只删链接本身，不跟随到目标。
 pub fn delete_local_paths(paths: &[String]) -> Result<(), String> {
+    let home = home_dir();
+    let system_roots = system_roots_from_env();
+    let mut targets: Vec<PathBuf> = Vec::new();
     for raw in paths {
         let p = Path::new(raw);
-        if !p.exists() && fs::symlink_metadata(p).is_err() {
-            continue;
-        }
-        let meta = fs::symlink_metadata(p).map_err(|e| format!("检查删除目标失败: {e}"))?;
-        if meta.is_dir() && !meta.file_type().is_symlink() {
-            fs::remove_dir_all(p).map_err(|e| format!("删除本地文件夹失败: {e}"))?;
+        let meta = match fs::symlink_metadata(p) {
+            Ok(m) => m,
+            Err(_) => continue, // 不存在的路径跳过，与旧行为一致
+        };
+        if meta.file_type().is_symlink() {
+            // 只删链接本身：按链接所在位置校验（父目录 canonicalize + 文件名），
+            // 不解析链接目标，避免误删/误拦。
+            let parent = p.parent().filter(|v| !v.as_os_str().is_empty());
+            let link_path = match (parent, p.file_name()) {
+                (Some(dir), Some(name)) => fs::canonicalize(dir)
+                    .map(|d| d.join(name))
+                    .unwrap_or_else(|_| p.to_path_buf()),
+                _ => p.to_path_buf(),
+            };
+            if is_protected_delete_path(&link_path, home.as_deref(), &system_roots) {
+                return Err(format!("已拒绝删除受保护位置: {}", p.display()));
+            }
+            targets.push(p.to_path_buf());
         } else {
-            fs::remove_file(p).map_err(|e| format!("删除本地文件失败: {e}"))?;
+            let canonical = fs::canonicalize(p)
+                .map_err(|e| format!("检查删除目标失败: {}: {e}", p.display()))?;
+            if is_protected_delete_path(&canonical, home.as_deref(), &system_roots) {
+                return Err(format!("已拒绝删除受保护位置: {}", p.display()));
+            }
+            targets.push(p.to_path_buf());
         }
+    }
+    for target in &targets {
+        trash::delete(target)
+            .map_err(|e| format!("移到回收站失败: {}: {e}", target.display()))?;
     }
     Ok(())
 }
@@ -349,5 +467,71 @@ mod tests {
 
         delete_local_paths(&[dir.to_string_lossy().into_owned()]).unwrap();
         assert!(!dir.exists());
+    }
+
+    #[test]
+    fn test_protected_delete_paths() {
+        let home = Path::new("/home/tester");
+        let roots: Vec<PathBuf> = Vec::new();
+        // 根目录与主目录本身拒绝
+        assert!(is_protected_delete_path(Path::new("/"), Some(home), &roots));
+        assert!(is_protected_delete_path(home, Some(home), &roots));
+        assert!(is_protected_delete_path(Path::new("/home"), Some(home), &roots));
+        assert!(is_protected_delete_path(Path::new("/usr/bin"), Some(home), &roots));
+        // 主目录下的普通子路径允许
+        assert!(!is_protected_delete_path(
+            Path::new("/home/tester/Documents/a.txt"),
+            Some(home),
+            &roots
+        ));
+        assert!(!is_protected_delete_path(
+            Path::new("/tmp/stxt-localfs-test/sub"),
+            Some(home),
+            &roots
+        ));
+        // 注入的系统根目录及其子路径拒绝
+        let injected = vec![PathBuf::from("/opt/system")];
+        assert!(is_protected_delete_path(Path::new("/opt/system"), Some(home), &injected));
+        assert!(is_protected_delete_path(
+            Path::new("/opt/system/lib/x.so"),
+            Some(home),
+            &injected
+        ));
+        assert!(!is_protected_delete_path(
+            Path::new("/opt/user-data/x.txt"),
+            Some(home),
+            &injected
+        ));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn test_protected_delete_paths_windows() {
+        let home = Path::new("C:\\Users\\tester");
+        let roots: Vec<PathBuf> = Vec::new();
+        assert!(is_protected_delete_path(Path::new("C:\\"), Some(home), &roots));
+        assert!(is_protected_delete_path(Path::new("D:\\"), Some(home), &roots));
+        assert!(is_protected_delete_path(home, Some(home), &roots));
+        assert!(is_protected_delete_path(Path::new("C:\\Users"), Some(home), &roots));
+        assert!(is_protected_delete_path(
+            Path::new("C:\\Windows\\System32"),
+            Some(home),
+            &roots
+        ));
+        assert!(is_protected_delete_path(
+            Path::new("c:\\program files\\SomeApp"),
+            Some(home),
+            &roots
+        ));
+        assert!(!is_protected_delete_path(
+            Path::new("C:\\Users\\tester\\Documents\\a.txt"),
+            Some(home),
+            &roots
+        ));
+        assert!(!is_protected_delete_path(
+            Path::new("D:\\data\\file.txt"),
+            Some(home),
+            &roots
+        ));
     }
 }
