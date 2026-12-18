@@ -1,5 +1,7 @@
 pub mod error;
 pub mod fs_ops;
+#[cfg(test)]
+mod integration_tests;
 pub mod logging;
 pub mod local_media;
 pub mod sftp;

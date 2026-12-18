@@ -1,0 +1,258 @@
+// @vitest-environment jsdom
+// 整应用集成测试：真实 index.html DOM + 真实 main.ts 组装 + mock Tauri IPC。
+// 选型：Playwright 需下载 ~150MB 浏览器包且 CI 为 Windows 打包机，成本与
+// 收益不成比例；jsdom（devDependency）跑在现有 `npm test`
+// 门禁内，覆盖启动/打开/编辑/保存/预览/设置/大文件/SFTP 列表核心路径。
+// 真实 WebView 渲染、Tauri 壳层与原生对话框不在覆盖范围（见 PR 说明）。
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+
+interface FakeFile {
+  content: string;
+  encoding: string;
+  eol: "CRLF" | "LF";
+  mtime_ms: number;
+}
+
+const fakeFs = new Map<string, FakeFile>();
+const invokeCalls: Array<{ cmd: string; args: Record<string, unknown> }> = [];
+let dialogOpenResult: string | string[] | null = null;
+
+function fakeInvoke(cmd: string, args: Record<string, unknown> = {}): Promise<unknown> {
+  invokeCalls.push({ cmd, args });
+  switch (cmd) {
+    case "load_app_store":
+      return Promise.resolve(null);
+    case "save_app_store":
+    case "save_draft":
+    case "delete_draft":
+    case "sftp_set_max_concurrency":
+      return Promise.resolve(undefined);
+    case "list_drafts":
+    case "list_custom_fonts":
+    case "sftp_list_sites":
+    case "sftp_list_transfers":
+      return Promise.resolve([]);
+    case "sftp_vault_status":
+      return Promise.resolve({ initialized: false, unlocked: false, site_count: 0 });
+    case "sftp_local_roots":
+      return Promise.resolve([{ label: "C:", path: "C:\\" }]);
+    case "sftp_local_list_dir": {
+      // 万级条目：验证虚拟滚动下 DOM 行数有界
+      const entries = Array.from({ length: 10_000 }, (_, i) => ({
+        name: `file-${String(i).padStart(5, "0")}.txt`,
+        path: `C:\\big\\file-${String(i).padStart(5, "0")}.txt`,
+        is_dir: false,
+        is_symlink: false,
+        size_bytes: 128,
+        mtime_ms: 1000,
+        is_hidden: false,
+        ext: "txt",
+      }));
+      return Promise.resolve({ cwd: "C:\\big", parent: "C:\\", entries });
+    }
+    case "get_cli_files":
+      return Promise.resolve(["C:\\notes\\hello.md"]);
+    case "stat_file": {
+      const f = fakeFs.get(String(args.path));
+      return Promise.resolve({
+        exists: Boolean(f),
+        mtime_ms: f?.mtime_ms ?? 0,
+        size_bytes: f ? new TextEncoder().encode(f.content).length : 0,
+      });
+    }
+    case "read_text_file": {
+      const f = fakeFs.get(String(args.path));
+      if (!f) return Promise.reject({ code: "not_found", message: "文件不存在" });
+      return Promise.resolve({
+        content: f.content,
+        encoding: f.encoding,
+        eol: f.eol,
+        mtime_ms: f.mtime_ms,
+        size_bytes: new TextEncoder().encode(f.content).length,
+      });
+    }
+    case "write_text_file": {
+      const path = String(args.path);
+      const prev = fakeFs.get(path);
+      fakeFs.set(path, {
+        content: String(args.content),
+        encoding: String(args.encoding),
+        eol: (args.eol as "CRLF" | "LF") ?? prev?.eol ?? "LF",
+        mtime_ms: (prev?.mtime_ms ?? 1000) + 1,
+      });
+      const f = fakeFs.get(path)!;
+      return Promise.resolve({
+        exists: true,
+        mtime_ms: f.mtime_ms,
+        size_bytes: new TextEncoder().encode(f.content).length,
+      });
+    }
+    default:
+      return Promise.reject({ code: "internal", message: `未 mock 的命令: ${cmd}` });
+  }
+}
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (cmd: string, args?: Record<string, unknown>) => fakeInvoke(cmd, args),
+}));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async () => () => {}),
+}));
+vi.mock("@tauri-apps/api/window", () => ({
+  getCurrentWindow: () => ({
+    onDragDropEvent: vi.fn(async () => () => {}),
+    minimize: vi.fn(async () => {}),
+    toggleMaximize: vi.fn(async () => {}),
+    close: vi.fn(async () => {}),
+    isMaximized: vi.fn(async () => false),
+    setAlwaysOnTop: vi.fn(async () => {}),
+    startDragging: vi.fn(async () => {}),
+  }),
+}));
+const askMock = vi.fn(async () => true);
+vi.mock("@tauri-apps/plugin-dialog", () => ({
+  ask: (...a: unknown[]) => askMock(...(a as [])),
+  open: vi.fn(async () => dialogOpenResult),
+  save: vi.fn(async () => null),
+}));
+
+async function flush(times = 10) {
+  for (let i = 0; i < times; i++) {
+    await new Promise((r) => setTimeout(r, 0));
+  }
+}
+
+function click(id: string) {
+  const el = document.getElementById(id);
+  expect(el, `#${id} 应存在`).not.toBeNull();
+  el!.click();
+}
+
+beforeAll(async () => {
+  fakeFs.set("C:\\notes\\hello.md", {
+    content: "# 你好 Stxt\n\n正文 **加粗** 与 `code`。\n",
+    encoding: "UTF-8",
+    eol: "LF",
+    mtime_ms: 1000,
+  });
+  // >2MB 触发大文件模式（行数少、体积大）
+  fakeFs.set("C:\\notes\\big.log", {
+    content: "x".repeat(2 * 1024 * 1024 + 1024),
+    encoding: "UTF-8",
+    eol: "LF",
+    mtime_ms: 1000,
+  });
+  const here = dirname(fileURLToPath(import.meta.url));
+  const html = readFileSync(join(here, "../../../index.html"), "utf-8");
+  const body = html.match(/<body[^>]*>([\s\S]*)<\/body>/i)?.[1] ?? "";
+  document.body.innerHTML = body.replace(/<script[\s\S]*?<\/script>/gi, "");
+  (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {};
+  // jsdom 缺少布局 API，CodeMirror 测量时会调用，给空实现避免未处理异常
+  const emptyRect = () => ({ x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) });
+  Range.prototype.getClientRects = () => Object.assign([], { item: () => null }) as unknown as DOMRectList;
+  Range.prototype.getBoundingClientRect = emptyRect as () => DOMRect;
+  Element.prototype.getClientRects = Range.prototype.getClientRects;
+  await import("../../main");
+  await flush(20);
+});
+
+describe("app boot integration (mock IPC)", () => {
+  it("启动后打开 CLI 传入的 Markdown 文件并渲染标签与编辑器内容", () => {
+    const tabs = document.querySelector("#tabs-container")?.textContent ?? "";
+    expect(tabs).toContain("hello.md");
+    const editorText = document.querySelector(".cm-content")?.textContent ?? "";
+    expect(editorText).toContain("你好 Stxt");
+    expect(invokeCalls.map((c) => c.cmd)).toContain("read_text_file");
+  });
+
+  it("Markdown 预览渲染标题与加粗，切换按钮可关闭预览", async () => {
+    const pane = document.getElementById("preview-pane")!;
+    // md 文件默认分栏预览（控制器为动态 import，等待其就绪）
+    for (let i = 0; i < 50 && !pane.innerHTML.includes("你好"); i++) {
+      await flush(2);
+    }
+    expect(pane.querySelector("h1")?.textContent).toContain("你好 Stxt");
+    expect(pane.querySelector("strong")?.textContent).toBe("加粗");
+    expect(pane.classList.contains("hidden")).toBe(false);
+    // 阅读模式 -> 双栏（预览仍可见）-> 纯编辑（预览隐藏）
+    click("btn-preview");
+    await flush();
+    expect(pane.classList.contains("hidden")).toBe(false);
+    expect(document.getElementById("status-mode")?.textContent).toContain("双栏");
+    click("menu-view-edit");
+    await flush();
+    expect(pane.classList.contains("hidden")).toBe(true);
+    click("btn-preview");
+    await flush();
+    expect(pane.classList.contains("hidden")).toBe(false);
+  });
+
+  it("编辑产生 dirty 标记，Ctrl+S 以正确参数保存并清除 dirty", async () => {
+    const content = document.querySelector<HTMLElement>(".cm-content")!;
+    content.focus();
+    // 模拟 contenteditable 输入：先变更 DOM 文本，再派发 input，
+    // CodeMirror 的 DOMObserver 会把变更同步进 EditorState。
+    const line = content.querySelector(".cm-line")!;
+    line.appendChild(document.createTextNode("新增一行"));
+    content.dispatchEvent(
+      new window.InputEvent("input", { bubbles: true, inputType: "insertText", data: "新增一行" })
+    );
+    await flush();
+    expect(document.querySelector(".tab-dirty")).not.toBeNull();
+
+    invokeCalls.length = 0;
+    window.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true })
+    );
+    await flush(20);
+    const write = invokeCalls.find((c) => c.cmd === "write_text_file");
+    expect(write).toBeDefined();
+    expect(write!.args.path).toBe("C:\\notes\\hello.md");
+    expect(String(write!.args.content)).toContain("新增一行");
+    expect(write!.args.encoding).toBe("UTF-8");
+    expect(document.querySelector(".tab-dirty")).toBeNull();
+    expect(fakeFs.get("C:\\notes\\hello.md")!.content).toContain("新增一行");
+  });
+
+  it("字号按钮修改设置并持久化到 localStorage", async () => {
+    const before = Number(localStorage.getItem("stxt_font_size") ?? "14");
+    click("btn-font-inc");
+    await flush();
+    const after = Number(localStorage.getItem("stxt_font_size"));
+    expect(after).toBeGreaterThan(before);
+    expect(document.getElementById("font-size-label")?.textContent).toContain(String(after));
+  });
+
+  it("打开大文件进入大文件模式并在状态栏提示降级", async () => {
+    dialogOpenResult = "C:\\notes\\big.log";
+    click("menu-file-open");
+    await flush(30);
+    const tabs = document.querySelector("#tabs-container")?.textContent ?? "";
+    expect(tabs).toContain("big.log");
+    expect(document.getElementById("status-mode")?.textContent).toContain("大文件模式");
+    // 大文件预览不可用：预览面板应隐藏
+    expect(document.getElementById("preview-pane")!.classList.contains("hidden")).toBe(true);
+  });
+
+  it("SFTP 面板打开后万级本地目录虚拟滚动 DOM 行数有界", async () => {
+    click("btn-sftp");
+    await flush(30);
+    expect(document.querySelector("#tabs-container")?.textContent).toContain("SFTP");
+    expect(document.getElementById("sftp-pane")!.classList.contains("hidden")).toBe(false);
+    // 关闭可能弹出的连接弹窗，再刷新本地目录（mock 返回 10000 条）
+    click("btn-sftp-connect-cancel");
+    await flush();
+    click("btn-sftp-local-refresh");
+    await flush(30);
+    const list = document.getElementById("sftp-local-list")!;
+    const rows = list.querySelectorAll("[role='option'], .sftp-row, [data-path]");
+    expect(list.textContent).toContain("file-00000.txt");
+    // 虚拟滚动：渲染行数远小于 10000（可视区 + overscan 量级）
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.length).toBeLessThan(200);
+    expect(document.getElementById("sftp-local-foot")?.textContent ?? "").toContain("10000");
+  });
+});
