@@ -11,6 +11,7 @@ import {
   SftpDoubleClickAction,
   SftpLogEvent,
   SftpTabState,
+  createInitialSftpTabState,
   SiteSummary,
   SortField,
   TransferTaskView,
@@ -28,6 +29,8 @@ import {
 } from "./sftpTypes";
 import { formatError, showToast } from "./toast";
 
+export { createInitialSftpTabState };
+
 export interface SftpPanelCallbacks {
   isTauriRuntime: () => boolean;
   getDoubleClickAction: () => SftpDoubleClickAction;
@@ -40,38 +43,6 @@ export interface SftpPanelCallbacks {
 
 const MAX_LOGS_PER_TAB = 200;
 
-export function createInitialSftpTabState(sessionId: string, showHidden: boolean): SftpTabState {
-  return {
-    sessionId,
-    siteId: null,
-    siteLabel: "SFTP",
-    host: "",
-    port: 22,
-    username: "",
-    connected: false,
-    connecting: false,
-    localDir: "",
-    localParent: null,
-    localEntries: [],
-    localSelected: new Set<string>(),
-    localAnchor: null,
-    localFilter: "",
-    localSortField: "name",
-    localSortDir: "asc",
-    remoteDir: "/",
-    remoteHomeDir: "/",
-    remoteParent: null,
-    remoteEntries: [],
-    remoteSelected: new Set<string>(),
-    remoteAnchor: null,
-    remoteFilter: "",
-    remoteSortField: "name",
-    remoteSortDir: "asc",
-    showHidden,
-    syncBrowsing: false,
-    logs: [],
-  };
-}
 
 export class SftpWorkspaceController {
   private cb: SftpPanelCallbacks;
@@ -1356,7 +1327,7 @@ export class SftpWorkspaceController {
     const hasDir = targets.some((p) => st.localEntries.find((e) => e.path === p)?.is_dir);
     const ok = await this.confirmAction(
       "确认删除本地项目",
-      `确定永久删除选中的 ${targets.length} 个本地项目${hasDir ? "（包含文件夹及其全部子文件）" : ""}？此操作不可撤销。`,
+      `确定将选中的 ${targets.length} 个本地项目${hasDir ? "（包含文件夹及其全部子文件）" : ""}移到回收站？之后可在回收站中恢复。`,
       "确认删除"
     );
     if (!ok) return;

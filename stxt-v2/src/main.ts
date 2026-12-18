@@ -14,7 +14,8 @@ import {
   detectFileTypeFromName,
   getFileTypeDef,
   isFileTypeId,
-  langExtensionForFileType,
+  cachedLangExtension,
+  loadLangExtension,
   renderFileTypeMenus,
   replaceUntitledExtension,
 } from "./fileTypes";
@@ -39,7 +40,6 @@ import {
   formatFileSize,
   isImageFile,
 } from "./imageViewer";
-import { MarkdownPreviewController } from "./markdownPreview";
 import {
   DEFAULT_EDITOR_FONT,
   clampFontSize,
@@ -58,17 +58,19 @@ import {
   schedulePortableStoreSync,
 } from "./persistence";
 import { formatError, showToast } from "./toast";
-import { initUpdaterUi } from "./updaterUi";
 import { sftpApi } from "./sftpClient";
-import { SftpWorkspaceController, createInitialSftpTabState } from "./sftpPanel";
 import {
   RemoteTabSource,
+  createInitialSftpTabState,
   SftpDoubleClickAction,
   SftpTabState,
   clampSftpConcurrency,
   isRemoteVirtualPath,
   makeRemoteVirtualPath,
 } from "./sftpTypes";
+
+type MarkdownPreviewController = import("./markdownPreview").MarkdownPreviewController;
+type SftpWorkspaceController = import("./sftpPanel").SftpWorkspaceController;
 
 type EolMode = "CRLF" | "LF";
 
@@ -316,7 +318,7 @@ function createEditorState(content: string, path: string | null, fileType: FileT
       highlightField,
       history(),
       keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
-      langCompartment.of(langExtensionForFileType(fileType)),
+      langCompartment.of(cachedLangExtension(fileType)),
       wrapCompartment.of(wordWrapEnabled ? EditorView.lineWrapping : []),
       themeCompartment.of(isDark ? oneDark : []),
       EditorView.updateListener.of((update) => {
@@ -330,7 +332,11 @@ function createEditorState(content: string, path: string | null, fileType: FileT
             renderTabs();
           }
           if (tab.viewMode !== "edit") {
-            markdownPreview.scheduleUpdate();
+            if (markdownPreview) {
+              markdownPreview.scheduleUpdate();
+            } else {
+              updatePreview(true);
+            }
           }
           scheduleAutoSave(tab.id);
           scheduleTabDraft(tab.id);
@@ -417,43 +423,105 @@ const imageViewer = new ImageViewerController({
   },
   onStatusChange: () => updateStatusBar(),
 });
-const markdownPreview = new MarkdownPreviewController({
-  editorView,
-  previewPane,
-  tocList,
-  imageLightbox,
-  isTauriRuntime,
-  getActiveTabContext: () => {
-    const tab = getActiveTab();
-    return {
-      path: tab?.path ?? null,
-      isSplit: Boolean(tab && tab.kind === "text" && tab.viewMode === "md-split"),
-      isPreviewVisible: Boolean(tab && tab.kind === "text" && tab.viewMode !== "edit"),
-    };
-  },
-});
+// Markdown 预览与 SFTP 面板按需动态加载，不进首屏 chunk。
+// 两者都用单例 Promise 去重并发触发；加载完成后校验标签仍存在/仍激活，避免竞态。
+let markdownPreview: MarkdownPreviewController | null = null;
+let markdownPreviewPromise: Promise<MarkdownPreviewController> | null = null;
 
-const sftpController = new SftpWorkspaceController({
-  isTauriRuntime,
-  getDoubleClickAction: () => sftpDoubleClickAction,
-  getDefaultShowHidden: () => sftpShowHidden,
-  onOpenLocalFile: async (localPath) => {
-    await openFileByPath(localPath);
-    saveSession();
-  },
-  onOpenRemoteFile: async (sessionId, siteLabel, remotePath, name) => {
-    await openRemoteFile(sessionId, siteLabel, remotePath, name);
-  },
-  onTabMetaChanged: (st) => {
-    const tab = tabs.find((t) => t.kind === "sftp" && t.sftpState?.sessionId === st.sessionId);
-    if (tab) {
-      tab.title = st.connected ? `SFTP: ${st.siteLabel}` : st.host ? `SFTP (已断开)` : "SFTP 管理器";
-      renderTabs();
-      if (activeTabId === tab.id) updateStatusBar();
+function ensureMarkdownPreview(): Promise<MarkdownPreviewController> {
+  if (markdownPreview) return Promise.resolve(markdownPreview);
+  if (!markdownPreviewPromise) {
+    markdownPreviewPromise = import("./markdownPreview")
+      .then(({ MarkdownPreviewController }) => {
+        markdownPreview = new MarkdownPreviewController({
+          editorView,
+          previewPane,
+          tocList,
+          imageLightbox,
+          isTauriRuntime,
+          getActiveTabContext: () => {
+            const tab = getActiveTab();
+            return {
+              path: tab?.path ?? null,
+              isSplit: Boolean(tab && tab.kind === "text" && tab.viewMode === "md-split"),
+              isPreviewVisible: Boolean(tab && tab.kind === "text" && tab.viewMode !== "edit"),
+            };
+          },
+        });
+        return markdownPreview;
+      })
+      .catch((err) => {
+        markdownPreviewPromise = null;
+        throw err;
+      });
+  }
+  return markdownPreviewPromise;
+}
+
+let sftpController: SftpWorkspaceController | null = null;
+let sftpControllerPromise: Promise<SftpWorkspaceController> | null = null;
+
+function ensureSftpController(): Promise<SftpWorkspaceController> {
+  if (sftpController) return Promise.resolve(sftpController);
+  if (!sftpControllerPromise) {
+    sftpControllerPromise = import("./sftpPanel")
+      .then(({ SftpWorkspaceController }) => {
+        sftpController = new SftpWorkspaceController({
+          isTauriRuntime,
+          getDoubleClickAction: () => sftpDoubleClickAction,
+          getDefaultShowHidden: () => sftpShowHidden,
+          onOpenLocalFile: async (localPath) => {
+            await openFileByPath(localPath);
+            saveSession();
+          },
+          onOpenRemoteFile: async (sessionId, siteLabel, remotePath, name) => {
+            await openRemoteFile(sessionId, siteLabel, remotePath, name);
+          },
+          onTabMetaChanged: (st) => {
+            const tab = tabs.find((t) => t.kind === "sftp" && t.sftpState?.sessionId === st.sessionId);
+            if (tab) {
+              tab.title = st.connected ? `SFTP: ${st.siteLabel}` : st.host ? `SFTP (已断开)` : "SFTP 管理器";
+              renderTabs();
+              if (activeTabId === tab.id) updateStatusBar();
+            }
+          },
+          onStatusChanged: () => updateStatusBar(),
+        });
+        // 加载期间已创建的 SFTP 标签一并登记（期间被关闭的标签不在 tabs 中，不会误登记）
+        for (const tab of tabs) {
+          if (tab.kind === "sftp" && tab.sftpState) {
+            sftpController.registerTabState(tab.sftpState);
+          }
+        }
+        return sftpController;
+      })
+      .catch((err) => {
+        sftpControllerPromise = null;
+        throw err;
+      });
+  }
+  return sftpControllerPromise;
+}
+
+// 语言包异步补注入：已缓存则同步 reconfigure；未缓存时加载完成后校验
+// 标签仍存在且文件类型未变，再注入（激活标签走 dispatch，非激活标签更新其保存的 state）。
+function ensureLangForTab(tab: TabItem) {
+  if (tab.kind !== "text" || tab.fileType === "txt") return;
+  const typeId = tab.fileType;
+  const apply = () => {
+    if (!tabs.includes(tab) || tab.fileType !== typeId) return;
+    const ext = cachedLangExtension(typeId);
+    if (activeTabId === tab.id) {
+      editorView.dispatch({ effects: langCompartment.reconfigure(ext) });
+      tab.state = editorView.state;
+    } else {
+      tab.state = tab.state.update({ effects: langCompartment.reconfigure(ext) }).state;
     }
-  },
-  onStatusChanged: () => updateStatusBar(),
-});
+  };
+  // cachedLangExtension 对 txt/未加载返回 []，用 load 的完成回调统一处理；
+  // 已缓存时 Promise 立即 resolve，仍是微任务，不会闪烁一帧以上。
+  void loadLangExtension(typeId).then(apply).catch(() => {});
+}
 
 // 最近打开历史（最多 10 条）
 const RECENT_STORAGE_KEY = "stxt_recent_files_v1";
@@ -574,7 +642,26 @@ function updateStatusBar() {
 }
 
 function updatePreview(preserveScroll = false) {
-  markdownPreview.update(preserveScroll);
+  if (markdownPreview) {
+    markdownPreview.update(preserveScroll);
+    return;
+  }
+  if (!previewPane.dataset.lazyLoading) {
+    previewPane.dataset.lazyLoading = "1";
+    previewPane.textContent = "正在加载 Markdown 预览…";
+  }
+  void ensureMarkdownPreview()
+    .then((ctrl) => {
+      delete previewPane.dataset.lazyLoading;
+      const tab = getActiveTab();
+      if (tab && tab.kind === "text" && tab.viewMode !== "edit") {
+        ctrl.update(preserveScroll);
+      }
+    })
+    .catch((err) => {
+      delete previewPane.dataset.lazyLoading;
+      showToast(`Markdown 预览加载失败：${formatError(err)}`, "error");
+    });
 }
 
 function syncTocVisibility() {
@@ -816,7 +903,15 @@ function switchTab(id: number) {
     renderTabs();
     applyViewMode("edit", false);
     if (target.sftpState) {
-      void sftpController.bindTab(target.sftpState);
+      const state = target.sftpState;
+      void ensureSftpController()
+        .then((ctrl) => {
+          // 加载期间可能已切走或关闭该标签，只绑定仍激活的标签
+          if (activeTabId === target.id && tabs.includes(target)) {
+            return ctrl.bindTab(state);
+          }
+        })
+        .catch((err) => showToast(`SFTP 面板加载失败：${formatError(err)}`, "error"));
     }
     return;
   }
@@ -838,6 +933,7 @@ function switchTab(id: number) {
   });
   renderTabs();
   updateStatusBar();
+  ensureLangForTab(target);
   applyViewMode(target.viewMode, target.viewMode !== "md-read");
   void checkExternalModification(target);
 }
@@ -902,9 +998,10 @@ function setActiveTabFileType(typeId: FileTypeId) {
     tab.title = replaceUntitledExtension(tab.title, typeId, otherTitles);
   }
   editorView.dispatch({
-    effects: langCompartment.reconfigure(langExtensionForFileType(typeId)),
+    effects: langCompartment.reconfigure(cachedLangExtension(typeId)),
   });
   tab.state = editorView.state;
+  ensureLangForTab(tab);
   renderTabs();
   updateStatusBar();
   if (tab.viewMode !== "edit") {
@@ -952,7 +1049,7 @@ function openSftpTab(autoOpenConnect = true): TabItem {
   const id = nextTabId++;
   const sessionId = `sftp_${Date.now()}_${id}`;
   const sftpState = createInitialSftpTabState(sessionId, sftpShowHidden);
-  sftpController.registerTabState(sftpState);
+  sftpController?.registerTabState(sftpState);
   const tab: TabItem = {
     id,
     draftId: `sftp_${id}`,
@@ -973,7 +1070,13 @@ function openSftpTab(autoOpenConnect = true): TabItem {
   tabs.push(tab);
   switchTab(id);
   if (autoOpenConnect) {
-    void sftpController.openConnectModal();
+    void ensureSftpController()
+      .then((ctrl) => {
+        if (tabs.includes(tab) && activeTabId === tab.id) {
+          return ctrl.openConnectModal();
+        }
+      })
+      .catch((err) => showToast(`SFTP 面板加载失败：${formatError(err)}`, "error"));
   }
   return tab;
 }
@@ -1118,7 +1221,7 @@ function forceCloseTab(id: number) {
   if (removed.kind === "text") {
     void clearDraft(removed.draftId);
   } else if (removed.kind === "sftp" && removed.sftpState) {
-    sftpController.unregisterTabState(removed.sftpState.sessionId);
+    sftpController?.unregisterTabState(removed.sftpState.sessionId);
   }
   if (tabs.length === 0) {
     createNewTabByType("txt");
@@ -1279,7 +1382,7 @@ function closeOtherTabs() {
       if (tabs[i].kind === "text") {
         void clearDraft(tabs[i].draftId);
       } else if (tabs[i].kind === "sftp" && tabs[i].sftpState) {
-        sftpController.unregisterTabState(tabs[i].sftpState!.sessionId);
+        sftpController?.unregisterTabState(tabs[i].sftpState!.sessionId);
       }
       tabs.splice(i, 1);
     }
@@ -1503,9 +1606,7 @@ async function saveTabById(tabId: number, forceSaveAs = false, skipExternalCheck
       schedulePortableStoreSync();
     }
     if (activeTabId === tab.id) {
-      editorView.dispatch({
-        effects: langCompartment.reconfigure(langExtensionForFileType(tab.fileType)),
-      });
+      ensureLangForTab(tab);
       updateStatusBar();
     }
     renderTabs();
@@ -1896,7 +1997,7 @@ for (const btn of settingsNavBtns) {
       p.classList.toggle("hidden", p.dataset.settingsPanel !== target);
     }
     if (target === "sftp") {
-      void sftpController.refreshSettingsSection();
+      void ensureSftpController().then((c) => c.refreshSettingsSection()).catch(() => {});
     }
   };
 }
@@ -2153,16 +2254,28 @@ document.getElementById("btn-clear-hl-cache")!.onclick = () => {
   sysActionStatus.textContent = "已清理本地荧光高亮缓存（不影响原文件）";
 };
 
-initUpdaterUi({
-  getRouteMode: () => updateRouteMode,
-  hasDirtyTextTabs,
-});
+// 更新器 UI 不阻塞首屏：空闲时再动态加载并初始化
+const loadUpdaterUi = () => {
+  void import("./updaterUi")
+    .then(({ initUpdaterUi }) =>
+      initUpdaterUi({
+        getRouteMode: () => updateRouteMode,
+        hasDirtyTextTabs,
+      })
+    )
+    .catch(() => {});
+};
+if (typeof window.requestIdleCallback === "function") {
+  window.requestIdleCallback(loadUpdaterUi, { timeout: 3000 });
+} else {
+  window.setTimeout(loadUpdaterUi, 1500);
+}
 
 document.getElementById("btn-settings")!.onclick = async () => {
   syncSettingsPanelValues();
   sysActionStatus.textContent = "";
   settingsModal.classList.remove("hidden");
-  void sftpController.refreshSettingsSection();
+  void ensureSftpController().then((c) => c.refreshSettingsSection()).catch(() => {});
   try {
     const ver = await invoke<string>("get_app_version");
     appVersionEl.textContent = `v${ver}`;
@@ -2370,7 +2483,7 @@ async function initStartup() {
       } else if (event.payload.type === "drop") {
         dropOverlay.classList.add("hidden");
         if (isSftpDrop) {
-          await sftpController.handleExternalDrop(event.payload.paths);
+          await sftpController?.handleExternalDrop(event.payload.paths);
           return;
         }
         for (const p of event.payload.paths) {
@@ -2944,7 +3057,7 @@ function isAnyModalOpen(): boolean {
     !gotoModal.classList.contains("hidden") ||
     !confirmCloseModal.classList.contains("hidden") ||
     !remoteSaveConflictModal.classList.contains("hidden") ||
-    sftpController.isAnyModalOpen()
+    (sftpController?.isAnyModalOpen() ?? false)
   );
 }
 
@@ -2967,11 +3080,11 @@ window.addEventListener("keydown", (e) => {
       closeRemoteSaveConflictModal();
       return;
     }
-    if (sftpController.isAnyModalOpen()) {
-      sftpController.closeTransientModals();
+    if ((sftpController?.isAnyModalOpen() ?? false)) {
+      sftpController?.closeTransientModals();
       return;
     }
-    sftpController.closeTransientModals();
+    sftpController?.closeTransientModals();
     closeMenubar();
     closeNewTabTypeMenu();
     hlPaletteMenu.classList.add("hidden");

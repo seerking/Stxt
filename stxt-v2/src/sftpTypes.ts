@@ -207,6 +207,39 @@ export interface SftpTabState {
   logs: SftpLogEvent[];
 }
 
+export function createInitialSftpTabState(sessionId: string, showHidden: boolean): SftpTabState {
+  return {
+    sessionId,
+    siteId: null,
+    siteLabel: "SFTP",
+    host: "",
+    port: 22,
+    username: "",
+    connected: false,
+    connecting: false,
+    localDir: "",
+    localParent: null,
+    localEntries: [],
+    localSelected: new Set<string>(),
+    localAnchor: null,
+    localFilter: "",
+    localSortField: "name",
+    localSortDir: "asc",
+    remoteDir: "/",
+    remoteHomeDir: "/",
+    remoteParent: null,
+    remoteEntries: [],
+    remoteSelected: new Set<string>(),
+    remoteAnchor: null,
+    remoteFilter: "",
+    remoteSortField: "name",
+    remoteSortDir: "asc",
+    showHidden,
+    syncBrowsing: false,
+    logs: [],
+  };
+}
+
 export function normalizeRemotePath(raw: string): string {
   const replaced = raw.trim().replace(/\\/g, "/");
   if (!replaced || replaced === "/") return "/";
