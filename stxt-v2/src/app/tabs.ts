@@ -7,6 +7,8 @@ import { sftpApi } from "../sftpClient";
 import { createInitialSftpTabState, makeRemoteVirtualPath } from "../sftpTypes";
 import type { RemoteTabSource } from "../sftpTypes";
 import { formatError, showToast } from "../toast";
+import { classifyLargeFile, formatBytes, inspectLargeFile, isLargeFile, largeFileNotice, largeFilePolicy } from "../largeFile";
+import { ask } from "@tauri-apps/plugin-dialog";
 import type { AppContext } from "./context";
 import type { EolMode, TabItem, ViewMode } from "./types";
 import { defaultEolForPlatform, resolveEol } from "./utils";
@@ -106,7 +108,11 @@ export function registerTabs(ctx: AppContext): void {
     ctx.editorView.dispatch({
       effects: [
         ctx.themeCompartment.reconfigure(ctx.isDark ? oneDark : []),
-        ctx.wrapCompartment.reconfigure(ctx.wordWrapEnabled ? EditorView.lineWrapping : []),
+        ctx.wrapCompartment.reconfigure(
+          largeFilePolicy(target.largeFile?.level ?? "normal").wordWrap && ctx.wordWrapEnabled
+            ? EditorView.lineWrapping
+            : []
+        ),
       ],
     });
     ctx.renderTabs();
@@ -135,10 +141,13 @@ export function registerTabs(ctx: AppContext): void {
     const id = ctx.nextTabId++;
     const resolvedType: FileTypeId = fileType ?? detectFileTypeFromName(path || title);
     const resolvedTitle = title ?? buildUntitledTitle(resolvedType, ctx.tabs.map((t) => t.title));
-    const state = ctx.createEditorState(content, path, resolvedType);
-    const viewMode: ViewMode =
+    const largeFile = inspectLargeFile(content, diskMeta?.sizeBytes);
+    const state = ctx.createEditorState(content, path, resolvedType, largeFile);
+    let viewMode: ViewMode =
       initialViewMode ??
       (resolvedType === "md" && path !== null && ctx.mdDefaultReader ? "md-read" : "edit");
+    // 超大文件禁用预览渲染，强制编辑模式；大文件预览改手动刷新（见 editor/viewMode）
+    if (largeFilePolicy(largeFile.level).preview === "disabled") viewMode = "edit";
     const tab: TabItem = {
       id,
       draftId: diskMeta?.draftId ?? `draft_${Date.now()}_${id}`,
@@ -154,10 +163,14 @@ export function registerTabs(ctx: AppContext): void {
       diskMtimeMs: diskMeta?.mtimeMs ?? null,
       diskSizeBytes: diskMeta?.sizeBytes ?? null,
       externalAlertedMtimeMs: null,
+      largeFile,
       remote: diskMeta?.remote,
     };
     ctx.tabs.push(tab);
     ctx.switchTab(id);
+    if (isLargeFile(largeFile)) {
+      showToast(largeFileNotice(largeFile), "warn", 6000);
+    }
     return tab;
   }
 
@@ -176,7 +189,11 @@ export function registerTabs(ctx: AppContext): void {
       tab.title = replaceUntitledExtension(tab.title, typeId, otherTitles);
     }
     ctx.editorView.dispatch({
-      effects: ctx.langCompartment.reconfigure(cachedLangExtension(typeId)),
+      effects: ctx.langCompartment.reconfigure(
+        largeFilePolicy(tab.largeFile?.level ?? "normal").syntaxHighlight
+          ? cachedLangExtension(typeId)
+          : []
+      ),
     });
     tab.state = ctx.editorView.state;
     ctx.ensureLangForTab(tab);
@@ -279,6 +296,19 @@ export function registerTabs(ctx: AppContext): void {
       return;
     }
     try {
+      // 超大远程文件打开前确认（stat 失败不阻断，读取后仍会分级降级）
+      try {
+        const meta = await sftpApi.stat(sessionId, remotePath);
+        if (meta.exists && classifyLargeFile(meta.size_bytes, 0) === "huge") {
+          const ok = await ask(
+            `“${name}”大小为 ${formatBytes(meta.size_bytes)}，打开可能较慢且将进入超大文件模式（禁用预览/高亮/自动保存）。是否继续打开？`,
+            { title: "超大文件", kind: "warning", okLabel: "继续打开", cancelLabel: "取消" }
+          );
+          if (!ok) return;
+        }
+      } catch {
+        // stat/确认失败时继续原打开流程
+      }
       const res = await sftpApi.readTextFile(sessionId, remotePath);
       if (res.detected_image_mime) {
         ctx.createImageTab(name, virtualPath, undefined, true, remote);

@@ -18,7 +18,8 @@ import {
 } from "../ipc/files";
 import type { TabItem } from "./types";
 import { isTauriRuntime, normalizePathKey, resolveEol } from "./utils";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { ask, open, save } from "@tauri-apps/plugin-dialog";
+import { classifyLargeFile, formatBytes, inspectLargeFile, largeFilePolicy } from "../largeFile";
 
 export function registerFiles(ctx: AppContext): void {
   function getRecentFiles(): string[] {
@@ -171,7 +172,9 @@ export function registerFiles(ctx: AppContext): void {
       tab.diskMtimeMs = res.mtime_ms ?? null;
       tab.diskSizeBytes = res.size_bytes ?? null;
       tab.externalAlertedMtimeMs = null;
-      tab.state = ctx.createEditorState(res.content, tab.path, tab.fileType);
+      tab.largeFile = inspectLargeFile(res.content, res.size_bytes);
+      tab.state = ctx.createEditorState(res.content, tab.path, tab.fileType, tab.largeFile);
+      if (largeFilePolicy(tab.largeFile.level).preview === "disabled") tab.viewMode = "edit";
       void clearDraft(tab.draftId);
       if (ctx.activeTabId === tab.id) {
         ctx.editorView.setState(tab.state);
@@ -234,6 +237,19 @@ export function registerFiles(ctx: AppContext): void {
         ctx.recordRecentFile(p);
       }
       return;
+    }
+    // 超大文件打开前确认，避免误开卡死（stat 失败不阻断原流程）
+    try {
+      const meta = await statFile(p);
+      if (meta.exists && classifyLargeFile(meta.size_bytes, 0) === "huge") {
+        const ok = await ask(
+          `“${name}”大小为 ${formatBytes(meta.size_bytes)}，打开可能较慢且将进入超大文件模式（禁用预览/高亮/自动保存）。是否继续打开？`,
+          { title: "超大文件", kind: "warning", okLabel: "继续打开", cancelLabel: "取消" }
+        );
+        if (!ok) return;
+      }
+    } catch {
+      // stat/确认失败时继续原打开流程
     }
     const res = await readTextFile(p);
     if (res.detected_image_mime) {
@@ -484,6 +500,8 @@ export function registerFiles(ctx: AppContext): void {
     const tab = ctx.tabs.find((t) => t.id === tabId);
     // 远程 SFTP 文件默认关闭自动保存，需手动 Ctrl+S 回传以防误改线上文件
     if (!tab || tab.kind !== "text" || !tab.path || tab.remote) return;
+    // 大文件关闭自动保存（全文写盘），手动 Ctrl+S 不受影响
+    if (!largeFilePolicy(tab.largeFile?.level ?? "normal").autoSave) return;
     const prev = ctx.autoSaveTimers.get(tabId);
     if (prev !== undefined) window.clearTimeout(prev);
     const timer = window.setTimeout(() => {
@@ -551,8 +569,18 @@ export function initDropHandlers(ctx: AppContext): void {
             mime: file.type || "image/png",
           });
         } else {
+          if (
+            classifyLargeFile(file.size, 0) === "huge" &&
+            !window.confirm(
+              `“${file.name}”大小为 ${formatBytes(file.size)}，打开可能较慢且将进入超大文件模式。是否继续打开？`
+            )
+          ) {
+            continue;
+          }
           const text = await file.text();
-          ctx.createNewTab(file.name, null, text, "UTF-8", detectFileTypeFromName(file.name));
+          ctx.createNewTab(file.name, null, text, "UTF-8", detectFileTypeFromName(file.name), undefined, undefined, {
+            sizeBytes: file.size,
+          });
         }
       }
     });

@@ -3,6 +3,8 @@ import { cachedLangExtension, detectFileTypeFromName } from "../fileTypes";
 import type { FileTypeId } from "../fileTypes";
 import { hasHighlights, highlightField, loadSavedHighlights, saveHighlightsForPath, setHighlightsEffect } from "../highlighter";
 import { scheduleDraftSave, schedulePortableStoreSync } from "../persistence";
+import { inspectLargeFile, isLargeFile, largeFilePolicy } from "../largeFile";
+import type { LargeFileInfo } from "../largeFile";
 import type { AppContext } from "./context";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { searchKeymap } from "@codemirror/search";
@@ -31,6 +33,10 @@ export function registerEditor(ctx: AppContext): void {
   }
 
   function scheduleTabDraft(tabId: number) {
+    // 大文件不做草稿全文持久化（避免每 2.5s 全文序列化落盘）；
+    // 未保存修改仍由 dirty 标记 + 关闭确认保护，不静默丢数据。
+    const gateTab = ctx.tabs.find((t) => t.id === tabId);
+    if (gateTab && !largeFilePolicy(gateTab.largeFile?.level ?? "normal").draftPersist) return;
     scheduleDraftSave(tabId, () => {
       const tab = ctx.tabs.find((t) => t.id === tabId);
       if (!tab || tab.kind !== "text" || !tab.dirty) return null;
@@ -48,7 +54,13 @@ export function registerEditor(ctx: AppContext): void {
     });
   }
 
-  function createEditorState(content: string, path: string | null, fileType: FileTypeId = detectFileTypeFromName(path)): EditorState {
+  function createEditorState(
+    content: string,
+    path: string | null,
+    fileType: FileTypeId = detectFileTypeFromName(path),
+    largeFile: LargeFileInfo = inspectLargeFile(content)
+  ): EditorState {
+    const policy = largeFilePolicy(largeFile.level);
     const baseState = EditorState.create({
       doc: content,
       extensions: [
@@ -58,8 +70,8 @@ export function registerEditor(ctx: AppContext): void {
         highlightField,
         history(),
         keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
-        ctx.langCompartment.of(cachedLangExtension(fileType)),
-        ctx.wrapCompartment.of(ctx.wordWrapEnabled ? EditorView.lineWrapping : []),
+        ctx.langCompartment.of(policy.syntaxHighlight ? cachedLangExtension(fileType) : []),
+        ctx.wrapCompartment.of(policy.wordWrap && ctx.wordWrapEnabled ? EditorView.lineWrapping : []),
         ctx.themeCompartment.of(ctx.isDark ? oneDark : []),
         EditorView.updateListener.of((update) => {
           const tab = ctx.getActiveTab();
@@ -71,7 +83,10 @@ export function registerEditor(ctx: AppContext): void {
             if (!wasDirty) {
               ctx.renderTabs();
             }
-            if (tab.viewMode !== "edit") {
+            if (
+              tab.viewMode !== "edit" &&
+              largeFilePolicy(tab.largeFile?.level ?? "normal").preview === "auto"
+            ) {
               if (ctx.markdownPreview) {
                 ctx.markdownPreview.scheduleUpdate();
               } else {
@@ -80,7 +95,9 @@ export function registerEditor(ctx: AppContext): void {
             }
             ctx.scheduleAutoSave(tab.id);
             ctx.scheduleTabDraft(tab.id);
-            ctx.scheduleHighlightPersist(tab.id, tab.path, update.state);
+            if (largeFilePolicy(tab.largeFile?.level ?? "normal").highlightPersist) {
+              ctx.scheduleHighlightPersist(tab.id, tab.path, update.state);
+            }
           } else if (update.selectionSet || update.transactions.some((tr) => tr.effects.length > 0)) {
             tab.state = update.state;
           }
@@ -89,7 +106,7 @@ export function registerEditor(ctx: AppContext): void {
       ],
     });
 
-    const saved = loadSavedHighlights(path, baseState.doc.length);
+    const saved = isLargeFile(largeFile) ? [] : loadSavedHighlights(path, baseState.doc.length);
     if (saved.length > 0) {
       return baseState.update({ effects: setHighlightsEffect.of(saved) }).state;
     }

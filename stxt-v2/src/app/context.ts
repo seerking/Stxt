@@ -61,7 +61,7 @@ export type AppContext = ReturnType<typeof createState> &
   isMarkdownFile(path: string | null, title?: string): boolean;
   scheduleHighlightPersist(tabId: number, path: string | null, state: EditorState): void;
   scheduleTabDraft(tabId: number): void;
-  createEditorState(content: string, path: string | null, fileType?: FileTypeId): EditorState;
+  createEditorState(content: string, path: string | null, fileType?: FileTypeId, largeFile?: import("../largeFile").LargeFileInfo): EditorState;
   getActiveTab(): TabItem | undefined;
   renderTabs(): void;
   ensureMarkdownPreview(): Promise<MarkdownPreviewController>;

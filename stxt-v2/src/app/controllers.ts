@@ -5,6 +5,7 @@ import { ImageLightbox, ImageViewerController } from "../imageViewer";
 import type { AppContext } from "./context";
 import type { MarkdownPreviewController, SftpWorkspaceController, TabItem } from "./types";
 import { isTauriRuntime } from "./utils";
+import { largeFilePolicy } from "../largeFile";
 
 export function registerControllers(ctx: AppContext): void {
   function ensureMarkdownPreview(): Promise<MarkdownPreviewController> {
@@ -83,6 +84,7 @@ export function registerControllers(ctx: AppContext): void {
   // 标签仍存在且文件类型未变，再注入（激活标签走 dispatch，非激活标签更新其保存的 state）。
   function ensureLangForTab(tab: TabItem) {
     if (tab.kind !== "text" || tab.fileType === "txt") return;
+    if (!largeFilePolicy(tab.largeFile?.level ?? "normal").syntaxHighlight) return;
     const typeId = tab.fileType;
     const apply = () => {
       if (!ctx.tabs.includes(tab) || tab.fileType !== typeId) return;

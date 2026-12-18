@@ -3,6 +3,7 @@ import type { EditorState } from "@codemirror/state";
 import type { FileTypeId } from "../fileTypes";
 import type { ImageTabData } from "../imageViewer";
 import type { RemoteTabSource, SftpTabState } from "../sftpTypes";
+import type { LargeFileInfo } from "../largeFile";
 
 export type MarkdownPreviewController = import("../markdownPreview").MarkdownPreviewController;
 export type SftpWorkspaceController = import("../sftpPanel").SftpWorkspaceController;
@@ -28,6 +29,8 @@ export interface TabItem {
   diskMtimeMs: number | null;
   diskSizeBytes: number | null;
   externalAlertedMtimeMs: number | null;
+  /** 大文件分级（normal 时仍记录，便于状态栏与降级判定） */
+  largeFile?: LargeFileInfo;
   imageData?: ImageTabData;
   remote?: RemoteTabSource;
   sftpState?: SftpTabState;

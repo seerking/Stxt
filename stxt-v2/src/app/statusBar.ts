@@ -3,6 +3,7 @@ import { getFileTypeDef, isFileTypeId } from "../fileTypes";
 import { formatFileSize } from "../imageViewer";
 import type { AppContext } from "./context";
 import { queryEncodingMenuDom } from "./dom";
+import { formatBytes, isLargeFile, largeFileNotice } from "../largeFile";
 
 export function registerStatusBar(ctx: AppContext): void {
   function updateStatusBar() {
@@ -44,6 +45,16 @@ export function registerStatusBar(ctx: AppContext): void {
       return;
     }
 
+    // 大文件模式状态提示（覆盖 viewMode 设置的模式文案，含降级说明 tooltip）
+    if (isLargeFile(tab.largeFile)) {
+      const label = tab.largeFile!.level === "huge" ? "超大文件模式" : "大文件模式";
+      ctx.statusMode.textContent = `${label} · ${formatBytes(tab.largeFile!.sizeBytes)}`;
+      ctx.statusMode.title = largeFileNotice(tab.largeFile!);
+      ctx.statusMode.classList.remove("hidden");
+    } else if (tab.viewMode === "edit" && !tab.remote) {
+      ctx.statusMode.classList.add("hidden");
+      ctx.statusMode.title = "";
+    }
     ctx.statusFileTypeWrap.classList.remove("hidden");
     ctx.statusEol.classList.remove("hidden");
     const typeDef = getFileTypeDef(tab.fileType);

@@ -7,6 +7,7 @@ import { loadSettings } from "../settings";
 import { sftpApi } from "../sftpClient";
 import { isRemoteVirtualPath } from "../sftpTypes";
 import { getCliFiles } from "../ipc/system";
+import { inspectLargeFile, largeFilePolicy } from "../largeFile";
 import { formatError, showToast } from "../toast";
 import type { AppContext } from "./context";
 import { isTauriRuntime, normalizePathKey, resolveEol } from "./utils";
@@ -98,7 +99,9 @@ export function registerSession(ctx: AppContext): void {
         existing.eol = resolveEol(draft.eol);
         existing.fileType = fileType;
         existing.dirty = true;
-        existing.state = ctx.createEditorState(draft.content, existing.path, fileType);
+        existing.largeFile = inspectLargeFile(draft.content);
+        existing.state = ctx.createEditorState(draft.content, existing.path, fileType, existing.largeFile);
+        if (largeFilePolicy(existing.largeFile.level).preview === "disabled") existing.viewMode = "edit";
         if (ctx.activeTabId === existing.id) {
           ctx.editorView.setState(existing.state);
           ctx.updateStatusBar();
