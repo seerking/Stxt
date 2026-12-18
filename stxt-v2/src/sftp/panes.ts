@@ -5,8 +5,226 @@ import { sftpApi } from "../sftpClient";
 import { formatError, showToast } from "../toast";
 import { LocalEntry, RemoteEntry, SftpTabState, filterAndSortEntries, formatDateTime, formatOctalMode, isLikelyBinaryFile, joinLocalPath, joinRemotePath } from "../sftpTypes";
 import { SftpContext } from "./context";
+import {
+  SFTP_ROW_HEIGHT,
+  computeWindow,
+  keyboardSelection,
+  moveIndex,
+  pageSize,
+  scrollTopForIndex,
+} from "./virtualList";
+
+// 双栏虚拟滚动视图状态：rows 为过滤+排序后的全量数据（仅数据，不建 DOM），
+// DOM 只渲染可视窗口内的行（见 virtualList.ts）。hasUp 表示首行是「..」上级目录行，
+// 虚拟行索引 = 条目索引 + (hasUp ? 1 : 0)。key 变化（换目录/筛选/排序）时滚动回顶部，
+// 同 key 重渲染（刷新、传输完成等）保留滚动位置与焦点行。
+interface PaneView<E> {
+  rows: E[];
+  paths: string[];
+  hasUp: boolean;
+  key: string;
+  focusIndex: number;
+  anchorIndex: number;
+  winStart: number;
+  winEnd: number;
+}
 
 export function createPanes(ctx: SftpContext) {
+  let localView: PaneView<LocalEntry> | null = null;
+  let remoteView: PaneView<RemoteEntry> | null = null;
+  // 按视图 key 缓存滚动位置：切标签/返回上级目录时恢复，换目录/筛选/排序的新 key 从顶部开始。
+  const localScrollCache = new Map<string, number>();
+  const remoteScrollCache = new Map<string, number>();
+  let scrollRaf = 0;
+
+  function scheduleWindowRender(): void {
+    if (scrollRaf) return;
+    scrollRaf = requestAnimationFrame(() => {
+      scrollRaf = 0;
+      renderLocalWindow();
+      renderRemoteWindow();
+    });
+  }
+  ctx.localListEl.addEventListener("scroll", scheduleWindowRender, { passive: true });
+  ctx.remoteListEl.addEventListener("scroll", scheduleWindowRender, { passive: true });
+  window.addEventListener("resize", scheduleWindowRender);
+  ctx.localListEl.addEventListener("keydown", (e) => onListKeydown("local", e));
+  ctx.remoteListEl.addEventListener("keydown", (e) => onListKeydown("remote", e));
+
+  function buildUpRow(pane: "local" | "remote"): HTMLElement {
+    const upRow = document.createElement("div");
+    upRow.className = pane === "remote" ? "sftp-row sftp-row-remote sftp-row-up" : "sftp-row sftp-row-up";
+    upRow.setAttribute("role", "option");
+    upRow.setAttribute("aria-selected", "false");
+    upRow.innerHTML =
+      pane === "remote"
+        ? `<span class="sftp-cell-name">📁 ..</span><span class="sftp-cell-size"></span><span class="sftp-cell-mtime">上级目录</span><span class="sftp-cell-perm"></span>`
+        : `<span class="sftp-cell-name">📁 ..</span><span class="sftp-cell-size"></span><span class="sftp-cell-mtime">上级目录</span>`;
+    upRow.ondblclick = () => void (pane === "local" ? navigateLocalUp() : navigateRemoteUp());
+    return upRow;
+  }
+
+  // 把窗口行渲染进滚动容器：spacer 撑出总高度，window 以 translateY 定位到窗口起点。
+  function renderWindowInto<E>(
+    listEl: HTMLElement,
+    view: PaneView<E>,
+    buildRow: (entry: E, index: number) => HTMLElement,
+    pane: "local" | "remote"
+  ): void {
+    const offset = view.hasUp ? 1 : 0;
+    const total = view.rows.length + offset;
+    const win = computeWindow({
+      scrollTop: listEl.scrollTop,
+      viewportHeight: listEl.clientHeight,
+      total,
+    });
+    view.winStart = win.start;
+    view.winEnd = win.end;
+    const spacer = document.createElement("div");
+    spacer.className = "sftp-virtual-spacer";
+    spacer.style.height = `${win.totalHeight}px`;
+    const winEl = document.createElement("div");
+    winEl.className = "sftp-virtual-window";
+    winEl.style.transform = `translateY(${win.offsetY}px)`;
+    for (let vi = win.start; vi < win.end; vi++) {
+      if (view.hasUp && vi === 0) {
+        winEl.appendChild(buildUpRow(pane));
+      } else {
+        winEl.appendChild(buildRow(view.rows[vi - offset], vi - offset));
+      }
+    }
+    spacer.appendChild(winEl);
+    listEl.replaceChildren(spacer);
+  }
+
+  function renderLocalWindow(): void {
+    const st = ctx.activeState;
+    if (!st || !localView || localView.rows.length === 0) return;
+    // 窗口未变化时不重建 DOM，避免滚动中无谓重绘与拖拽源被移除。
+    const win = computeWindow({
+      scrollTop: ctx.localListEl.scrollTop,
+      viewportHeight: ctx.localListEl.clientHeight,
+      total: localView.rows.length + (localView.hasUp ? 1 : 0),
+    });
+    if (win.start === localView.winStart && win.end === localView.winEnd && ctx.localListEl.firstChild) return;
+    renderWindowInto(ctx.localListEl, localView, (entry, i) => buildLocalRow(st, entry, localView!.rows, i), "local");
+  }
+
+  function renderRemoteWindow(): void {
+    const st = ctx.activeState;
+    if (!st || !st.connected || !remoteView || remoteView.rows.length === 0) return;
+    const win = computeWindow({
+      scrollTop: ctx.remoteListEl.scrollTop,
+      viewportHeight: ctx.remoteListEl.clientHeight,
+      total: remoteView.rows.length + (remoteView.hasUp ? 1 : 0),
+    });
+    if (win.start === remoteView.winStart && win.end === remoteView.winEnd && ctx.remoteListEl.firstChild) return;
+    renderWindowInto(ctx.remoteListEl, remoteView, (entry, i) => buildRemoteRow(st, entry, remoteView!.rows, i), "remote");
+  }
+
+  // 选择变化只更新已渲染行的 class 与页脚，不重建列表（保留滚动位置与拖拽源元素）。
+  function refreshSelection(pane: "local" | "remote"): void {
+    const st = ctx.activeState;
+    if (!st) return;
+    const listEl = pane === "local" ? ctx.localListEl : ctx.remoteListEl;
+    const selected = pane === "local" ? st.localSelected : st.remoteSelected;
+    for (const el of Array.from(listEl.querySelectorAll<HTMLElement>(".sftp-row[data-path]"))) {
+      const isSel = selected.has(el.dataset.path ?? "");
+      el.classList.toggle("selected", isSel);
+      el.setAttribute("aria-selected", String(isSel));
+    }
+    updateFoot(pane);
+  }
+
+  function updateFoot(pane: "local" | "remote"): void {
+    const st = ctx.activeState;
+    if (!st) return;
+    if (pane === "local") {
+      const n = localView?.rows.length ?? 0;
+      ctx.localFootEl.textContent = `共 ${n} 项${st.localSelected.size > 0 ? ` · 已选 ${st.localSelected.size} 项` : ""}`;
+    } else if (st.connected) {
+      const n = remoteView?.rows.length ?? 0;
+      ctx.remoteFootEl.textContent = `共 ${n} 项${st.remoteSelected.size > 0 ? ` · 已选 ${st.remoteSelected.size} 项` : ""}`;
+    }
+  }
+
+  function onListKeydown(pane: "local" | "remote", e: KeyboardEvent): void {
+    const st = ctx.activeState;
+    if (!st) return;
+    if (pane === "remote" && !st.connected) return;
+    const view = pane === "local" ? localView : remoteView;
+    const listEl = pane === "local" ? ctx.localListEl : ctx.remoteListEl;
+    if (!view || view.rows.length === 0) return;
+    const total = view.rows.length;
+    const page = pageSize(listEl.clientHeight);
+    let target: number | null = null;
+    switch (e.key) {
+      case "ArrowDown":
+        target = moveIndex(view.focusIndex, 1, total);
+        break;
+      case "ArrowUp":
+        target = moveIndex(view.focusIndex, -1, total);
+        break;
+      case "PageDown":
+        target = moveIndex(view.focusIndex, page, total);
+        break;
+      case "PageUp":
+        target = moveIndex(view.focusIndex, -page, total);
+        break;
+      case "Home":
+        target = 0;
+        break;
+      case "End":
+        target = total - 1;
+        break;
+      case "Enter": {
+        if (view.focusIndex >= 0 && view.focusIndex < total) {
+          e.preventDefault();
+          const entry = view.rows[view.focusIndex];
+          void (pane === "local"
+            ? handleLocalDoubleClick(st, entry as LocalEntry)
+            : handleRemoteDoubleClick(st, entry as RemoteEntry));
+        }
+        return;
+      }
+      case "a":
+      case "A": {
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          const selected = pane === "local" ? st.localSelected : st.remoteSelected;
+          selected.clear();
+          for (const p of view.paths) selected.add(p);
+          refreshSelection(pane);
+        }
+        return;
+      }
+      default:
+        return;
+    }
+    if (target === null || target < 0) return;
+    e.preventDefault();
+    const result = keyboardSelection(view.paths, view.focusIndex, view.anchorIndex, target, e.shiftKey);
+    view.focusIndex = result.focusIndex;
+    view.anchorIndex = result.anchorIndex;
+    const selected = pane === "local" ? st.localSelected : st.remoteSelected;
+    selected.clear();
+    for (const p of result.selected) selected.add(p);
+    const anchorPath = view.paths[result.anchorIndex] ?? null;
+    if (pane === "local") st.localAnchor = anchorPath;
+    else st.remoteAnchor = anchorPath;
+    // 先滚动使焦点行可见（触发窗口重渲染），再刷新已渲染行的选中态。
+    listEl.scrollTop = scrollTopForIndex({
+      index: result.focusIndex + (view.hasUp ? 1 : 0),
+      scrollTop: listEl.scrollTop,
+      viewportHeight: listEl.clientHeight,
+      total: total + (view.hasUp ? 1 : 0),
+      rowHeight: SFTP_ROW_HEIGHT,
+    });
+    if (pane === "local") renderLocalWindow();
+    else renderRemoteWindow();
+    refreshSelection(pane);
+  }
+
   function bindDividerResize(): void {
     let dragging = false;
     ctx.divider.addEventListener("mousedown", (e) => {
@@ -139,34 +357,50 @@ export function createPanes(ctx: SftpContext) {
       st.localSortField,
       st.localSortDir
     );
-    ctx.localListEl.innerHTML = "";
-
-    if (st.localParent) {
-      const upRow = document.createElement("div");
-      upRow.className = "sftp-row sftp-row-up";
-      upRow.innerHTML = `<span class="sftp-cell-name">📁 ..</span><span class="sftp-cell-size"></span><span class="sftp-cell-mtime">上级目录</span>`;
-      upRow.ondblclick = () => void navigateLocalUp();
-      ctx.localListEl.appendChild(upRow);
+    const key = [st.sessionId, st.localDir, st.localFilter, st.localSortField, st.localSortDir].join("\0");
+    const reset = !localView || localView.key !== key;
+    if (reset && localView) {
+      if (localScrollCache.size > 50) localScrollCache.clear();
+      localScrollCache.set(localView.key, ctx.localListEl.scrollTop);
     }
+    const paths = rows.map((r) => r.path);
+    const anchorIdx = st.localAnchor ? paths.indexOf(st.localAnchor) : -1;
+    localView = {
+      rows,
+      paths,
+      hasUp: Boolean(st.localParent),
+      key,
+      focusIndex: reset ? anchorIdx : Math.min(localView!.focusIndex, rows.length - 1),
+      anchorIndex: reset ? anchorIdx : localView!.anchorIndex,
+      winStart: -1,
+      winEnd: -1,
+    };
+    if (reset) ctx.localListEl.scrollTop = localScrollCache.get(key) ?? 0;
 
     if (rows.length === 0) {
+      ctx.localListEl.replaceChildren();
+      if (st.localParent) ctx.localListEl.appendChild(buildUpRow("local"));
       const empty = document.createElement("div");
       empty.className = "sftp-empty-state";
       empty.textContent = st.localFilter ? "没有匹配的本地文件" : "空目录";
       ctx.localListEl.appendChild(empty);
     } else {
-      for (const entry of rows) {
-        const el = buildLocalRow(st, entry, rows);
-        ctx.localListEl.appendChild(el);
-      }
+      renderLocalWindow();
     }
-    ctx.localFootEl.textContent = `共 ${rows.length} 项${st.localSelected.size > 0 ? ` · 已选 ${st.localSelected.size} 项` : ""}`;
+    updateFoot("local");
   }
 
-  function buildLocalRow(st: SftpTabState, entry: LocalEntry, visibleRows: LocalEntry[]): HTMLElement {
+  function buildLocalRow(st: SftpTabState, entry: LocalEntry, visibleRows: LocalEntry[], index = -1): HTMLElement {
     const row = document.createElement("div");
     row.className = `sftp-row${st.localSelected.has(entry.path) ? " selected" : ""}${entry.is_hidden ? " hidden-entry" : ""}`;
     row.draggable = true;
+    row.dataset.path = entry.path;
+    row.setAttribute("role", "option");
+    row.setAttribute("aria-selected", String(st.localSelected.has(entry.path)));
+    if (index >= 0) {
+      row.setAttribute("aria-posinset", String(index + 1));
+      row.setAttribute("aria-setsize", String(visibleRows.length));
+    }
 
     const icon = entry.is_dir ? "📁" : isImageFile(entry.name) ? "🖼️" : "📄";
     const nameEl = document.createElement("span");
@@ -185,10 +419,12 @@ export function createPanes(ctx: SftpContext) {
     row.append(nameEl, sizeEl, timeEl);
 
     row.onclick = (e) => {
-      applySelection(st.localSelected, visibleRows.map((r) => r.path), entry.path, e, (a) => {
+      applySelection(st.localSelected, localView?.paths ?? visibleRows.map((r) => r.path), entry.path, e, (a) => {
         st.localAnchor = a;
+        if (localView) localView.anchorIndex = localView.paths.indexOf(a);
       }, st.localAnchor);
-      renderLocalPane();
+      if (localView && index >= 0) localView.focusIndex = index;
+      refreshSelection("local");
     };
 
     row.ondblclick = () => void handleLocalDoubleClick(st, entry);
@@ -200,7 +436,11 @@ export function createPanes(ctx: SftpContext) {
         st.localSelected.clear();
         st.localSelected.add(entry.path);
         st.localAnchor = entry.path;
-        renderLocalPane();
+        if (localView) {
+          localView.focusIndex = index;
+          localView.anchorIndex = index;
+        }
+        refreshSelection("local");
       }
       ctx.actions.showLocalContextMenu(e.clientX, e.clientY, entry);
     };
@@ -209,7 +449,11 @@ export function createPanes(ctx: SftpContext) {
       if (!st.localSelected.has(entry.path)) {
         st.localSelected.clear();
         st.localSelected.add(entry.path);
-        renderLocalPane();
+        if (localView) {
+          localView.focusIndex = index;
+          localView.anchorIndex = index;
+        }
+        refreshSelection("local");
       }
       ctx.dragPayload = { pane: "local", paths: Array.from(st.localSelected) };
       e.dataTransfer?.setData("text/plain", entry.path);
@@ -227,9 +471,10 @@ export function createPanes(ctx: SftpContext) {
     const st = ctx.activeState;
     if (!st) return;
     ctx.remotePathInput.value = st.connected ? st.remoteDir : "";
-    ctx.remoteListEl.innerHTML = "";
 
     if (!st.connected) {
+      remoteView = null;
+      ctx.remoteListEl.replaceChildren();
       const box = document.createElement("div");
       box.className = "sftp-empty-connect";
       const msg = document.createElement("p");
@@ -254,32 +499,50 @@ export function createPanes(ctx: SftpContext) {
       st.remoteSortField,
       st.remoteSortDir
     );
-
-    if (st.remoteParent) {
-      const upRow = document.createElement("div");
-      upRow.className = "sftp-row sftp-row-remote sftp-row-up";
-      upRow.innerHTML = `<span class="sftp-cell-name">📁 ..</span><span class="sftp-cell-size"></span><span class="sftp-cell-mtime">上级目录</span><span class="sftp-cell-perm"></span>`;
-      upRow.ondblclick = () => void navigateRemoteUp();
-      ctx.remoteListEl.appendChild(upRow);
+    const key = [st.sessionId, st.remoteDir, st.remoteFilter, st.remoteSortField, st.remoteSortDir].join("\0");
+    const reset = !remoteView || remoteView.key !== key;
+    if (reset && remoteView) {
+      if (remoteScrollCache.size > 50) remoteScrollCache.clear();
+      remoteScrollCache.set(remoteView.key, ctx.remoteListEl.scrollTop);
     }
+    const paths = rows.map((r) => r.path);
+    const anchorIdx = st.remoteAnchor ? paths.indexOf(st.remoteAnchor) : -1;
+    remoteView = {
+      rows,
+      paths,
+      hasUp: Boolean(st.remoteParent),
+      key,
+      focusIndex: reset ? anchorIdx : Math.min(remoteView!.focusIndex, rows.length - 1),
+      anchorIndex: reset ? anchorIdx : remoteView!.anchorIndex,
+      winStart: -1,
+      winEnd: -1,
+    };
+    if (reset) ctx.remoteListEl.scrollTop = remoteScrollCache.get(key) ?? 0;
 
     if (rows.length === 0) {
+      ctx.remoteListEl.replaceChildren();
+      if (st.remoteParent) ctx.remoteListEl.appendChild(buildUpRow("remote"));
       const empty = document.createElement("div");
       empty.className = "sftp-empty-state";
       empty.textContent = st.remoteFilter ? "没有匹配的远程文件" : "空目录";
       ctx.remoteListEl.appendChild(empty);
     } else {
-      for (const entry of rows) {
-        ctx.remoteListEl.appendChild(buildRemoteRow(st, entry, rows));
-      }
+      renderRemoteWindow();
     }
-    ctx.remoteFootEl.textContent = `共 ${rows.length} 项${st.remoteSelected.size > 0 ? ` · 已选 ${st.remoteSelected.size} 项` : ""}`;
+    updateFoot("remote");
   }
 
-  function buildRemoteRow(st: SftpTabState, entry: RemoteEntry, visibleRows: RemoteEntry[]): HTMLElement {
+  function buildRemoteRow(st: SftpTabState, entry: RemoteEntry, visibleRows: RemoteEntry[], index = -1): HTMLElement {
     const row = document.createElement("div");
     row.className = `sftp-row sftp-row-remote${st.remoteSelected.has(entry.path) ? " selected" : ""}${entry.is_hidden ? " hidden-entry" : ""}`;
     row.draggable = true;
+    row.dataset.path = entry.path;
+    row.setAttribute("role", "option");
+    row.setAttribute("aria-selected", String(st.remoteSelected.has(entry.path)));
+    if (index >= 0) {
+      row.setAttribute("aria-posinset", String(index + 1));
+      row.setAttribute("aria-setsize", String(visibleRows.length));
+    }
 
     const icon = entry.is_dir ? "📁" : isImageFile(entry.name) ? "🖼️" : "📄";
     const nameEl = document.createElement("span");
@@ -303,10 +566,12 @@ export function createPanes(ctx: SftpContext) {
     row.append(nameEl, sizeEl, timeEl, permEl);
 
     row.onclick = (e) => {
-      applySelection(st.remoteSelected, visibleRows.map((r) => r.path), entry.path, e, (a) => {
+      applySelection(st.remoteSelected, remoteView?.paths ?? visibleRows.map((r) => r.path), entry.path, e, (a) => {
         st.remoteAnchor = a;
+        if (remoteView) remoteView.anchorIndex = remoteView.paths.indexOf(a);
       }, st.remoteAnchor);
-      renderRemotePane();
+      if (remoteView && index >= 0) remoteView.focusIndex = index;
+      refreshSelection("remote");
     };
 
     row.ondblclick = () => void handleRemoteDoubleClick(st, entry);
@@ -318,7 +583,11 @@ export function createPanes(ctx: SftpContext) {
         st.remoteSelected.clear();
         st.remoteSelected.add(entry.path);
         st.remoteAnchor = entry.path;
-        renderRemotePane();
+        if (remoteView) {
+          remoteView.focusIndex = index;
+          remoteView.anchorIndex = index;
+        }
+        refreshSelection("remote");
       }
       ctx.actions.showRemoteContextMenu(e.clientX, e.clientY, entry);
     };
@@ -327,7 +596,11 @@ export function createPanes(ctx: SftpContext) {
       if (!st.remoteSelected.has(entry.path)) {
         st.remoteSelected.clear();
         st.remoteSelected.add(entry.path);
-        renderRemotePane();
+        if (remoteView) {
+          remoteView.focusIndex = index;
+          remoteView.anchorIndex = index;
+        }
+        refreshSelection("remote");
       }
       ctx.dragPayload = { pane: "remote", paths: Array.from(st.remoteSelected) };
       e.dataTransfer?.setData("text/plain", entry.path);
