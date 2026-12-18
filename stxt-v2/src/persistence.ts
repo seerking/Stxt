@@ -3,29 +3,15 @@ import type { DraftEntry } from "./ipc/types";
 
 export type { DraftEntry } from "./ipc/types";
 
-const PORTABLE_KEYS = [
-  "stxt_theme",
-  "stxt_style",
-  "stxt_word_wrap",
-  "stxt_show_toc",
-  "stxt_font_size",
-  "stxt_font_family",
-  "stxt_line_height",
-  "stxt_restore_session",
-  "stxt_md_reader",
-  "stxt_autosave",
-  "stxt_autosave_delay",
-  "stxt_default_encoding",
-  "stxt_image_bg",
-  "stxt_update_route",
-  "stxt_hl_color",
+import { SETTINGS_STORAGE_KEYS } from "./settings";
+
+// 设置 key 由设置层统一定义（含 schema 版本 key）；其余为会话/最近文件/高亮缓存。
+const PORTABLE_KEYS: readonly string[] = [
+  ...SETTINGS_STORAGE_KEYS,
   "stxt_recent_files_v1",
   "stxt_highlights_v1",
   "stxt_session",
-  "stxt_sftp_dblclick",
-  "stxt_sftp_concurrency",
-  "stxt_sftp_show_hidden",
-] as const;
+];
 
 function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
