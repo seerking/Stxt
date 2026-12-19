@@ -30,6 +30,21 @@ export function registerStatusBar(ctx: AppContext): void {
       ? `[SFTP: ${tab.remote.siteLabel}] ${tab.remote.remotePath}`
       : tab.path ?? tab.title;
 
+    if (tab.kind === "pdf") {
+      const pdf = tab.pdfData;
+      ctx.statusMode.textContent = tab.remote ? "远程 PDF" : "PDF 查看";
+      ctx.statusMode.classList.remove("hidden");
+      ctx.statusFileTypeWrap.classList.add("hidden");
+      ctx.statusEol.classList.add("hidden");
+      ctx.statusCursor.textContent =
+        pdf && pdf.numPages > 0 ? `第 ${pdf.page} / ${pdf.numPages} 页` : "加载中...";
+      ctx.statusEncoding.textContent = "PDF";
+      ctx.statusLines.textContent = pdf
+        ? `${formatFileSize(pdf.sizeBytes)} · ${pdf.fitWidth ? "适应宽度" : `${Math.round(pdf.scale * 100)}%`}${pdf.docTitle ? ` · ${pdf.docTitle}` : ""}`
+        : "";
+      return;
+    }
+
     if (tab.kind === "image") {
       const img = tab.imageData;
       ctx.statusMode.textContent = tab.remote ? "远程看图" : "看图模式";

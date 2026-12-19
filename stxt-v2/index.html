@@ -49,7 +49,7 @@
               <button id="menu-file-new" class="dropdown-item" type="button"><span>新建标签</span><kbd>Ctrl+N ▸</kbd></button>
               <div id="new-tab-submenu" class="dropdown-menu dropdown-submenu hidden"></div>
             </div>
-            <button id="menu-file-open" class="dropdown-item" type="button"><span>打开文件 / 图片...</span><kbd>Ctrl+O</kbd></button>
+            <button id="menu-file-open" class="dropdown-item" type="button"><span>打开文件 / 图片 / PDF...</span><kbd>Ctrl+O</kbd></button>
             <button id="menu-file-sftp" class="dropdown-item" type="button"><span>连接 SFTP 管理器...</span><kbd>Ctrl+Shift+U</kbd></button>
             <div class="dropdown-submenu-wrap">
               <button class="dropdown-item" type="button"><span>最近打开</span><kbd>▸</kbd></button>
@@ -380,6 +380,71 @@
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h3"/><path d="M16 3h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3"/><path d="M12 20v2"/><path d="M12 14v2"/><path d="M12 8v2"/><path d="M12 2v2"/></svg>
             </button>
             <button id="btn-img-bg" class="hud-btn" type="button" title="切换背景（棋盘格 / 深色 / 浅色）">底色</button>
+          </div>
+        </div>
+
+        <!-- PDF 只读查看（pdf.js 懒加载） -->
+        <div id="pdf-pane" class="pdf-pane hidden">
+          <div class="pdf-toolbar" role="toolbar" aria-label="PDF 查看工具栏">
+            <button id="btn-pdf-outline" class="pdf-tool-btn" type="button" title="文档大纲" aria-label="切换文档大纲" disabled>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>
+            </button>
+            <div class="pdf-tool-sep"></div>
+            <button id="btn-pdf-prev" class="pdf-tool-btn" type="button" title="上一页 (PageUp)" aria-label="上一页">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
+            <label class="pdf-page-jump">
+              <input id="pdf-page-input" type="text" inputmode="numeric" value="1" aria-label="页码" />
+              <span id="pdf-page-total"></span>
+            </label>
+            <button id="btn-pdf-next" class="pdf-tool-btn" type="button" title="下一页 (PageDown)" aria-label="下一页">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>
+            </button>
+            <div class="pdf-tool-sep"></div>
+            <button id="btn-pdf-zoom-out" class="pdf-tool-btn" type="button" title="缩小 (-)" aria-label="缩小">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"/></svg>
+            </button>
+            <select id="pdf-zoom-select" class="pdf-zoom-select" aria-label="缩放">
+              <option value="fit">适应宽度</option>
+              <option value="0.5">50%</option>
+              <option value="0.75">75%</option>
+              <option value="1">100%</option>
+              <option value="1.25">125%</option>
+              <option value="1.5">150%</option>
+              <option value="2">200%</option>
+              <option value="3">300%</option>
+            </select>
+            <button id="btn-pdf-zoom-in" class="pdf-tool-btn" type="button" title="放大 (+)" aria-label="放大">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+            <div class="pdf-tool-spacer"></div>
+            <label class="pdf-search-box">
+              <input id="pdf-search-input" type="search" placeholder="在 PDF 中查找 (Ctrl+F)" aria-label="在 PDF 中查找" />
+              <span id="pdf-search-count" class="pdf-search-count" aria-live="polite"></span>
+            </label>
+            <button id="btn-pdf-search-prev" class="pdf-tool-btn" type="button" title="上一个匹配 (Shift+Enter)" aria-label="上一个匹配">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>
+            </button>
+            <button id="btn-pdf-search-next" class="pdf-tool-btn" type="button" title="下一个匹配 (Enter)" aria-label="下一个匹配">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+          </div>
+          <div class="pdf-body">
+            <aside id="pdf-outline" class="pdf-outline hidden" aria-label="文档大纲">
+              <div id="pdf-outline-list" class="pdf-outline-list"></div>
+            </aside>
+            <div id="pdf-scroll" class="pdf-scroll" tabindex="0" aria-label="PDF 页面">
+              <div id="pdf-state" class="pdf-state hidden" role="status"></div>
+              <div id="pdf-password-box" class="pdf-password-box hidden" role="dialog" aria-label="输入 PDF 密码">
+                <div class="pdf-password-label">此 PDF 已加密，请输入打开密码：</div>
+                <div class="pdf-password-row">
+                  <input id="pdf-password-input" type="password" autocomplete="off" aria-label="PDF 密码" />
+                  <button id="btn-pdf-password-ok" class="tool-btn primary" type="button">打开</button>
+                  <button id="btn-pdf-password-cancel" class="tool-btn" type="button">取消</button>
+                </div>
+              </div>
+              <div id="pdf-pages" class="pdf-pages"></div>
+            </div>
           </div>
         </div>
 

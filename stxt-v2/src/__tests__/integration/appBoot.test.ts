@@ -54,7 +54,7 @@ function fakeInvoke(cmd: string, args: Record<string, unknown> = {}): Promise<un
       return Promise.resolve({ cwd: "C:\\big", parent: "C:\\", entries });
     }
     case "get_cli_files":
-      return Promise.resolve(["C:\\notes\\hello.md"]);
+      return Promise.resolve(["C:\\notes\\doc.pdf", "C:\\notes\\hello.md"]);
     case "stat_file": {
       const f = fakeFs.get(String(args.path));
       return Promise.resolve({
@@ -129,6 +129,12 @@ function fakeInvoke(cmd: string, args: Record<string, unknown> = {}): Promise<un
         elapsed_ms: 1,
       });
     }
+    case "resolve_pdf_media":
+      return Promise.resolve({
+        url: "http://stxt-local.localhost/media/pdf_1?t=test",
+        size_bytes: 12345,
+        mime: "application/pdf",
+      });
     case "cancel_search":
       return Promise.resolve(undefined);
     default:
@@ -153,6 +159,63 @@ vi.mock("@tauri-apps/api/window", () => ({
     startDragging: vi.fn(async () => {}),
   }),
 }));
+// pdf.js mock：2 页文档，文本含 needle，大纲一条
+vi.mock("pdfjs-dist/build/pdf.worker.min.mjs?url", () => ({ default: "pdf.worker.js" }));
+vi.mock("pdfjs-dist", () => {
+  const pageTexts = ["Hello needle PDF page one", "Second page needle again"];
+  const makePage = (n: number) => ({
+    getViewport: ({ scale }: { scale: number }) => ({
+      width: 595 * scale,
+      height: 842 * scale,
+      scale,
+      convertToViewportRectangle: (r: number[]) => r.map((v) => v * scale),
+    }),
+    render: () => ({ promise: Promise.resolve(), cancel: () => {} }),
+    getTextContent: async () => ({
+      items: [
+        {
+          str: pageTexts[n - 1],
+          transform: [12, 0, 0, 12, 72, 720],
+          width: 200,
+          height: 12,
+          hasEOL: true,
+        },
+      ],
+    }),
+  });
+  const doc = {
+    numPages: 2,
+    getPage: async (n: number) => makePage(n),
+    getMetadata: async () => ({ info: { Title: "Mock Doc" } }),
+    getOutline: async () => [{ title: "第一章", dest: [0, { name: "XYZ" }], items: [] }],
+    getDestination: async () => null,
+    getPageIndex: async () => 0,
+  };
+  return {
+    GlobalWorkerOptions: { workerSrc: "" },
+    PasswordResponses: { NEED_PASSWORD: 1, INCORRECT_PASSWORD: 2 },
+    getDocument: () => ({
+      promise: Promise.resolve(doc),
+      onPassword: null,
+      destroy: async () => {},
+    }),
+    TextLayer: class {
+      private container: HTMLElement;
+      private source: { items: Array<{ str: string }> };
+      constructor(opts: { container: HTMLElement; textContentSource: { items: Array<{ str: string }> } }) {
+        this.container = opts.container;
+        this.source = opts.textContentSource;
+      }
+      async render() {
+        for (const item of this.source.items) {
+          const span = document.createElement("span");
+          span.textContent = item.str;
+          this.container.appendChild(span);
+        }
+      }
+    },
+  };
+});
 const askMock = vi.fn(async () => true);
 vi.mock("@tauri-apps/plugin-dialog", () => ({
   ask: (...a: unknown[]) => askMock(...(a as [])),
@@ -214,6 +277,16 @@ beforeAll(async () => {
   Range.prototype.getClientRects = () => Object.assign([], { item: () => null }) as unknown as DOMRectList;
   Range.prototype.getBoundingClientRect = emptyRect as () => DOMRect;
   Element.prototype.getClientRects = Range.prototype.getClientRects;
+  // jsdom 无 IntersectionObserver/ResizeObserver/canvas 2d，给最小桩
+  class FakeObserver {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  (window as unknown as Record<string, unknown>).IntersectionObserver = FakeObserver;
+  (window as unknown as Record<string, unknown>).ResizeObserver = FakeObserver;
+  HTMLCanvasElement.prototype.getContext = (() => ({})) as never;
+  Element.prototype.scrollTo = (() => {}) as never;
   await import("../../main");
   await waitFor(() =>
     (document.querySelector("#tabs-container")?.textContent ?? "").includes("hello.md")
@@ -404,5 +477,33 @@ describe("app boot integration (mock IPC)", () => {
     await waitFor(() =>
       (document.querySelector(".cm-content")?.textContent ?? "").includes("needle")
     );
+  });
+  it("PDF 标签只读查看：打开、页数、搜索高亮与翻页", async () => {
+    const pdfTab = Array.from(document.querySelectorAll<HTMLElement>(".tab-item")).find((el) =>
+      el.textContent?.includes("doc.pdf")
+    );
+    expect(pdfTab).toBeDefined();
+    pdfTab!.click();
+    await waitFor(() => document.querySelectorAll(".pdf-page").length === 2);
+    expect(document.getElementById("pdf-pane")?.classList.contains("hidden")).toBe(false);
+    expect(document.getElementById("pdf-page-total")?.textContent).toContain("2");
+    expect(document.getElementById("status-mode")?.textContent).toContain("PDF");
+    // 大纲可用
+    expect(
+      (document.getElementById("btn-pdf-outline") as HTMLButtonElement).disabled
+    ).toBe(false);
+    // 搜索 needle：两页各一处
+    const search = document.getElementById("pdf-search-input") as HTMLInputElement;
+    search.value = "needle";
+    search.dispatchEvent(new window.Event("input", { bubbles: true }));
+    await waitFor(
+      () => document.getElementById("pdf-search-count")?.textContent === "1 / 2",
+      8000
+    );
+    // 下一页按钮更新页码
+    click("btn-pdf-next");
+    await flush();
+    expect((document.getElementById("pdf-page-input") as HTMLInputElement).value).toBe("2");
+    expect(document.getElementById("status-cursor")?.textContent).toContain("第 2 / 2 页");
   });
 });

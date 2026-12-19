@@ -3473,3 +3473,92 @@ input[type="checkbox"]:focus-visible {
   color: var(--text-secondary);
   font-size: var(--fs-xs);
 }
+
+/* PDF 只读查看 */
+.pdf-pane { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; }
+.pdf-toolbar {
+  height: var(--toolbar-h); flex: none; display: flex; align-items: center; gap: 2px;
+  padding: 0 var(--sp-2); background: var(--toolbar-bg);
+  border-bottom: 1px solid var(--toolbar-border); user-select: none;
+}
+.pdf-tool-btn {
+  height: 26px; min-width: 26px; padding: 0 6px; border: none; border-radius: var(--radius-sm);
+  background: transparent; color: var(--text-secondary); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  transition: background var(--motion) ease, color var(--motion) ease;
+}
+.pdf-tool-btn:hover:not(:disabled) { background: var(--btn-hover-bg); color: var(--text); }
+.pdf-tool-btn.active { background: var(--btn-active-bg); color: var(--accent); }
+.pdf-tool-btn:disabled { opacity: 0.35; cursor: default; }
+.pdf-tool-sep { width: 1px; height: 16px; background: var(--border); margin: 0 var(--sp-1); }
+.pdf-tool-spacer { flex: 1; }
+.pdf-page-jump { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.pdf-page-jump input {
+  width: 44px; height: 24px; text-align: center; border: 1px solid var(--border);
+  border-radius: var(--radius-sm); background: var(--surface); color: var(--text);
+  font-size: var(--fs-sm); font-variant-numeric: tabular-nums; outline: none;
+}
+.pdf-page-jump input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }
+.pdf-zoom-select {
+  height: 24px; border: 1px solid var(--border); border-radius: var(--radius-sm);
+  background: var(--surface); color: var(--text); font-size: var(--fs-sm); outline: none;
+}
+.pdf-search-box { display: inline-flex; align-items: center; gap: 6px; }
+.pdf-search-box input {
+  width: 190px; height: 24px; padding: 0 8px; border: 1px solid var(--border);
+  border-radius: var(--radius-sm); background: var(--surface); color: var(--text);
+  font-size: var(--fs-sm); outline: none;
+}
+.pdf-search-box input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }
+.pdf-search-count { min-width: 44px; color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.pdf-body { flex: 1; min-height: 0; display: flex; }
+.pdf-outline {
+  width: 230px; flex: none; overflow-y: auto; background: var(--panel);
+  border-right: 1px solid var(--border); padding: var(--sp-2) 0;
+}
+.pdf-outline-item {
+  display: block; width: 100%; padding: 4px 10px; border: none; background: transparent;
+  color: var(--text); font-size: var(--fs-sm); text-align: left; cursor: pointer;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.pdf-outline-item:hover { background: var(--surface-hover); }
+.pdf-scroll { flex: 1; min-width: 0; overflow: auto; background: var(--panel-alt); outline: none; position: relative; }
+.pdf-pages { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 14px 0 24px; }
+.pdf-page {
+  position: relative; flex: none; background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22), 0 6px 18px rgba(0, 0, 0, 0.12);
+}
+.pdf-page-canvas { display: block; }
+.pdf-page-badge {
+  position: absolute; right: 6px; bottom: 6px; z-index: 3; pointer-events: none;
+  padding: 1px 6px; border-radius: 999px; background: rgba(24, 24, 27, 0.55);
+  color: #f4f4f5; font-size: var(--fs-xs); font-variant-numeric: tabular-nums;
+}
+/* pdf.js 文本层（透明可选文本，规范同 pdf.js 官方 text_layer 样式） */
+.pdf-text-layer {
+  position: absolute; inset: 0; overflow: clip; line-height: 1; z-index: 2;
+  text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0;
+  caret-color: CanvasText;
+}
+.pdf-text-layer :is(span, br) { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; }
+.pdf-text-layer ::selection { background: rgba(9, 105, 218, 0.35); }
+.pdf-highlight-layer { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.pdf-highlight { position: absolute; background: rgba(255, 213, 79, 0.45); border-radius: 2px; }
+.pdf-highlight.current { background: rgba(255, 145, 0, 0.6); outline: 1px solid rgba(230, 110, 0, 0.8); }
+.pdf-state {
+  margin: 48px auto; max-width: 420px; padding: var(--sp-4); text-align: center;
+  color: var(--muted); font-size: var(--fs-md); line-height: 1.6;
+}
+.pdf-state-error { color: var(--danger); }
+.pdf-password-box {
+  margin: 48px auto; max-width: 420px; padding: var(--sp-4);
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+.pdf-password-label { font-size: var(--fs-md); color: var(--text); margin-bottom: var(--sp-3); }
+.pdf-password-row { display: flex; gap: var(--sp-2); }
+.pdf-password-row input {
+  flex: 1; height: 28px; padding: 0 8px; border: 1px solid var(--border);
+  border-radius: var(--radius-sm); background: var(--surface); color: var(--text); outline: none;
+}
+.pdf-password-row input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }

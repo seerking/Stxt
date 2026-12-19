@@ -126,7 +126,10 @@ export function initKeyboardShortcuts(ctx: AppContext): void {
       if (ctx.activeTabId !== null) ctx.closeTab(ctx.activeTabId);
     } else if (e.ctrlKey && !e.altKey && !e.shiftKey && key === "f") {
       const tab = ctx.getActiveTab();
-      if (tab && tab.kind === "text") {
+      if (tab && tab.kind === "pdf") {
+        e.preventDefault();
+        ctx.pdfController?.focusSearch();
+      } else if (tab && tab.kind === "text") {
         e.preventDefault();
         ctx.ensureEditableModeForAction();
         openSearchPanel(ctx.editorView);
@@ -187,6 +190,17 @@ export function initExtendedShortcuts(ctx: AppContext): void {
       ctx.settingsModal.classList.add("hidden");
       ctx.cancelConfirmClose();
       return;
+    }
+
+    // PDF 查看专属快捷键（翻页/缩放）
+    const pdfTab = ctx.getActiveTab();
+    if (
+      pdfTab?.kind === "pdf" &&
+      !e.altKey &&
+      !ctx.isAnyModalOpen() &&
+      !ctx.isFormElementFocused()
+    ) {
+      if (ctx.pdfController?.handleKey(e)) return;
     }
 
     // 看图模式专属快捷键（弹窗打开或表单控件聚焦时不拦截）

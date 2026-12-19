@@ -155,7 +155,7 @@ export function registerSession(ctx: AppContext): void {
           if (dropCard) {
             dropCard.textContent = isSftpDrop
               ? `松开鼠标即可上传到远程目录：${curTab!.sftpState!.remoteDir}`
-              : "松开鼠标即可在 Stxt 中打开文本、Markdown 或图片";
+              : "松开鼠标即可在 Stxt 中打开文本、Markdown、图片或 PDF";
           }
           ctx.dropOverlay.classList.remove("hidden");
         } else if (event.payload.type === "leave") {

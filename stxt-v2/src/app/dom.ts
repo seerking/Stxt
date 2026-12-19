@@ -9,6 +9,7 @@ export function queryCoreDom() {
     editorPane: document.getElementById("editor-pane")!,
     previewPane: document.getElementById("preview-pane")!,
     imagePane: document.getElementById("image-pane")!,
+    pdfPane: document.getElementById("pdf-pane")!,
     sftpPane: document.getElementById("sftp-pane")!,
     statusPath: document.getElementById("status-path")!,
     statusMode: document.getElementById("status-mode")!,

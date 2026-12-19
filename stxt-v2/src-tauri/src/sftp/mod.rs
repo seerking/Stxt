@@ -466,6 +466,19 @@ pub async fn sftp_read_image_file(
 }
 
 #[tauri::command]
+pub async fn sftp_read_pdf_file(
+    state: State<'_, SftpState>,
+    media: State<'_, MediaRegistry>,
+    session_id: String,
+    path: String,
+) -> Result<ImageMediaResult, AppError> {
+    state
+        .pool
+        .read_pdf_file(&media, &session_id, &path)
+        .await
+}
+
+#[tauri::command]
 pub async fn sftp_list_sibling_images(
     state: State<'_, SftpState>,
     session_id: String,

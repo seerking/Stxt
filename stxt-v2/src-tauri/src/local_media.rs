@@ -11,6 +11,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tauri::{http, Manager, UriSchemeContext, UriSchemeResponder};
 
 const MAX_IMAGE_BYTES: u64 = 50 * 1024 * 1024;
+pub const MAX_PDF_BYTES: u64 = 200 * 1024 * 1024;
 const MAX_FONT_BYTES: u64 = 30 * 1024 * 1024;
 const MAX_REGISTRY_ENTRIES: usize = 512;
 
@@ -169,6 +170,54 @@ pub async fn resolve_image_media(
     })
 }
 
+/// PDF 头校验：%PDF- 应出现在文件前 1024 字节内（规范允许前导垃圾）。
+pub fn is_pdf_bytes(bytes: &[u8]) -> bool {
+    let head = &bytes[..bytes.len().min(1024)];
+    head.windows(5).any(|w| w == b"%PDF-")
+}
+
+#[tauri::command]
+pub async fn resolve_pdf_media(
+    state: tauri::State<'_, MediaRegistry>,
+    path: String,
+) -> Result<ImageMediaResult, AppError> {
+    let p = PathBuf::from(&path);
+    let p_check = p.clone();
+    let (size_bytes, vtag) =
+        tauri::async_runtime::spawn_blocking(move || -> Result<(u64, u64), AppError> {
+            let meta = fs::metadata(&p_check).map_err(|e| format!("读取 PDF 信息失败: {e}"))?;
+            if !meta.is_file() {
+                return Err(AppError::from("目标不是有效 PDF 文件".to_string()));
+            }
+            if meta.len() > MAX_PDF_BYTES {
+                return Err(AppError::from("PDF 超过 200MB 限制".to_string()));
+            }
+            use std::io::Read as _;
+            let mut head = [0u8; 1024];
+            let mut file =
+                fs::File::open(&p_check).map_err(|e| format!("打开 PDF 失败: {e}"))?;
+            let n = file
+                .read(&mut head)
+                .map_err(|e| format!("读取 PDF 失败: {e}"))?;
+            if !is_pdf_bytes(&head[..n]) {
+                return Err(AppError::from(
+                    "这不是有效的 PDF 文件，或文件已损坏".to_string(),
+                ));
+            }
+            Ok((meta.len(), mtime_tag(&meta)))
+        })
+        .await
+        .map_err(|e| format!("检查 PDF 任务异常: {e}"))??;
+
+    let id = state.register("pdf", p, "application/pdf", MAX_PDF_BYTES);
+    let url = state.build_url(&id, vtag);
+    Ok(ImageMediaResult {
+        url,
+        size_bytes,
+        mime: "application/pdf".to_string(),
+    })
+}
+
 #[tauri::command]
 pub async fn resolve_custom_font_url(
     app: tauri::AppHandle,
@@ -286,6 +335,14 @@ mod tests {
         assert_eq!(parsed_id, id1);
         let found = reg.lookup(&parsed_id, &parsed_token).unwrap();
         assert_eq!(found.1, "image/png");
+    }
+
+    #[test]
+    fn test_is_pdf_bytes() {
+        assert!(is_pdf_bytes(b"%PDF-1.7\nrest"));
+        assert!(is_pdf_bytes(b"junk%PDF-1.4"));
+        assert!(!is_pdf_bytes(b"not a pdf"));
+        assert!(!is_pdf_bytes(b""));
     }
 
     #[test]
