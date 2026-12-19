@@ -50,6 +50,11 @@ export function createState(initialSettings: AppSettings) {
     sftpDoubleClickAction: initialSettings.sftpDoubleClickAction as SftpDoubleClickAction,
     sftpMaxConcurrency: initialSettings.sftpMaxConcurrency,
     sftpShowHidden: initialSettings.sftpShowHidden,
+    readingFontSize: initialSettings.readingFontSize,
+    readingWidth: initialSettings.readingWidth,
+    readingFullscreen: initialSettings.readingFullscreen,
+    /** 阅读模式沉浸覆盖态（仅内存，不进会话恢复） */
+    readingModeActive: false,
 
     customFonts: [] as CustomFontInfo[],
     loadedCustomFontNames: new Set<string>(),

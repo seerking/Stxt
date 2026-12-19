@@ -23,6 +23,7 @@ import { initStatusBarMenus, registerStatusBar } from "./app/statusBar";
 import { registerTabs } from "./app/tabs";
 import { initHighlightToolbar, initThemeToggle, registerToolbar } from "./app/toolbar";
 import { registerViewMode } from "./app/viewMode";
+import { initReading, registerReading } from "./app/reading";
 import { initA11y } from "./app/a11y";
 import {
   initConfirmDialogs,
@@ -49,6 +50,7 @@ registerControllers(ctx);
 registerFiles(ctx);
 registerStatusBar(ctx);
 registerViewMode(ctx);
+registerReading(ctx);
 registerWindow(ctx);
 registerMenus(ctx);
 registerToolbar(ctx);
@@ -77,6 +79,7 @@ initViewZoomActions(ctx);
 initStatusBarMenus(ctx);
 initDropHandlers(ctx);
 initExtendedShortcuts(ctx);
+initReading(ctx);
 initA11y(); // 无障碍语义与键盘可达性（行为/视觉不变）
 
 ctx.initStartup();

@@ -109,6 +109,10 @@ export function registerTabs(ctx: AppContext): void {
   }
 
   function switchTab(id: number) {
+    // 阅读模式中切走标签：先退出沉浸态（同步拆除外壳）再切换
+    if (ctx.readingModeActive && id !== ctx.activeTabId) {
+      void ctx.exitReadingMode();
+    }
     const current = ctx.getActiveTab();
     if (current && current.kind === "text") {
       current.state = ctx.editorView.state;

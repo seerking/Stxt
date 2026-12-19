@@ -111,6 +111,7 @@
             <button id="menu-view-md-split" class="dropdown-item" type="button"><span>双栏编辑与预览</span><span id="check-view-split" class="menu-check"></span></button>
             <button id="menu-view-edit" class="dropdown-item" type="button"><span>纯文本编辑模式</span><span id="check-view-edit" class="menu-check"></span></button>
             <div class="dropdown-sep"></div>
+            <button id="menu-view-reading" class="dropdown-item" type="button"><span>阅读模式（沉浸）</span><kbd>Ctrl+Shift+R</kbd></button>
             <button id="menu-view-toc" class="dropdown-item" type="button"><span>Markdown 大纲目录</span><span id="check-toc" class="menu-check"></span></button>
             <button id="menu-view-wrap" class="dropdown-item" type="button"><span>自动换行</span><span id="check-word-wrap" class="menu-check"></span></button>
             <button id="menu-view-pin" class="dropdown-item" type="button"><span>窗口置顶</span><span id="check-pin" class="menu-check"></span></button>
@@ -274,6 +275,12 @@
               <circle cx="3.5" cy="18" r="0.8" fill="currentColor"/>
             </svg>
           </button>
+          <button id="btn-reading" class="ndd-btn" title="阅读模式（沉浸）(Ctrl+Shift+R)" aria-label="进入阅读模式">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2 4h6a4 4 0 0 1 4 4v12a3 3 0 0 0-3-3H2z"/>
+              <path d="M22 4h-6a4 4 0 0 0-4 4v12a3 3 0 0 1 3-3h7z"/>
+            </svg>
+          </button>
         </div>
 
         <div class="toolbar-spacer"></div>
@@ -347,6 +354,21 @@
           </div>
         </div>
         <div id="preview-pane" class="preview-pane hidden"></div>
+        <!-- 阅读模式 chrome：顶部进度细条 + 悬停淡入的迷你工具条 -->
+        <div id="reading-progress" class="reading-progress hidden" aria-hidden="true"><div id="reading-progress-fill" class="reading-progress-fill"></div></div>
+        <div id="reading-toolbar" class="reading-toolbar hidden" role="toolbar" aria-label="阅读模式工具条">
+          <button id="btn-reading-toc" class="reading-tool-btn" type="button" title="大纲目录" aria-label="切换大纲目录" aria-pressed="false">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>
+          </button>
+          <button id="btn-reading-theme" class="reading-tool-btn" type="button" title="切换明暗主题" aria-label="切换明暗主题">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+          </button>
+          <button id="btn-reading-exit" class="reading-tool-btn reading-exit-btn" type="button" title="退出阅读模式 (Esc)" aria-label="退出阅读模式">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+            <span>退出</span>
+          </button>
+        </div>
+        <div id="reading-live" class="visually-hidden" aria-live="polite"></div>
         <div id="image-pane" class="image-pane hidden">
           <div id="image-stage" class="image-stage" data-bg="checker">
             <img id="image-viewer-img" class="image-viewer-img" alt="" draggable="false" />
@@ -761,6 +783,36 @@
                     </div>
                     <label class="toggle-switch">
                       <input type="checkbox" id="set-show-toc" />
+                      <span class="toggle-slider"></span>
+                    </label>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">阅读模式字号</div>
+                      <div class="setting-desc">沉浸阅读（Ctrl+Shift+R）的正文字号</div>
+                    </div>
+                    <div class="range-control">
+                      <input type="range" id="set-reading-font-size" min="14" max="22" step="1" />
+                      <span id="set-reading-font-size-val" class="range-val">16px</span>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">阅读模式版心宽度</div>
+                      <div class="setting-desc">正文居中版心的最大宽度</div>
+                    </div>
+                    <div class="range-control">
+                      <input type="range" id="set-reading-width" min="640" max="960" step="20" />
+                      <span id="set-reading-width-val" class="range-val">760px</span>
+                    </div>
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-info">
+                      <div class="setting-name">阅读模式同时窗口全屏</div>
+                      <div class="setting-desc">进入阅读模式时全屏，退出时恢复窗口</div>
+                    </div>
+                    <label class="toggle-switch">
+                      <input type="checkbox" id="set-reading-fullscreen" />
                       <span class="toggle-slider"></span>
                     </label>
                   </div>

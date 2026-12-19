@@ -426,6 +426,7 @@ export function initMenuActions(ctx: AppContext): void {
     persistSetting("showToc", false);
     ctx.syncTocVisibility();
   };
+  ctx.bindMenuAction("menu-view-reading", () => ctx.toggleReadingMode());
   ctx.bindMenuAction("menu-view-toc", ctx.toggleToc);
 
   ctx.bindMenuAction("menu-view-wrap", () => {

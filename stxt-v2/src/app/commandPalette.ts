@@ -138,6 +138,7 @@ export function buildCommands(ctx: AppContext): PaletteCommand[] {
     { id: "view.edit", title: "纯文本编辑模式", category: "视图", keywords: "edit mode", enabled: isText, run: () => ctx.applyViewMode("edit", true) },
     { id: "view.toggleSplit", title: "切换双栏预览", category: "视图", keywords: "toggle preview", enabled: isText, run: () => ctx.toggleSplitView() },
     { id: "view.toc", title: "切换 Markdown 大纲目录", category: "视图", keywords: "toc outline", enabled: isMd, run: () => ctx.toggleToc() },
+    { id: "view.reading", title: "阅读模式（沉浸）", category: "视图", shortcut: "Ctrl+Shift+R", keywords: "reading mode focus zen immersive", enabled: () => ctx.isReadingModeAvailable(), run: () => ctx.toggleReadingMode() },
     { id: "view.wrap", title: "切换自动换行", category: "视图", keywords: "word wrap", run: () => { ctx.wordWrapEnabled = !ctx.wordWrapEnabled; persistSetting("wordWrap", ctx.wordWrapEnabled); ctx.syncWordWrapUI(); } },
     { id: "view.pin", title: "切换窗口置顶", category: "视图", keywords: "pin always on top", run: () => ctx.toggleWindowPin() },
     { id: "view.zoomIn", title: "放大字号", category: "视图", shortcut: "Ctrl+=", keywords: "zoom in font", run: () => { ctx.editorFontSize += 1; ctx.applyFontSettings(); } },

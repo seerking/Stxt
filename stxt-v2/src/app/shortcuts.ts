@@ -86,6 +86,11 @@ export function initKeyboardShortcuts(ctx: AppContext): void {
     const key = e.key.toLowerCase();
     // 命令面板 / 快速打开（懒加载面板模块，不进首屏 chunk）
     // 文件夹全局搜索（懒加载面板模块，不进首屏 chunk）
+    if (e.ctrlKey && e.shiftKey && !e.altKey && key === "r") {
+      e.preventDefault();
+      void ctx.toggleReadingMode();
+      return;
+    }
     if (e.ctrlKey && e.shiftKey && !e.altKey && key === "f") {
       e.preventDefault();
       void import("./globalSearch").then((m) => m.openGlobalSearch(ctx));
@@ -176,6 +181,10 @@ export function initExtendedShortcuts(ctx: AppContext): void {
       }
       if (!ctx.remoteSaveConflictModal.classList.contains("hidden")) {
         ctx.closeRemoteSaveConflictModal();
+        return;
+      }
+      if (ctx.readingModeActive && !ctx.isAnyModalOpen()) {
+        void ctx.exitReadingMode();
         return;
       }
       if (ctx.sftpController?.isAnyModalOpen() ?? false) {

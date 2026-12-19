@@ -551,4 +551,41 @@ describe("app boot integration (mock IPC)", () => {
     );
     await waitFor(() => findTab("other.md") !== undefined);
   });
+
+  it("阅读模式：Ctrl+Shift+R 进入沉浸、迷你工具条与进度条、Esc 退出恢复", async () => {
+    const findTab = (name: string) =>
+      Array.from(document.querySelectorAll<HTMLElement>(".tab-item")).find((el) =>
+        el.textContent?.includes(name)
+      );
+    findTab("hello.md")!.click();
+    await flush();
+    window.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "R", ctrlKey: true, shiftKey: true, bubbles: true })
+    );
+    await waitFor(() => document.body.classList.contains("reading-mode"));
+    const pane = document.getElementById("preview-pane")!;
+    expect(pane.classList.contains("reading")).toBe(true);
+    expect(pane.classList.contains("hidden")).toBe(false);
+    expect(pane.querySelector("h1")?.textContent).toContain("你好 Stxt");
+    expect(document.getElementById("reading-progress")!.classList.contains("hidden")).toBe(false);
+    const bar = document.getElementById("reading-toolbar")!;
+    expect(bar.classList.contains("hidden")).toBe(false);
+    expect(bar.classList.contains("visible")).toBe(true);
+    expect(document.getElementById("reading-live")?.textContent).toContain("已进入阅读模式");
+    // 大纲按钮可呼出悬浮大纲
+    click("btn-reading-toc");
+    await flush();
+    expect(document.getElementById("toc-pane")!.classList.contains("hidden")).toBe(false);
+    expect(document.getElementById("toc-pane")!.classList.contains("reading-toc")).toBe(true);
+    click("btn-reading-toc");
+    await flush();
+    // Esc 退出并恢复 chrome（前序用例遗留的 SFTP 弹窗会先被 Esc 关闭，故按两次）
+    window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await flush();
+    window.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await waitFor(() => !document.body.classList.contains("reading-mode"));
+    expect(pane.classList.contains("reading")).toBe(false);
+    expect(document.getElementById("reading-toolbar")!.classList.contains("hidden")).toBe(true);
+    expect(document.getElementById("reading-live")?.textContent).toContain("已退出阅读模式");
+  });
 });
