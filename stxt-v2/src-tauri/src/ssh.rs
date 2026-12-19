@@ -1,17 +1,24 @@
 use crate::error::AppError;
+use crate::sftp::known_hosts::{check_host_key, trust_host_key, HostKeyCheckResult};
 use crate::ssh_vault::{SshHostSaveInput, SshHostSummary, SshVaultStatus, SshVaultStore};
 use crate::storage::resolve_data_dir;
 use russh::client::{self, Handle};
+use russh::keys::{HashAlg, PublicKeyOrCertificate};
 use russh::{ChannelMsg, Disconnect};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex as StdMutex};
 use tauri::{AppHandle, Emitter, State};
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::{mpsc, oneshot, Mutex};
 
 enum SshControlMsg {
     Write(Vec<u8>),
     Resize(u32, u32),
+    Exec {
+        command: String,
+        reply: oneshot::Sender<Result<String, AppError>>,
+    },
     Close,
 }
 
@@ -55,16 +62,45 @@ struct SshClosedEvent {
     reason: String,
 }
 
-struct SshClientHandler;
+struct SshClientHandler {
+    data_dir: PathBuf,
+    host: String,
+    port: u16,
+    mismatch_slot: Arc<StdMutex<Option<String>>>,
+}
 
 impl client::Handler for SshClientHandler {
     type Error = russh::Error;
 
     async fn check_server_key(
         &mut self,
-        _server_public_key: &russh::keys::PublicKeyOrCertificate,
+        server_public_key: &PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
-        Ok(true)
+        let pubkey = server_public_key.public_key();
+        let algorithm = pubkey.algorithm().as_str().to_string();
+        let fingerprint = pubkey.fingerprint(HashAlg::Sha256).to_string();
+
+        match check_host_key(&self.data_dir, &self.host, self.port, &algorithm, &fingerprint) {
+            HostKeyCheckResult::Trusted => Ok(true),
+            HostKeyCheckResult::Unknown { .. } => {
+                let _ = trust_host_key(&self.data_dir, &self.host, self.port, &algorithm, &fingerprint);
+                Ok(true)
+            }
+            HostKeyCheckResult::Changed {
+                old_algorithm,
+                old_fingerprint,
+                new_algorithm,
+                new_fingerprint,
+            } => {
+                if let Ok(mut slot) = self.mismatch_slot.lock() {
+                    *slot = Some(format!(
+                        "主机指纹发生变更，已阻止连接！\n主机: {}:{}\n原指纹 ({old_algorithm}): {old_fingerprint}\n新指纹 ({new_algorithm}): {new_fingerprint}\n请确认服务器是否重装，并在「设置 → 已知 SSH 主机」中移除旧指纹后重试。",
+                        self.host, self.port
+                    ));
+                }
+                Ok(false)
+            }
+        }
     }
 }
 
@@ -158,6 +194,33 @@ pub async fn ssh_delete_host(
     guard.delete_host(&dir, &id)
 }
 
+#[tauri::command]
+pub async fn ssh_vault_export_raw(
+    app: AppHandle,
+    state: State<'_, SshState>,
+) -> Result<String, AppError> {
+    let (dir, _) = resolve_data_dir(&app)?;
+    let guard = state
+        .vault
+        .lock()
+        .map_err(|_| AppError::from("SSH 主机库锁异常".to_string()))?;
+    guard.export_raw(&dir)
+}
+
+#[tauri::command]
+pub async fn ssh_vault_import_raw(
+    app: AppHandle,
+    state: State<'_, SshState>,
+    raw_json: String,
+) -> Result<(), AppError> {
+    let (dir, _) = resolve_data_dir(&app)?;
+    let mut guard = state
+        .vault
+        .lock()
+        .map_err(|_| AppError::from("SSH 主机库锁异常".to_string()))?;
+    guard.import_raw(&dir, &raw_json)
+}
+
 // ---------- SSH PTY 会话命令 ----------
 
 #[tauri::command]
@@ -208,11 +271,26 @@ pub async fn ssh_open(
             )
         };
 
+    let (data_dir, _) = resolve_data_dir(&app)?;
+    let mismatch_slot = Arc::new(StdMutex::new(None));
+    let handler = SshClientHandler {
+        data_dir,
+        host: host.clone(),
+        port,
+        mismatch_slot: mismatch_slot.clone(),
+    };
     let config = Arc::new(client::Config::default());
     let mut handle: Handle<SshClientHandler> =
-        client::connect(config, (host.as_str(), port), SshClientHandler)
+        client::connect(config, (host.as_str(), port), handler)
             .await
-            .map_err(|e| AppError::from(format!("SSH 连接失败: {e}")))?;
+            .map_err(|e| {
+                if let Ok(slot) = mismatch_slot.lock() {
+                    if let Some(ref msg) = *slot {
+                        return AppError::from(msg.clone());
+                    }
+                }
+                AppError::from(format!("SSH 连接失败: {e}"))
+            })?;
 
     let authed = if !private_key.trim().is_empty() {
         let pp = if passphrase.is_empty() {
@@ -319,6 +397,43 @@ pub async fn ssh_open(
                         Some(SshControlMsg::Resize(c, r)) => {
                             let _ = channel.window_change(c, r, 0, 0).await;
                         }
+                        Some(SshControlMsg::Exec { command, reply }) => {
+                            let res = match handle.channel_open_session().await {
+                                Ok(mut exec_ch) => {
+                                    if let Err(e) = exec_ch.exec(true, command.as_bytes()).await {
+                                        Err(AppError::from(format!("执行命令失败: {e}")))
+                                    } else {
+                                        let mut out = Vec::new();
+                                        let read_res = tokio::time::timeout(
+                                            std::time::Duration::from_secs(5),
+                                            async {
+                                                while let Some(em) = exec_ch.wait().await {
+                                                    match em {
+                                                        ChannelMsg::Data { data } => {
+                                                            out.extend_from_slice(&data);
+                                                            if out.len() > 131_072 {
+                                                                break;
+                                                            }
+                                                        }
+                                                        ChannelMsg::Eof | ChannelMsg::Close => break,
+                                                        _ => {}
+                                                    }
+                                                }
+                                            },
+                                        )
+                                        .await;
+                                        let _ = exec_ch.eof().await;
+                                        if read_res.is_err() && out.is_empty() {
+                                            Err(AppError::from("执行命令超时".to_string()))
+                                        } else {
+                                            Ok(String::from_utf8_lossy(&out).to_string())
+                                        }
+                                    }
+                                }
+                                Err(e) => Err(AppError::from(format!("打开监控通道失败: {e}"))),
+                            };
+                            let _ = reply.send(res);
+                        }
                         Some(SshControlMsg::Close) | None => {
                             let _ = channel.eof().await;
                             let _ = handle.disconnect(Disconnect::ByApplication, "", "en").await;
@@ -367,6 +482,29 @@ pub async fn ssh_resize(
         let _ = tx.send(SshControlMsg::Resize(cols, rows));
     }
     Ok(())
+}
+
+#[tauri::command]
+pub async fn ssh_exec_once(
+    ssh_state: State<'_, SshState>,
+    session_id: String,
+    command: String,
+) -> Result<String, AppError> {
+    let (reply_tx, reply_rx) = oneshot::channel();
+    {
+        let sessions = ssh_state.sessions.lock().await;
+        let tx = sessions
+            .get(&session_id)
+            .ok_or_else(|| AppError::from("SSH 会话不存在或已关闭".to_string()))?;
+        tx.send(SshControlMsg::Exec {
+            command,
+            reply: reply_tx,
+        })
+        .map_err(|_| AppError::from("SSH 会话已断开".to_string()))?;
+    }
+    reply_rx
+        .await
+        .map_err(|_| AppError::from("SSH 会话已关闭，无法获取命令输出".to_string()))?
 }
 
 #[tauri::command]

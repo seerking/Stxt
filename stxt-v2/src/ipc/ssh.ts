@@ -63,6 +63,9 @@ export const sshApi = {
   vaultUnlock: (masterPassword: string) =>
     invoke<SshHostSummary[]>("ssh_vault_unlock", { masterPassword }),
   vaultLock: () => invoke<void>("ssh_vault_lock"),
+  vaultExportRaw: () => invoke<string>("ssh_vault_export_raw"),
+  vaultImportRaw: (rawJson: string) =>
+    invoke<void>("ssh_vault_import_raw", { rawJson }),
   listHosts: () => invoke<SshHostSummary[]>("ssh_list_hosts"),
   saveHost: (host: SshHostSaveInput) =>
     invoke<SshHostSummary>("ssh_save_host", { host }),
@@ -74,6 +77,8 @@ export const sshApi = {
     invoke<void>("ssh_write", { sessionId, data }),
   resize: (sessionId: string, cols: number, rows: number) =>
     invoke<void>("ssh_resize", { sessionId, cols, rows }),
+  execOnce: (sessionId: string, command: string) =>
+    invoke<string>("ssh_exec_once", { sessionId, command }),
   close: (sessionId: string) => invoke<void>("ssh_close", { sessionId }),
   onData: (cb: (ev: SshDataEvent) => void): Promise<UnlistenFn> =>
     listen<SshDataEvent>("ssh://data", (e) => cb(e.payload)),

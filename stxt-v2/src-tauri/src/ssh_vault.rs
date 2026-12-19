@@ -402,4 +402,38 @@ impl SshVaultStore {
         )?;
         write_vault_file(data_dir, &vf)
     }
+
+    /// 导出磁盘上的原始密文 JSON（零知识：绝不包含任何明文密码或私钥）
+    pub fn export_raw(&self, data_dir: &Path) -> Result<String, AppError> {
+        let p = vault_path(data_dir);
+        if !p.is_file() {
+            return Err(AppError::from("尚未创建 SSH 主机加密库，请先添加并保存至少一台主机".to_string()));
+        }
+        fs::read_to_string(&p)
+            .map_err(|e| AppError::from(format!("读取 SSH 加密库失败: {e}")))
+    }
+
+    /// 校验并导入原始密文 JSON 到本地，导入后自动锁定等待主密码解锁验证
+    pub fn import_raw(&mut self, data_dir: &Path, raw_json: &str) -> Result<(), AppError> {
+        let vf: SshVaultFile = serde_json::from_str(raw_json)
+            .map_err(|e| AppError::from(format!("备份文件不是有效的 SSH 加密库 JSON: {e}")))?;
+        let salt_vec = BASE64
+            .decode(&vf.salt_b64)
+            .map_err(|_| AppError::from("备份文件格式损坏（无效 salt）".to_string()))?;
+        if salt_vec.len() != 16 {
+            return Err(AppError::from("备份文件格式损坏（salt 长度错误）".to_string()));
+        }
+        let nonce_vec = BASE64
+            .decode(&vf.nonce_b64)
+            .map_err(|_| AppError::from("备份文件格式损坏（无效 nonce）".to_string()))?;
+        if nonce_vec.len() != 12 {
+            return Err(AppError::from("备份文件格式损坏（nonce 长度错误）".to_string()));
+        }
+        BASE64
+            .decode(&vf.ciphertext_b64)
+            .map_err(|_| AppError::from("备份文件格式损坏（无效密文）".to_string()))?;
+        write_vault_file(data_dir, &vf)?;
+        self.unlocked = None;
+        Ok(())
+    }
 }
