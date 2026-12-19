@@ -506,4 +506,49 @@ describe("app boot integration (mock IPC)", () => {
     expect((document.getElementById("pdf-page-input") as HTMLInputElement).value).toBe("2");
     expect(document.getElementById("status-cursor")?.textContent).toContain("第 2 / 2 页");
   });
+
+  it("标签页右键菜单：打开/Esc 恢复焦点，关闭后 Ctrl+Shift+T 重开", async () => {
+    const findTab = (name: string) =>
+      Array.from(document.querySelectorAll<HTMLElement>(".tab-item")).find((el) =>
+        el.textContent?.includes(name)
+      );
+    const helloTab = findTab("hello.md")!;
+    helloTab.dispatchEvent(
+      new window.MouseEvent("contextmenu", { bubbles: true, clientX: 40, clientY: 20 })
+    );
+    await flush();
+    const menu = document.querySelector<HTMLElement>(".tab-context-menu");
+    expect(menu).not.toBeNull();
+    expect(menu!.getAttribute("role")).toBe("menu");
+    const labels = Array.from(menu!.querySelectorAll(".dropdown-item")).map(
+      (el) => el.textContent ?? ""
+    );
+    expect(labels.some((t) => t.includes("关闭其他标签"))).toBe(true);
+    expect(labels.some((t) => t.includes("在资源管理器中定位"))).toBe(true);
+    expect(labels.some((t) => t.includes("复制文件路径"))).toBe(true);
+    // Esc 关闭并恢复焦点到标签
+    document.activeElement!.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+    );
+    await flush();
+    expect(document.querySelector(".tab-context-menu")).toBeNull();
+    expect((document.activeElement as HTMLElement)?.dataset.tabId).toBe(
+      helloTab.dataset.tabId
+    );
+    // 右键关闭 other.md，再 Ctrl+Shift+T 重开
+    findTab("other.md")!.dispatchEvent(
+      new window.MouseEvent("contextmenu", { bubbles: true, clientX: 60, clientY: 20 })
+    );
+    await flush();
+    const closeItem = Array.from(
+      document.querySelectorAll<HTMLButtonElement>(".tab-context-menu .dropdown-item")
+    ).find((el) => el.textContent?.includes("关闭标签"));
+    closeItem!.click();
+    await flush();
+    expect(findTab("other.md")).toBeUndefined();
+    window.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "T", ctrlKey: true, shiftKey: true, bubbles: true })
+    );
+    await waitFor(() => findTab("other.md") !== undefined);
+  });
 });

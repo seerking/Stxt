@@ -8,6 +8,8 @@ import { readTextFileWithEncoding } from "../ipc/files";
 import { inspectLargeFile, largeFilePolicy } from "../largeFile";
 import type { PendingConfirmAction } from "./types";
 import { isTauriRuntime, resolveEol } from "./utils";
+import { pushClosedTab, toClosedEntry } from "../tabContext";
+import type { TabItem } from "./types";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
 export function registerWindow(ctx: AppContext): void {
@@ -78,20 +80,28 @@ export function registerWindow(ctx: AppContext): void {
     );
   }
 
+  /** 移除单个标签的资源并入关闭栈（不处理激活切换/会话保存，由调用方收尾）。 */
+  function detachTab(tab: TabItem) {
+    ctx.clearTabTimers(tab.id);
+    if (tab.kind === "text") {
+      void clearDraft(tab.draftId);
+    } else if (tab.kind === "pdf") {
+      tab.pdfData?.dispose?.();
+    } else if (tab.kind === "sftp" && tab.sftpState) {
+      ctx.sftpController?.unregisterTabState(tab.sftpState.sessionId);
+    }
+    const entry = toClosedEntry(tab);
+    if (entry) ctx.closedTabs = pushClosedTab(ctx.closedTabs, entry);
+  }
+
   function forceCloseTab(id: number) {
-    ctx.clearTabTimers(id);
     const idx = ctx.tabs.findIndex((t) => t.id === id);
     if (idx === -1) return;
     const [removed] = ctx.tabs.splice(idx, 1);
-    if (removed.kind === "text") {
-      void clearDraft(removed.draftId);
-    } else if (removed.kind === "pdf") {
-      removed.pdfData?.dispose?.();
-    } else if (removed.kind === "sftp" && removed.sftpState) {
-      ctx.sftpController?.unregisterTabState(removed.sftpState.sessionId);
-    }
+    detachTab(removed);
     if (ctx.tabs.length === 0) {
       ctx.createNewTabByType("txt");
+      ctx.saveSession();
       return;
     }
     if (ctx.activeTabId === id) {
@@ -101,6 +111,76 @@ export function registerWindow(ctx: AppContext): void {
       ctx.renderTabs();
     }
     ctx.saveSession();
+  }
+
+  /**
+   * 批量关闭：未保存的文本标签保留（不弹逐个确认），其余关闭并入栈；
+   * 返回保留的未保存数。激活标签被关时切到最近的剩余标签，全关则新建空标签。
+   */
+  function closeTabsBatch(ids: number[]): number {
+    const idSet = new Set(ids);
+    const keptDirty = ctx.tabs.filter(
+      (t) => idSet.has(t.id) && t.kind === "text" && t.dirty
+    ).length;
+    const activeIdx = ctx.tabs.findIndex((t) => t.id === ctx.activeTabId);
+    const removing = ctx.tabs.filter(
+      (t) => idSet.has(t.id) && !(t.kind === "text" && t.dirty)
+    );
+    if (removing.length === 0) return keptDirty;
+    const removingIds = new Set(removing.map((t) => t.id));
+    ctx.tabs = ctx.tabs.filter((t) => !removingIds.has(t.id));
+    for (const t of removing) detachTab(t);
+    if (ctx.tabs.length === 0) {
+      ctx.createNewTabByType("txt");
+    } else if (ctx.activeTabId !== null && removingIds.has(ctx.activeTabId)) {
+      const next = ctx.tabs[Math.min(Math.max(activeIdx, 0), ctx.tabs.length - 1)];
+      ctx.switchTab(next.id);
+    } else {
+      ctx.renderTabs();
+    }
+    ctx.saveSession();
+    return keptDirty;
+  }
+
+  function notifyKeptDirty(kept: number) {
+    if (kept > 0) {
+      showToast(`已保留 ${kept} 个未保存的标签（保存或单独关闭后再试）`, "warn", 3500);
+    }
+  }
+
+  function closeTabsToRight(id: number) {
+    const idx = ctx.tabs.findIndex((t) => t.id === id);
+    if (idx === -1) return;
+    notifyKeptDirty(closeTabsBatch(ctx.tabs.slice(idx + 1).map((t) => t.id)));
+  }
+
+  function closeAllTabs() {
+    notifyKeptDirty(closeTabsBatch(ctx.tabs.map((t) => t.id)));
+  }
+
+  /** 重开最近关闭的标签（Ctrl+Shift+T）：本地/远程从源重读，已打开则切换。 */
+  async function reopenClosedTab() {
+    const entry = ctx.closedTabs.pop();
+    if (!entry) {
+      showToast("没有可重开的已关闭标签", "info", 2000);
+      return;
+    }
+    try {
+      if (entry.kind === "sftp") {
+        ctx.openSftpTab(true);
+      } else if (entry.remote) {
+        await ctx.openRemoteFile(
+          entry.remote.sessionId,
+          entry.remote.siteLabel,
+          entry.remote.remotePath,
+          entry.title
+        );
+      } else if (entry.path) {
+        await ctx.openFileByPath(entry.path);
+      }
+    } catch (err) {
+      showToast(`重开标签失败 (${entry.title})：${formatError(err)}`, "error");
+    }
   }
 
   function closeTab(id: number) {
@@ -158,23 +238,11 @@ export function registerWindow(ctx: AppContext): void {
     ctx.pendingRemoteConflictTabId = null;
   }
 
-  function closeOtherTabs() {
-    if (ctx.activeTabId === null) return;
-    for (let i = ctx.tabs.length - 1; i >= 0; i--) {
-      if (ctx.tabs[i].id !== ctx.activeTabId && !ctx.tabs[i].dirty) {
-        ctx.clearTabTimers(ctx.tabs[i].id);
-        if (ctx.tabs[i].kind === "text") {
-          void clearDraft(ctx.tabs[i].draftId);
-        } else if (ctx.tabs[i].kind === "pdf") {
-          ctx.tabs[i].pdfData?.dispose?.();
-        } else if (ctx.tabs[i].kind === "sftp" && ctx.tabs[i].sftpState) {
-          ctx.sftpController?.unregisterTabState(ctx.tabs[i].sftpState!.sessionId);
-        }
-        ctx.tabs.splice(i, 1);
-      }
-    }
-    ctx.renderTabs();
-    ctx.saveSession();
+  function closeOtherTabs(keepId: number = ctx.activeTabId ?? -1) {
+    if (!ctx.tabs.some((t) => t.id === keepId)) return;
+    notifyKeptDirty(
+      closeTabsBatch(ctx.tabs.filter((t) => t.id !== keepId).map((t) => t.id))
+    );
   }
 
   async function toggleWindowPin() {
@@ -200,6 +268,9 @@ export function registerWindow(ctx: AppContext): void {
   ctx.cancelConfirmClose = cancelConfirmClose;
   ctx.closeRemoteSaveConflictModal = closeRemoteSaveConflictModal;
   ctx.closeOtherTabs = closeOtherTabs;
+  ctx.closeTabsToRight = closeTabsToRight;
+  ctx.closeAllTabs = closeAllTabs;
+  ctx.reopenClosedTab = reopenClosedTab;
   ctx.toggleWindowPin = toggleWindowPin;
 }
 

@@ -121,6 +121,9 @@ export function initKeyboardShortcuts(ctx: AppContext): void {
     } else if (e.ctrlKey && !e.altKey && key === "n") {
       e.preventDefault();
       ctx.openNewTabTypeMenu(ctx.btnNewTab, false);
+    } else if (e.ctrlKey && e.shiftKey && !e.altKey && key === "t") {
+      e.preventDefault();
+      void ctx.reopenClosedTab();
     } else if (e.ctrlKey && !e.altKey && key === "w") {
       e.preventDefault();
       if (ctx.activeTabId !== null) ctx.closeTab(ctx.activeTabId);
@@ -182,6 +185,7 @@ export function initExtendedShortcuts(ctx: AppContext): void {
       // 无 SFTP 弹窗时仅收起右键菜单（closeTransientModals 的其余分支均为无弹窗时空转）
       ctx.sftpController?.closeTransientModals();
       ctx.closeMenubar();
+      ctx.closeTabContextMenu(true);
       ctx.closeNewTabTypeMenu();
       ctx.hlPaletteMenu.classList.add("hidden");
       ctx.encodingMenu.classList.add("hidden");

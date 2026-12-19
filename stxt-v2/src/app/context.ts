@@ -100,7 +100,12 @@ export type AppContext = ReturnType<typeof createState> &
   closeTab(id: number): void;
   performReopenWithEncoding(tabId: number, enc: string): Promise<void>;
   closeRemoteSaveConflictModal(): void;
-  closeOtherTabs(): void;
+  closeOtherTabs(keepId?: number): void;
+  closeTabsToRight(id: number): void;
+  closeAllTabs(): void;
+  reopenClosedTab(): Promise<void>;
+  openTabContextMenu(tabId: number, x: number, y: number): void;
+  closeTabContextMenu(restoreFocus?: boolean): void;
   openFileByPath(p: string, lazyIfImage?: boolean): Promise<void>;
   openFileDialog(): Promise<void>;
   saveTabById(tabId: number, forceSaveAs?: boolean, skipExternalCheck?: boolean): Promise<boolean>;

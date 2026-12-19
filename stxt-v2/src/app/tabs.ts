@@ -15,6 +15,7 @@ import type { AppContext } from "./context";
 import type { EolMode, TabItem, ViewMode } from "./types";
 import { defaultEolForPlatform, resolveEol } from "./utils";
 import { editorThemeExtension } from "./editorTheme";
+import { tabCopyPath, tabFileName, tabMenuAvailability } from "../tabContext";
 import { EditorView } from "@codemirror/view";
 
 export function registerTabs(ctx: AppContext): void {
@@ -30,10 +31,19 @@ export function registerTabs(ctx: AppContext): void {
       el.setAttribute("role", "tab");
       el.setAttribute("aria-selected", tab.id === ctx.activeTabId ? "true" : "false");
       el.setAttribute("aria-label", tab.dirty ? `${tab.title}（未保存）` : tab.title);
+      el.setAttribute("aria-haspopup", "menu");
+      el.dataset.tabId = String(tab.id);
+      el.title = tab.remote
+        ? `${tab.remote.siteLabel}:${tab.remote.remotePath}`
+        : tab.path ?? tab.title;
       el.tabIndex = tab.id === ctx.activeTabId ? 0 : -1;
       el.onclick = () => ctx.switchTab(tab.id);
       el.onkeydown = (e) => {
-        if (e.key === "Enter" || e.key === " ") {
+        if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+          e.preventDefault();
+          const rect = el.getBoundingClientRect();
+          ctx.openTabContextMenu(tab.id, rect.left, rect.bottom + 4);
+        } else if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           ctx.switchTab(tab.id);
         } else if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) {
@@ -52,6 +62,11 @@ export function registerTabs(ctx: AppContext): void {
           e.preventDefault();
           ctx.closeTab(tab.id);
         }
+      };
+      el.oncontextmenu = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        ctx.openTabContextMenu(tab.id, e.clientX, e.clientY);
       };
 
       if (tab.kind === "sftp") {
@@ -413,6 +428,173 @@ export function registerTabs(ctx: AppContext): void {
     }
   }
 
+
+  /* ---------------- 标签页右键菜单 ---------------- */
+  let tabMenuEl: HTMLElement | null = null;
+  let tabMenuReturnFocusId: number | null = null;
+
+  function closeTabContextMenu(restoreFocus = false) {
+    if (!tabMenuEl) return;
+    tabMenuEl.remove();
+    tabMenuEl = null;
+    document.removeEventListener("mousedown", onTabMenuOutside, true);
+    window.removeEventListener("resize", onTabMenuDismiss);
+    window.removeEventListener("blur", onTabMenuDismiss);
+    if (restoreFocus && tabMenuReturnFocusId !== null) {
+      ctx.tabsContainer
+        .querySelector<HTMLElement>(`[data-tab-id="${tabMenuReturnFocusId}"]`)
+        ?.focus();
+    }
+    tabMenuReturnFocusId = null;
+  }
+
+  function onTabMenuOutside(e: MouseEvent) {
+    if (tabMenuEl && !tabMenuEl.contains(e.target as Node)) {
+      closeTabContextMenu(false);
+    }
+  }
+  function onTabMenuDismiss() {
+    closeTabContextMenu(false);
+  }
+
+  async function copyTabText(text: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(`已复制${label}：${text}`, "info", 2000);
+    } catch {
+      showToast(`复制${label}失败`, "error");
+    }
+  }
+
+  function openTabContextMenu(tabId: number, x: number, y: number) {
+    closeTabContextMenu(false);
+    ctx.closeMenubar();
+    ctx.closeNewTabTypeMenu();
+    const idx = ctx.tabs.findIndex((t) => t.id === tabId);
+    const tab = ctx.tabs[idx];
+    if (!tab) return;
+    const avail = tabMenuAvailability({
+      tab,
+      index: idx,
+      total: ctx.tabs.length,
+      hasClosed: ctx.closedTabs.length > 0,
+    });
+    const lastClosed = ctx.closedTabs[ctx.closedTabs.length - 1];
+
+    interface Item {
+      label: string;
+      shortcut?: string;
+      enabled: boolean;
+      danger?: boolean;
+      sep?: boolean;
+      run?: () => void;
+    }
+    const items: Item[] = [
+      { label: "关闭标签", shortcut: "Ctrl+W", enabled: avail.close, run: () => ctx.closeTab(tab.id) },
+      { label: "关闭其他标签", enabled: avail.closeOthers, run: () => ctx.closeOtherTabs(tab.id) },
+      { label: "关闭右侧标签", enabled: avail.closeRight, run: () => ctx.closeTabsToRight(tab.id) },
+      { label: "关闭全部标签", enabled: avail.closeAll, run: () => ctx.closeAllTabs() },
+      { label: "", enabled: false, sep: true },
+      {
+        label: lastClosed ? `重开已关闭标签（${lastClosed.title}）` : "重开已关闭标签",
+        shortcut: "Ctrl+Shift+T",
+        enabled: avail.reopenClosed,
+        run: () => void ctx.reopenClosedTab(),
+      },
+      { label: "", enabled: false, sep: true },
+      {
+        label: "在资源管理器中定位",
+        enabled: avail.reveal,
+        run: () => {
+          if (tab.path) {
+            void sftpApi
+              .localReveal(tab.path)
+              .catch((e) => showToast(`定位失败：${formatError(e)}`, "error"));
+          }
+        },
+      },
+      {
+        label: tab.remote ? "复制远程路径" : "复制文件路径",
+        enabled: avail.copyPath,
+        run: () => {
+          const p = tabCopyPath(tab);
+          if (p) void copyTabText(p, tab.remote ? "远程路径" : "路径");
+        },
+      },
+      {
+        label: "复制文件名",
+        enabled: avail.copyName,
+        run: () => void copyTabText(tabFileName(tab), "文件名"),
+      },
+    ];
+
+    const menu = document.createElement("div");
+    menu.className = "dropdown-menu tab-context-menu";
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-label", `标签页菜单：${tab.title}`);
+    for (const item of items) {
+      if (item.sep) {
+        const sep = document.createElement("div");
+        sep.className = "dropdown-sep";
+        sep.setAttribute("role", "separator");
+        menu.appendChild(sep);
+        continue;
+      }
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `dropdown-item${item.danger ? " danger" : ""}`;
+      btn.setAttribute("role", "menuitem");
+      btn.disabled = !item.enabled;
+      if (!item.enabled) btn.setAttribute("aria-disabled", "true");
+      const label = document.createElement("span");
+      label.textContent = item.label;
+      btn.appendChild(label);
+      if (item.shortcut) {
+        const kbd = document.createElement("kbd");
+        kbd.textContent = item.shortcut;
+        btn.appendChild(kbd);
+      }
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        closeTabContextMenu(false);
+        item.run?.();
+      };
+      menu.appendChild(btn);
+    }
+    menu.addEventListener("keydown", (e) => {
+      const btns = Array.from(
+        menu.querySelectorAll<HTMLButtonElement>(".dropdown-item:not(:disabled)")
+      );
+      const cur = btns.indexOf(document.activeElement as HTMLButtonElement);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        closeTabContextMenu(true);
+      } else if (e.key === "Tab") {
+        closeTabContextMenu(true);
+      } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) {
+        e.preventDefault();
+        e.stopPropagation();
+        const next =
+          e.key === "Home" ? 0
+          : e.key === "End" ? btns.length - 1
+          : (cur + (e.key === "ArrowDown" ? 1 : -1) + btns.length) % btns.length;
+        btns[next]?.focus();
+      }
+    });
+    document.body.appendChild(menu);
+    tabMenuEl = menu;
+    tabMenuReturnFocusId = tabId;
+    const mw = menu.offsetWidth || 240;
+    const mh = menu.offsetHeight || 320;
+    menu.style.left = `${Math.max(6, Math.min(x, window.innerWidth - mw - 6))}px`;
+    menu.style.top = `${Math.max(6, Math.min(y, window.innerHeight - mh - 6))}px`;
+    document.addEventListener("mousedown", onTabMenuOutside, true);
+    window.addEventListener("resize", onTabMenuDismiss);
+    window.addEventListener("blur", onTabMenuDismiss);
+    menu.querySelector<HTMLButtonElement>(".dropdown-item:not(:disabled)")?.focus();
+  }
+
   ctx.getActiveTab = getActiveTab;
   ctx.renderTabs = renderTabs;
   ctx.switchTab = switchTab;
@@ -423,4 +605,6 @@ export function registerTabs(ctx: AppContext): void {
   ctx.createPdfTab = createPdfTab;
   ctx.openSftpTab = openSftpTab;
   ctx.openRemoteFile = openRemoteFile;
+  ctx.openTabContextMenu = openTabContextMenu;
+  ctx.closeTabContextMenu = closeTabContextMenu;
 }
