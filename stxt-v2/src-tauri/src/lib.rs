@@ -6,6 +6,7 @@ pub mod logging;
 pub mod local_media;
 pub mod search;
 pub mod sftp;
+pub mod ssh;
 pub mod storage;
 pub mod updater;
 pub mod win_integration;
@@ -90,10 +91,15 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .manage(ssh::SshState::default())
         .invoke_handler(tauri::generate_handler![
             get_app_version,
             get_cli_files,
             export_diagnostics,
+            ssh::ssh_open,
+            ssh::ssh_write,
+            ssh::ssh_resize,
+            ssh::ssh_close,
             fs_ops::stat_file,
             fs_ops::read_text_file,
             fs_ops::read_text_file_with_encoding,

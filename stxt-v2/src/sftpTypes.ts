@@ -21,10 +21,13 @@ export interface VaultStatus {
 export interface SiteSummary {
   id: string;
   name: string;
+  group?: string;
   host: string;
   port: number;
   username: string;
   has_password: boolean;
+  has_private_key?: boolean;
+  has_passphrase?: boolean;
   default_local_dir: string;
   default_remote_dir: string;
   updated_at_ms: number;
@@ -33,10 +36,13 @@ export interface SiteSummary {
 export interface SiteSaveInput {
   id?: string | null;
   name: string;
+  group?: string;
   host: string;
   port: number;
   username: string;
   password?: string | null;
+  private_key?: string | null;
+  passphrase?: string | null;
   default_local_dir: string;
   default_remote_dir: string;
 }

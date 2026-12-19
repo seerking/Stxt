@@ -20,11 +20,17 @@ const MIN_MASTER_PASSWORD_LEN: usize = 4;
 pub struct SiteProfile {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub group: String,
     pub host: String,
     pub port: u16,
     pub username: String,
     #[serde(default)]
     pub password: String,
+    #[serde(default)]
+    pub private_key: String,
+    #[serde(default)]
+    pub passphrase: String,
     #[serde(default)]
     pub default_local_dir: String,
     #[serde(default)]
@@ -37,10 +43,16 @@ pub struct SiteProfile {
 pub struct SiteSummary {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub group: String,
     pub host: String,
     pub port: u16,
     pub username: String,
     pub has_password: bool,
+    #[serde(default)]
+    pub has_private_key: bool,
+    #[serde(default)]
+    pub has_passphrase: bool,
     pub default_local_dir: String,
     pub default_remote_dir: String,
     pub updated_at_ms: u64,
@@ -51,10 +63,13 @@ impl From<&SiteProfile> for SiteSummary {
         Self {
             id: s.id.clone(),
             name: s.name.clone(),
+            group: s.group.clone(),
             host: s.host.clone(),
             port: s.port,
             username: s.username.clone(),
             has_password: !s.password.is_empty(),
+            has_private_key: !s.private_key.is_empty(),
+            has_passphrase: !s.passphrase.is_empty(),
             default_local_dir: s.default_local_dir.clone(),
             default_remote_dir: s.default_remote_dir.clone(),
             updated_at_ms: s.updated_at_ms,
@@ -66,11 +81,19 @@ impl From<&SiteProfile> for SiteSummary {
 pub struct SiteSaveInput {
     pub id: Option<String>,
     pub name: String,
+    #[serde(default)]
+    pub group: String,
     pub host: String,
     pub port: u16,
     pub username: String,
     /// `None` 表示编辑时保留原有密码；`Some("")` 表示清除密码；`Some(pw)` 表示更新密码
     pub password: Option<String>,
+    /// `None` 表示保留原有私钥；`Some("")` 表示清除私钥；`Some(key)` 表示更新私钥
+    #[serde(default)]
+    pub private_key: Option<String>,
+    /// `None` 表示保留原有口令；`Some("")` 表示清除口令；`Some(pp)` 表示更新口令
+    #[serde(default)]
+    pub passphrase: Option<String>,
     #[serde(default)]
     pub default_local_dir: String,
     #[serde(default)]
@@ -349,16 +372,24 @@ impl VaultStore {
         } else {
             input.name.trim().to_string()
         };
+        let group = input.group.trim().to_string();
         let ts = now_ms();
 
         let saved_summary = if let Some(ref edit_id) = input.id {
             if let Some(existing) = u.sites.iter_mut().find(|s| &s.id == edit_id) {
                 existing.name = name;
+                existing.group = group;
                 existing.host = host;
                 existing.port = port;
                 existing.username = username;
                 if let Some(pw) = input.password {
                     existing.password = pw;
+                }
+                if let Some(pk) = input.private_key {
+                    existing.private_key = pk;
+                }
+                if let Some(pp) = input.passphrase {
+                    existing.passphrase = pp;
                 }
                 existing.default_local_dir = input.default_local_dir.trim().to_string();
                 existing.default_remote_dir = input.default_remote_dir.trim().to_string();
@@ -368,10 +399,13 @@ impl VaultStore {
                 let profile = SiteProfile {
                     id: edit_id.clone(),
                     name,
+                    group,
                     host,
                     port,
                     username,
                     password: input.password.unwrap_or_default(),
+                    private_key: input.private_key.unwrap_or_default(),
+                    passphrase: input.passphrase.unwrap_or_default(),
                     default_local_dir: input.default_local_dir.trim().to_string(),
                     default_remote_dir: input.default_remote_dir.trim().to_string(),
                     updated_at_ms: ts,
@@ -385,10 +419,13 @@ impl VaultStore {
             let profile = SiteProfile {
                 id: new_id,
                 name,
+                group,
                 host,
                 port,
                 username,
                 password: input.password.unwrap_or_default(),
+                private_key: input.private_key.unwrap_or_default(),
+                passphrase: input.passphrase.unwrap_or_default(),
                 default_local_dir: input.default_local_dir.trim().to_string(),
                 default_remote_dir: input.default_remote_dir.trim().to_string(),
                 updated_at_ms: ts,

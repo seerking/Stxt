@@ -1137,9 +1137,14 @@
                 <button id="btn-sftp-quick-mode" class="sftp-mini-btn" type="button">切换快速连接</button>
               </div>
               <div class="sftp-form-grid">
-                <label class="sftp-field sftp-field-full">
+                <label class="sftp-field">
                   <span>站点备注名称（保存时必填）</span>
                   <input id="sftp-in-name" type="text" placeholder="例如：生产服务器 / 公司 NAS" />
+                </label>
+                <label class="sftp-field">
+                  <span>分组（可选）</span>
+                  <input id="sftp-in-group" type="text" list="sftp-group-datalist" placeholder="默认分组" />
+                  <datalist id="sftp-group-datalist"></datalist>
                 </label>
                 <label class="sftp-field sftp-field-host">
                   <span>主机地址 (Host / IP)</span>
@@ -1156,6 +1161,14 @@
                 <label class="sftp-field">
                   <span id="sftp-in-pass-label">密码</span>
                   <input id="sftp-in-pass" type="password" placeholder="输入登录密码" />
+                </label>
+                <label class="sftp-field sftp-field-full">
+                  <span id="sftp-in-key-label">SSH 私钥（可选，PEM / OpenSSH）</span>
+                  <textarea id="sftp-in-key" rows="3" placeholder="粘贴私钥内容（-----BEGIN OPENSSH PRIVATE KEY-----）" style="font-family: monospace; font-size: 12px; resize: vertical;"></textarea>
+                </label>
+                <label class="sftp-field sftp-field-full">
+                  <span id="sftp-in-passphrase-label">私钥口令（Passphrase，可选）</span>
+                  <input id="sftp-in-passphrase" type="password" placeholder="若私钥已加密则填写口令" />
                 </label>
                 <label class="sftp-field">
                   <span>默认本地目录（可选）</span>
@@ -1174,6 +1187,7 @@
                 </div>
                 <div class="sftp-form-actions-right">
                   <button id="btn-sftp-connect-cancel" class="tool-btn" type="button">取消</button>
+                  <button id="btn-sftp-connect-ssh" class="tool-btn" type="button">连接 SSH 终端</button>
                   <button id="btn-sftp-connect-go" class="tool-btn primary" type="button">立即连接</button>
                 </div>
               </div>
