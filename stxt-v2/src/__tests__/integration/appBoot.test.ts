@@ -90,6 +90,47 @@ function fakeInvoke(cmd: string, args: Record<string, unknown> = {}): Promise<un
         size_bytes: new TextEncoder().encode(f.content).length,
       });
     }
+    case "search_in_folder": {
+      const req = args.request as { query: string; root: string };
+      const files = [...fakeFs.entries()]
+        .filter(([path, f]) => path.startsWith(req.root) && f.content.includes(req.query))
+        .map(([path, f]) => {
+          const lines = f.content.split("\n");
+          const matches = lines.flatMap((line, i) => {
+            const idx = line.indexOf(req.query);
+            return idx < 0
+              ? []
+              : [
+                  {
+                    line: i + 1,
+                    column: idx + 1,
+                    end_column: idx + req.query.length + 1,
+                    preview: line,
+                    preview_match_start: idx,
+                    preview_match_end: idx + req.query.length,
+                  },
+                ];
+          });
+          return {
+            path,
+            relative_path: path.slice(req.root.length + 1),
+            matches,
+          };
+        })
+        .filter((f) => f.matches.length > 0);
+      return Promise.resolve({
+        files,
+        total_matches: files.reduce((n, f) => n + f.matches.length, 0),
+        total_files: files.length,
+        scanned_files: fakeFs.size,
+        skipped_files: 0,
+        truncated: false,
+        cancelled: false,
+        elapsed_ms: 1,
+      });
+    }
+    case "cancel_search":
+      return Promise.resolve(undefined);
     default:
       return Promise.reject({ code: "internal", message: `未 mock 的命令: ${cmd}` });
   }
@@ -153,6 +194,12 @@ beforeAll(async () => {
   // >2MB 触发大文件模式（行数少、体积大）
   fakeFs.set("C:\\notes\\big.log", {
     content: "x".repeat(2 * 1024 * 1024 + 1024),
+    encoding: "UTF-8",
+    eol: "LF",
+    mtime_ms: 1000,
+  });
+  fakeFs.set("C:\\notes\\other.md", {
+    content: "第一行\n这里有 needle 关键词\n第三行\n",
     encoding: "UTF-8",
     eol: "LF",
     mtime_ms: 1000,
@@ -269,5 +316,93 @@ describe("app boot integration (mock IPC)", () => {
     expect(rows.length).toBeGreaterThan(0);
     expect(rows.length).toBeLessThan(200);
     expect(document.getElementById("sftp-local-foot")?.textContent ?? "").toContain("10000");
+  });
+
+  it("Ctrl+Shift+P 打开命令面板，过滤后 Enter 执行命令，Esc 关闭", async () => {
+    window.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "P", ctrlKey: true, shiftKey: true, bubbles: true })
+    );
+    await waitFor(() => document.querySelector(".palette-backdrop:not(.hidden)") !== null);
+    const input = document.querySelector<HTMLInputElement>(".palette-input")!;
+    expect(document.activeElement).toBe(input);
+    // 输入过滤：只剩设置相关命令
+    input.value = "设置与更新";
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    await flush();
+    const rows = document.querySelectorAll(".palette-row");
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows[0].textContent).toContain("设置与更新");
+    expect(input.getAttribute("aria-activedescendant")).toBe("palette-row-0");
+    // Enter 执行：打开设置弹窗，面板关闭
+    input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await waitFor(() => !document.getElementById("settings-modal")!.classList.contains("hidden"));
+    expect(document.querySelector(".palette-backdrop:not(.hidden)")).toBeNull();
+    click("btn-settings-close");
+    await flush();
+
+    // Esc 关闭并恢复焦点
+    const focusTarget = document.getElementById("btn-toolbar-open")!;
+    focusTarget.focus();
+    window.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "P", ctrlKey: true, shiftKey: true, bubbles: true })
+    );
+    await waitFor(() => document.querySelector(".palette-backdrop:not(.hidden)") !== null);
+    const input2 = document.querySelector<HTMLInputElement>(".palette-input")!;
+    input2.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await flush();
+    expect(document.querySelector(".palette-backdrop:not(.hidden)")).toBeNull();
+    expect(document.activeElement).toBe(focusTarget);
+  });
+
+  it("Ctrl+P 快速打开列出已打开标签，Enter 切换标签", async () => {
+    window.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "p", ctrlKey: true, bubbles: true })
+    );
+    await waitFor(() => document.querySelector(".palette-backdrop:not(.hidden)") !== null);
+    const input = document.querySelector<HTMLInputElement>(".palette-input")!;
+    input.value = "hello";
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    await flush();
+    const rows = document.querySelectorAll(".palette-row");
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows[0].textContent).toContain("hello.md");
+    input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await flush();
+    expect(document.querySelector(".palette-backdrop:not(.hidden)")).toBeNull();
+    // 切回 hello.md 标签：编辑器内容可见
+    await waitFor(() =>
+      (document.querySelector(".cm-content")?.textContent ?? "").includes("你好 Stxt")
+    );
+  });
+
+  it("Ctrl+Shift+F 全局搜索渲染分组结果，点击定位打开文件", async () => {
+    window.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "F", ctrlKey: true, shiftKey: true, bubbles: true })
+    );
+    await waitFor(() => document.querySelector(".gsearch-backdrop:not(.hidden)") !== null);
+    const input = document.querySelector<HTMLInputElement>(".gsearch-query")!;
+    expect(document.activeElement).toBe(input);
+    // 范围默认为当前文件目录
+    expect(document.querySelector(".gsearch-root")?.textContent).toContain("C:\\notes");
+    input.value = "needle";
+    input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await waitFor(() => document.querySelectorAll(".gsearch-row").length > 0);
+    expect(document.querySelector(".gsearch-file-name")?.textContent).toContain("other.md");
+    expect(document.querySelector(".gsearch-row mark")?.textContent).toBe("needle");
+    expect(document.querySelector(".gsearch-status")?.textContent).toContain("1 处匹配");
+    const searchCall = invokeCalls.find((c) => c.cmd === "search_in_folder");
+    expect(searchCall).toBeDefined();
+    expect((searchCall!.args.request as { query: string }).query).toBe("needle");
+    // 点击结果：面板关闭、打开 other.md 并定位
+    document
+      .querySelector<HTMLElement>(".gsearch-row")!
+      .dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true }));
+    await waitFor(() =>
+      (document.querySelector("#tabs-container")?.textContent ?? "").includes("other.md")
+    );
+    expect(document.querySelector(".gsearch-backdrop:not(.hidden)")).toBeNull();
+    await waitFor(() =>
+      (document.querySelector(".cm-content")?.textContent ?? "").includes("needle")
+    );
   });
 });
