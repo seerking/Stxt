@@ -12,7 +12,7 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import type { AppContext } from "./context";
 import type { EolMode, TabItem, ViewMode } from "./types";
 import { defaultEolForPlatform, resolveEol } from "./utils";
-import { oneDark } from "@codemirror/theme-one-dark";
+import { editorThemeExtension } from "./editorTheme";
 import { EditorView } from "@codemirror/view";
 
 export function registerTabs(ctx: AppContext): void {
@@ -127,7 +127,7 @@ export function registerTabs(ctx: AppContext): void {
     ctx.editorView.setState(target.state);
     ctx.editorView.dispatch({
       effects: [
-        ctx.themeCompartment.reconfigure(ctx.isDark ? oneDark : []),
+        ctx.themeCompartment.reconfigure(editorThemeExtension(ctx.isDark)),
         ctx.wrapCompartment.reconfigure(
           largeFilePolicy(target.largeFile?.level ?? "normal").wordWrap && ctx.wordWrapEnabled
             ? EditorView.lineWrapping

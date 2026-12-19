@@ -102,6 +102,7 @@ export type AppContext = ReturnType<typeof createState> &
   saveCurrentTab(forceSaveAs?: boolean): Promise<boolean>;
   saveAllTabs(): Promise<boolean>;
   ensureEditableModeForAction(): void;
+  syncEmptyState(): void;
   isNewTabTypeMenuOpen(): boolean;
   syncNewTabMenuHighlight(): void;
   closeNewTabTypeMenu(): void;

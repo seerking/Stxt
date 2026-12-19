@@ -7,7 +7,7 @@ import type { AppContext } from "./app/context";
 import { queryCoreDom, queryRecentDom } from "./app/dom";
 import { createState } from "./app/state";
 import { initImageControllers, registerControllers } from "./app/controllers";
-import { initEditorView, registerEditor } from "./app/editor";
+import { initEditorView, initEmptyState, registerEditor } from "./app/editor";
 import { initDropHandlers, registerFiles } from "./app/files";
 import {
   initMenuActions,
@@ -58,6 +58,7 @@ registerSession(ctx);
 // 初始化阶段：与拆分前顶层语句的执行顺序保持一致。
 initFontControls(ctx); // 字体按钮绑定 + applyFontSettings()
 initEditorView(ctx); // 创建 editorView
+initEmptyState(ctx); // 空状态引导卡片
 initImageControllers(ctx); // 创建 imageLightbox / imageViewer
 Object.assign(ctx, queryRecentDom());
 initConfirmDialogs(ctx);

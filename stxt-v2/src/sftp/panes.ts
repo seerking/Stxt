@@ -29,6 +29,26 @@ interface PaneView<E> {
   winEnd: number;
 }
 
+// 线性单色文件图标（内联 SVG，currentColor 描边；文件夹用强调色点缀）。
+// 替代彩色 emoji，与工具栏线性图标体系一致；三枚图标共约 0.6kB，gzip 增量可忽略。
+const SFTP_ICONS = {
+  dir: '<svg class="sftp-file-icon is-dir" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>',
+  image: '<svg class="sftp-file-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>',
+  file: '<svg class="sftp-file-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>',
+} as const;
+
+function sftpEntryIcon(entry: { is_dir: boolean; name: string }): string {
+  return entry.is_dir ? SFTP_ICONS.dir : isImageFile(entry.name) ? SFTP_ICONS.image : SFTP_ICONS.file;
+}
+
+function fillSftpNameCell(nameEl: HTMLElement, entry: { is_dir: boolean; name: string; is_symlink?: boolean }): void {
+  nameEl.innerHTML = sftpEntryIcon(entry);
+  const label = document.createElement("span");
+  label.className = "sftp-cell-name-text";
+  label.textContent = `${entry.name}${entry.is_symlink ? " ↪" : ""}`;
+  nameEl.appendChild(label);
+}
+
 export function createPanes(ctx: SftpContext) {
   let localView: PaneView<LocalEntry> | null = null;
   let remoteView: PaneView<RemoteEntry> | null = null;
@@ -58,8 +78,8 @@ export function createPanes(ctx: SftpContext) {
     upRow.setAttribute("aria-selected", "false");
     upRow.innerHTML =
       pane === "remote"
-        ? `<span class="sftp-cell-name">📁 ..</span><span class="sftp-cell-size"></span><span class="sftp-cell-mtime">上级目录</span><span class="sftp-cell-perm"></span>`
-        : `<span class="sftp-cell-name">📁 ..</span><span class="sftp-cell-size"></span><span class="sftp-cell-mtime">上级目录</span>`;
+        ? `<span class="sftp-cell-name">${SFTP_ICONS.dir}<span class="sftp-cell-name-text">..</span></span><span class="sftp-cell-size"></span><span class="sftp-cell-mtime">上级目录</span><span class="sftp-cell-perm"></span>`
+        : `<span class="sftp-cell-name">${SFTP_ICONS.dir}<span class="sftp-cell-name-text">..</span></span><span class="sftp-cell-size"></span><span class="sftp-cell-mtime">上级目录</span>`;
     upRow.ondblclick = () => void (pane === "local" ? navigateLocalUp() : navigateRemoteUp());
     return upRow;
   }
@@ -402,11 +422,10 @@ export function createPanes(ctx: SftpContext) {
       row.setAttribute("aria-setsize", String(visibleRows.length));
     }
 
-    const icon = entry.is_dir ? "📁" : isImageFile(entry.name) ? "🖼️" : "📄";
     const nameEl = document.createElement("span");
     nameEl.className = "sftp-cell-name";
     nameEl.title = entry.path;
-    nameEl.textContent = `${icon} ${entry.name}${entry.is_symlink ? " ↪" : ""}`;
+    fillSftpNameCell(nameEl, entry);
 
     const sizeEl = document.createElement("span");
     sizeEl.className = "sftp-cell-size";
@@ -544,11 +563,10 @@ export function createPanes(ctx: SftpContext) {
       row.setAttribute("aria-setsize", String(visibleRows.length));
     }
 
-    const icon = entry.is_dir ? "📁" : isImageFile(entry.name) ? "🖼️" : "📄";
     const nameEl = document.createElement("span");
     nameEl.className = "sftp-cell-name";
     nameEl.title = `${entry.path}${entry.owner ? ` (${entry.owner})` : ""}`;
-    nameEl.textContent = `${icon} ${entry.name}${entry.is_symlink ? " ↪" : ""}`;
+    fillSftpNameCell(nameEl, entry);
 
     const sizeEl = document.createElement("span");
     sizeEl.className = "sftp-cell-size";

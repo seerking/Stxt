@@ -11,7 +11,7 @@ import { inspectLargeFile, largeFilePolicy } from "../largeFile";
 import { formatError, showToast } from "../toast";
 import type { AppContext } from "./context";
 import { isTauriRuntime, normalizePathKey, resolveEol } from "./utils";
-import { oneDark } from "@codemirror/theme-one-dark";
+import { editorThemeExtension } from "./editorTheme";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
@@ -65,7 +65,7 @@ export function registerSession(ctx: AppContext): void {
     ctx.syncAutoSaveUI();
     ctx.syncTocVisibility();
     ctx.editorView.dispatch({
-      effects: ctx.themeCompartment.reconfigure(ctx.isDark ? oneDark : []),
+      effects: ctx.themeCompartment.reconfigure(editorThemeExtension(ctx.isDark)),
     });
   }
 

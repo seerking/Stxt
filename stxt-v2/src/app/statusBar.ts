@@ -8,6 +8,7 @@ import { formatBytes, isLargeFile, largeFileNotice } from "../largeFile";
 export function registerStatusBar(ctx: AppContext): void {
   function updateStatusBar() {
     const tab = ctx.getActiveTab();
+    ctx.syncEmptyState();
     if (!tab) return;
 
     if (tab.kind === "sftp") {
