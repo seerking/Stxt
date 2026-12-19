@@ -371,7 +371,7 @@ describe("app boot integration (mock IPC)", () => {
   });
 
   it("SFTP 面板打开后万级本地目录虚拟滚动 DOM 行数有界", async () => {
-    click("btn-sftp");
+    click("menu-tools-sftp");
     await waitFor(() =>
       (document.querySelector("#tabs-container")?.textContent ?? "").includes("SFTP")
     );

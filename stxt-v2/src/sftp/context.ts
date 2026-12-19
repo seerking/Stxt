@@ -168,10 +168,6 @@ export interface SftpContext {
   inUser: HTMLInputElement;
   inPass: HTMLInputElement;
   inPassLabel: HTMLElement;
-  inKey: HTMLTextAreaElement;
-  inKeyLabel: HTMLElement;
-  inPassphrase: HTMLInputElement;
-  inPassphraseLabel: HTMLElement;
   inLocalDir: HTMLInputElement;
   inRemoteDir: HTMLInputElement;
   connectErrorEl: HTMLElement;
@@ -281,10 +277,6 @@ export function createSftpContext(cb: SftpPanelCallbacks): SftpContext {
     inUser: document.getElementById("sftp-in-user") as HTMLInputElement,
     inPass: document.getElementById("sftp-in-pass") as HTMLInputElement,
     inPassLabel: document.getElementById("sftp-in-pass-label")!,
-    inKey: document.getElementById("sftp-in-key") as HTMLTextAreaElement,
-    inKeyLabel: document.getElementById("sftp-in-key-label")!,
-    inPassphrase: document.getElementById("sftp-in-passphrase") as HTMLInputElement,
-    inPassphraseLabel: document.getElementById("sftp-in-passphrase-label")!,
     inLocalDir: document.getElementById("sftp-in-local-dir") as HTMLInputElement,
     inRemoteDir: document.getElementById("sftp-in-remote-dir") as HTMLInputElement,
     connectErrorEl: document.getElementById("sftp-connect-error")!,

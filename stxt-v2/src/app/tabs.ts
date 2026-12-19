@@ -613,50 +613,43 @@ export function registerTabs(ctx: AppContext): void {
   ctx.closeTabContextMenu = closeTabContextMenu;
 
   let sshWsController: import("../sshWorkspace").SshWorkspaceController | null = null;
-  const btnSshToolbar = document.getElementById("btn-ssh-terminal");
-  if (btnSshToolbar) {
-    btnSshToolbar.onclick = () => {
-      const existing = ctx.tabs.find((t) => t.kind === "ssh");
-      if (existing) {
-        ctx.switchTab(existing.id);
-        void sshWsController?.refreshSites();
-        return;
-      }
-      const id = ctx.nextTabId++;
-      const tab: TabItem = {
-        id,
-        draftId: `ssh_${id}`,
-        kind: "ssh",
-        title: "SSH 终端",
-        path: null,
-        encoding: "UTF-8",
-        eol: "LF",
-        fileType: "txt",
-        dirty: false,
-        viewMode: "edit",
-        state: ctx.createEditorState("", null, "txt"),
-        diskMtimeMs: null,
-        diskSizeBytes: null,
-        externalAlertedMtimeMs: null,
-      };
-      ctx.tabs.push(tab);
-      ctx.switchTab(id);
-      if (!sshWsController) {
-        void import("../sshWorkspace").then(({ initSshWorkspace }) => {
-          sshWsController = initSshWorkspace(ctx.sshPane, {
-            onOpenSiteManager: () => {
-              void ctx.ensureSftpController().then((ctrl) => ctrl.openConnectModal());
-            },
-          });
-        });
-      } else {
-        void sshWsController.refreshSites();
-      }
+  const openSshWorkspaceTab = () => {
+    const existing = ctx.tabs.find((t) => t.kind === "ssh");
+    if (existing) {
+      ctx.switchTab(existing.id);
+      void sshWsController?.refreshHosts();
+      return;
+    }
+    const id = ctx.nextTabId++;
+    const tab: TabItem = {
+      id,
+      draftId: `ssh_${id}`,
+      kind: "ssh",
+      title: "SSH 终端",
+      path: null,
+      encoding: "UTF-8",
+      eol: "LF",
+      fileType: "txt",
+      dirty: false,
+      viewMode: "edit",
+      state: ctx.createEditorState("", null, "txt"),
+      diskMtimeMs: null,
+      diskSizeBytes: null,
+      externalAlertedMtimeMs: null,
     };
-  }
+    ctx.tabs.push(tab);
+    ctx.switchTab(id);
+    if (!sshWsController) {
+      void import("../sshWorkspace").then(({ initSshWorkspace }) => {
+        sshWsController = initSshWorkspace(ctx.sshPane);
+      });
+    } else {
+      void sshWsController.refreshHosts();
+    }
+  };
   const menuToolsSsh = document.getElementById("menu-tools-ssh");
-  if (menuToolsSsh && btnSshToolbar) {
-    menuToolsSsh.onclick = () => btnSshToolbar.click();
+  if (menuToolsSsh) {
+    menuToolsSsh.onclick = openSshWorkspaceTab;
   }
   const menuToolsSftp = document.getElementById("menu-tools-sftp");
   if (menuToolsSftp) {

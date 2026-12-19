@@ -198,56 +198,6 @@ export function createEvents(ctx: SftpContext) {
     document.getElementById("btn-sftp-save-site")!.onclick = () => void ctx.actions.handleSaveSite();
     ctx.btnDeleteSite.onclick = () => void ctx.actions.handleDeleteSite();
     ctx.btnConnectGo.onclick = () => void ctx.actions.handleConnectFromModal();
-    const btnMainSsh = document.getElementById("btn-ssh-terminal");
-    if (btnMainSsh) {
-      btnMainSsh.onclick = () => void ctx.actions.openConnectModal();
-    }
-    const btnTopbarSsh = document.getElementById("btn-sftp-open-ssh");
-    if (btnTopbarSsh) {
-      btnTopbarSsh.onclick = () => void ctx.actions.openConnectModal();
-    }
-    const btnConnectSsh = document.getElementById("btn-sftp-connect-ssh");
-    if (btnConnectSsh) {
-      btnConnectSsh.onclick = async () => {
-        const host = ctx.inHost.value.trim();
-        const username = ctx.inUser.value.trim();
-        const port = Number(ctx.inPort.value) || 22;
-        if (!ctx.editingSiteId && (!host || !username)) {
-          ctx.actions.showConnectError("请先填写主机地址和用户名");
-          return;
-        }
-        ctx.connectModal.classList.add("hidden");
-        const { mountSshTerminal } = await import("../sshTerminal");
-        const overlay = document.createElement("div");
-        overlay.className = "modal-backdrop";
-        overlay.style.zIndex = "9999";
-        overlay.innerHTML = `
-          <div class="modal" style="width:86vw;max-width:1100px;height:78vh;display:flex;flex-direction:column;padding:0;overflow:hidden;">
-            <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;border-bottom:1px solid var(--border-color,#2a2f3a);">
-              <span id="ssh-term-title" style="font-size:13px;font-weight:600;">SSH 终端: ${username || ""}@${host || ""}</span>
-              <button id="ssh-term-close" class="tool-btn" type="button">关闭终端</button>
-            </div>
-            <div id="ssh-term-body" style="flex:1;min-height:0;background:#111318;padding:6px;"></div>
-          </div>
-        `;
-        document.body.appendChild(overlay);
-        const bodyEl = overlay.querySelector("#ssh-term-body") as HTMLElement;
-        const closeBtn = overlay.querySelector("#ssh-term-close") as HTMLButtonElement;
-        const instance = await mountSshTerminal(bodyEl, {
-          site_id: ctx.editingSiteId,
-          host: host || undefined,
-          port,
-          username: username || undefined,
-          password: ctx.inPass.value || undefined,
-          private_key: ctx.inKey.value.trim() || undefined,
-          passphrase: ctx.inPassphrase.value || undefined,
-        });
-        closeBtn.onclick = () => {
-          instance.dispose();
-          overlay.remove();
-        };
-      };
-    }
     ctx.inPass.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         e.preventDefault();

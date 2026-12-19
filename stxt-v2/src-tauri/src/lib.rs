@@ -7,6 +7,7 @@ pub mod local_media;
 pub mod search;
 pub mod sftp;
 pub mod ssh;
+pub mod ssh_vault;
 pub mod storage;
 pub mod updater;
 pub mod win_integration;
@@ -96,6 +97,13 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             get_app_version,
             get_cli_files,
             export_diagnostics,
+            ssh::ssh_vault_status,
+            ssh::ssh_vault_init,
+            ssh::ssh_vault_unlock,
+            ssh::ssh_vault_lock,
+            ssh::ssh_list_hosts,
+            ssh::ssh_save_host,
+            ssh::ssh_delete_host,
             ssh::ssh_open,
             ssh::ssh_write,
             ssh::ssh_resize,

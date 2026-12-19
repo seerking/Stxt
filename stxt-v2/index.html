@@ -168,22 +168,6 @@
               <path d="M16 16h5v5"/>
             </svg>
           </button>
-
-          <button id="btn-sftp" class="ndd-btn" title="连接 SFTP 管理器 (Ctrl+Shift+U)">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="2" y="3" width="20" height="7" rx="2"/>
-              <rect x="2" y="14" width="20" height="7" rx="2"/>
-              <line x1="6" x2="6.01" y1="6.5" y2="6.5"/>
-              <line x1="6" x2="6.01" y1="17.5" y2="17.5"/>
-            </svg>
-          </button>
-
-          <button id="btn-ssh-terminal" class="ndd-btn" title="连接 SSH 终端">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="4 17 10 11 4 5"/>
-              <line x1="12" y1="19" x2="20" y2="19"/>
-            </svg>
-          </button>
         </div>
 
         <div class="toolbar-sep"></div>
@@ -494,7 +478,6 @@
               <span id="sftp-conn-dot" class="sftp-status-dot disconnected"></span>
               <span id="sftp-conn-label" class="sftp-conn-label">未连接服务器</span>
               <button id="btn-sftp-sites" class="tool-btn primary" type="button">站点 / 连接...</button>
-              <button id="btn-sftp-open-ssh" class="tool-btn" type="button">连接 SSH 终端</button>
               <button id="btn-sftp-reconnect" class="tool-btn ghost hidden" type="button">重新连接</button>
               <button id="btn-sftp-disconnect" class="tool-btn ghost hidden" type="button">断开</button>
             </div>
@@ -1182,14 +1165,6 @@
                   <span id="sftp-in-pass-label">密码</span>
                   <input id="sftp-in-pass" type="password" placeholder="输入登录密码" />
                 </label>
-                <label class="sftp-field sftp-field-full">
-                  <span id="sftp-in-key-label">SSH 私钥（可选，PEM / OpenSSH）</span>
-                  <textarea id="sftp-in-key" rows="3" placeholder="粘贴私钥内容（-----BEGIN OPENSSH PRIVATE KEY-----）" style="font-family: monospace; font-size: 12px; resize: vertical;"></textarea>
-                </label>
-                <label class="sftp-field sftp-field-full">
-                  <span id="sftp-in-passphrase-label">私钥口令（Passphrase，可选）</span>
-                  <input id="sftp-in-passphrase" type="password" placeholder="若私钥已加密则填写口令" />
-                </label>
                 <label class="sftp-field">
                   <span>默认本地目录（可选）</span>
                   <input id="sftp-in-local-dir" type="text" placeholder="留空使用当前本地目录" />
@@ -1207,7 +1182,6 @@
                 </div>
                 <div class="sftp-form-actions-right">
                   <button id="btn-sftp-connect-cancel" class="tool-btn" type="button">取消</button>
-                  <button id="btn-sftp-connect-ssh" class="tool-btn" type="button">连接 SSH 终端</button>
                   <button id="btn-sftp-connect-go" class="tool-btn primary" type="button">立即连接</button>
                 </div>
               </div>

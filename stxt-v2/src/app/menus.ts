@@ -197,7 +197,6 @@ export function initNewTabMenuAndToolbar(ctx: AppContext): void {
     ctx.openNewTabTypeMenu(ctx.btnToolbarNew, true);
   };
   document.getElementById("btn-toolbar-open")!.onclick = () => ctx.openFileDialog();
-  document.getElementById("btn-sftp")!.onclick = () => ctx.openSftpTab(true);
   document.getElementById("btn-save")!.onclick = () => ctx.saveCurrentTab(false);
   document.getElementById("btn-undo")!.onclick = () => {
     ctx.ensureEditableModeForAction();

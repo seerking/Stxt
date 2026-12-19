@@ -200,14 +200,6 @@ export function createSites(ctx: SftpContext) {
     ctx.inPass.value = "";
     ctx.inPass.placeholder = site.has_password ? "已加密保存（留空沿用原密码）" : "未保存密码，连接时输入";
     ctx.inPassLabel.textContent = site.has_password ? "密码（已加密保存）" : "密码";
-    ctx.inKey.value = "";
-    ctx.inKey.placeholder = site.has_private_key
-      ? "已加密保存私钥（留空沿用原私钥）"
-      : "粘贴私钥内容（-----BEGIN OPENSSH PRIVATE KEY-----）";
-    ctx.inKeyLabel.textContent = site.has_private_key ? "SSH 私钥（已加密保存）" : "SSH 私钥（可选，PEM / OpenSSH）";
-    ctx.inPassphrase.value = "";
-    ctx.inPassphrase.placeholder = site.has_passphrase ? "已加密保存（留空沿用原口令）" : "若私钥已加密则填写口令";
-    ctx.inPassphraseLabel.textContent = site.has_passphrase ? "私钥口令（已加密保存）" : "私钥口令（Passphrase，可选）";
     ctx.inLocalDir.value = site.default_local_dir;
     ctx.inRemoteDir.value = site.default_remote_dir;
     ctx.btnDeleteSite.classList.remove("hidden");
@@ -226,12 +218,6 @@ export function createSites(ctx: SftpContext) {
     ctx.inPass.value = "";
     ctx.inPass.placeholder = "输入登录密码";
     ctx.inPassLabel.textContent = "密码";
-    ctx.inKey.value = "";
-    ctx.inKey.placeholder = "粘贴私钥内容（-----BEGIN OPENSSH PRIVATE KEY-----）";
-    ctx.inKeyLabel.textContent = "SSH 私钥（可选，PEM / OpenSSH）";
-    ctx.inPassphrase.value = "";
-    ctx.inPassphrase.placeholder = "若私钥已加密则填写口令";
-    ctx.inPassphraseLabel.textContent = "私钥口令（Passphrase，可选）";
     ctx.inLocalDir.value = "";
     ctx.inRemoteDir.value = "";
     ctx.btnDeleteSite.classList.add("hidden");
@@ -268,14 +254,6 @@ export function createSites(ctx: SftpContext) {
     const passwordPayload = ctx.editingSiteId
       ? rawPass.length > 0 ? rawPass : null
       : rawPass;
-    const rawKey = ctx.inKey.value.trim();
-    const keyPayload = ctx.editingSiteId
-      ? rawKey.length > 0 ? rawKey : null
-      : rawKey;
-    const rawPassphrase = ctx.inPassphrase.value;
-    const passphrasePayload = ctx.editingSiteId
-      ? rawPassphrase.length > 0 ? rawPassphrase : null
-      : rawPassphrase;
 
     try {
       const saved = await sftpApi.saveSite({
@@ -286,8 +264,6 @@ export function createSites(ctx: SftpContext) {
         port,
         username,
         password: passwordPayload,
-        private_key: keyPayload,
-        passphrase: passphrasePayload,
         default_local_dir: ctx.inLocalDir.value.trim(),
         default_remote_dir: ctx.inRemoteDir.value.trim(),
       });

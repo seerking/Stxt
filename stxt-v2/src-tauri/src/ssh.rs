@@ -1,10 +1,11 @@
 use crate::error::AppError;
-use crate::sftp::SftpState;
+use crate::ssh_vault::{SshHostSaveInput, SshHostSummary, SshVaultStatus, SshVaultStore};
+use crate::storage::resolve_data_dir;
 use russh::client::{self, Handle};
 use russh::{ChannelMsg, Disconnect};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::{mpsc, Mutex};
 
@@ -15,12 +16,14 @@ enum SshControlMsg {
 }
 
 pub struct SshState {
+    pub vault: StdMutex<SshVaultStore>,
     sessions: Mutex<HashMap<String, mpsc::UnboundedSender<SshControlMsg>>>,
 }
 
 impl Default for SshState {
     fn default() -> Self {
         Self {
+            vault: StdMutex::new(SshVaultStore::default()),
             sessions: Mutex::new(HashMap::new()),
         }
     }
@@ -65,20 +68,111 @@ impl client::Handler for SshClientHandler {
     }
 }
 
+// ---------- 独立 SSH 主机加密库命令 ----------
+
+#[tauri::command]
+pub async fn ssh_vault_status(
+    app: AppHandle,
+    state: State<'_, SshState>,
+) -> Result<SshVaultStatus, AppError> {
+    let (dir, _) = resolve_data_dir(&app)?;
+    let guard = state
+        .vault
+        .lock()
+        .map_err(|_| AppError::from("SSH 主机库锁异常".to_string()))?;
+    Ok(guard.status(&dir))
+}
+
+#[tauri::command]
+pub async fn ssh_vault_init(
+    app: AppHandle,
+    state: State<'_, SshState>,
+    master_password: String,
+) -> Result<SshVaultStatus, AppError> {
+    let (dir, _) = resolve_data_dir(&app)?;
+    let mut guard = state
+        .vault
+        .lock()
+        .map_err(|_| AppError::from("SSH 主机库锁异常".to_string()))?;
+    guard.init(&dir, &master_password)
+}
+
+#[tauri::command]
+pub async fn ssh_vault_unlock(
+    app: AppHandle,
+    state: State<'_, SshState>,
+    master_password: String,
+) -> Result<Vec<SshHostSummary>, AppError> {
+    let (dir, _) = resolve_data_dir(&app)?;
+    let mut guard = state
+        .vault
+        .lock()
+        .map_err(|_| AppError::from("SSH 主机库锁异常".to_string()))?;
+    guard.unlock(&dir, &master_password)
+}
+
+#[tauri::command]
+pub async fn ssh_vault_lock(state: State<'_, SshState>) -> Result<(), AppError> {
+    let mut guard = state
+        .vault
+        .lock()
+        .map_err(|_| AppError::from("SSH 主机库锁异常".to_string()))?;
+    guard.lock();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn ssh_list_hosts(state: State<'_, SshState>) -> Result<Vec<SshHostSummary>, AppError> {
+    let guard = state
+        .vault
+        .lock()
+        .map_err(|_| AppError::from("SSH 主机库锁异常".to_string()))?;
+    guard.list_hosts()
+}
+
+#[tauri::command]
+pub async fn ssh_save_host(
+    app: AppHandle,
+    state: State<'_, SshState>,
+    host: SshHostSaveInput,
+) -> Result<SshHostSummary, AppError> {
+    let (dir, _) = resolve_data_dir(&app)?;
+    let mut guard = state
+        .vault
+        .lock()
+        .map_err(|_| AppError::from("SSH 主机库锁异常".to_string()))?;
+    guard.save_host(&dir, host)
+}
+
+#[tauri::command]
+pub async fn ssh_delete_host(
+    app: AppHandle,
+    state: State<'_, SshState>,
+    id: String,
+) -> Result<(), AppError> {
+    let (dir, _) = resolve_data_dir(&app)?;
+    let mut guard = state
+        .vault
+        .lock()
+        .map_err(|_| AppError::from("SSH 主机库锁异常".to_string()))?;
+    guard.delete_host(&dir, &id)
+}
+
+// ---------- SSH PTY 会话命令 ----------
+
 #[tauri::command]
 pub async fn ssh_open(
     app: AppHandle,
-    sftp_state: State<'_, SftpState>,
     ssh_state: State<'_, SshState>,
     params: SshOpenParams,
 ) -> Result<String, AppError> {
     let (host, port, username, password, private_key, passphrase) =
-        if let Some(ref site_id) = params.site_id {
-            let vault = sftp_state
+        if let Some(ref host_id) = params.site_id {
+            let vault = ssh_state
                 .vault
                 .lock()
-                .map_err(|_| AppError::from("站点库锁定失败".to_string()))?;
-            let profile = vault.get_site_full(site_id)?;
+                .map_err(|_| AppError::from("SSH 主机库锁定失败".to_string()))?;
+            let profile = vault.get_host_full(host_id)?;
             (
                 profile.host,
                 profile.port,
@@ -129,7 +223,10 @@ pub async fn ssh_open(
         let key_pair = russh::keys::decode_secret_key(&private_key, pp)
             .map_err(|e| AppError::from(format!("私钥解析失败: {e}")))?;
         handle
-            .authenticate_publickey(&username, russh::keys::PrivateKeyWithHashAlg::new(Arc::new(key_pair), None))
+            .authenticate_publickey(
+                &username,
+                russh::keys::PrivateKeyWithHashAlg::new(Arc::new(key_pair), None),
+            )
             .await
             .map_err(|e| AppError::from(format!("SSH 公钥认证失败: {e}")))?
     } else {
