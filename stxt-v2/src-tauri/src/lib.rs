@@ -1,5 +1,6 @@
 pub mod error;
 pub mod fs_ops;
+pub mod github_sync;
 #[cfg(test)]
 mod integration_tests;
 pub mod logging;
@@ -103,6 +104,9 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             ssh::ssh_vault_lock,
             ssh::ssh_vault_export_raw,
             ssh::ssh_vault_import_raw,
+            github_sync::github_fetch_user,
+            github_sync::github_gist_backup,
+            github_sync::github_gist_restore,
             ssh::ssh_list_hosts,
             ssh::ssh_save_host,
             ssh::ssh_delete_host,
