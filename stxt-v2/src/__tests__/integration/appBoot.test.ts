@@ -90,6 +90,47 @@ function fakeInvoke(cmd: string, args: Record<string, unknown> = {}): Promise<un
         size_bytes: new TextEncoder().encode(f.content).length,
       });
     }
+    case "search_in_folder": {
+      const req = args.request as { query: string; root: string };
+      const files = [...fakeFs.entries()]
+        .filter(([path, f]) => path.startsWith(req.root) && f.content.includes(req.query))
+        .map(([path, f]) => {
+          const lines = f.content.split("\n");
+          const matches = lines.flatMap((line, i) => {
+            const idx = line.indexOf(req.query);
+            return idx < 0
+              ? []
+              : [
+                  {
+                    line: i + 1,
+                    column: idx + 1,
+                    end_column: idx + req.query.length + 1,
+                    preview: line,
+                    preview_match_start: idx,
+                    preview_match_end: idx + req.query.length,
+                  },
+                ];
+          });
+          return {
+            path,
+            relative_path: path.slice(req.root.length + 1),
+            matches,
+          };
+        })
+        .filter((f) => f.matches.length > 0);
+      return Promise.resolve({
+        files,
+        total_matches: files.reduce((n, f) => n + f.matches.length, 0),
+        total_files: files.length,
+        scanned_files: fakeFs.size,
+        skipped_files: 0,
+        truncated: false,
+        cancelled: false,
+        elapsed_ms: 1,
+      });
+    }
+    case "cancel_search":
+      return Promise.resolve(undefined);
     default:
       return Promise.reject({ code: "internal", message: `未 mock 的命令: ${cmd}` });
   }
@@ -153,6 +194,12 @@ beforeAll(async () => {
   // >2MB 触发大文件模式（行数少、体积大）
   fakeFs.set("C:\\notes\\big.log", {
     content: "x".repeat(2 * 1024 * 1024 + 1024),
+    encoding: "UTF-8",
+    eol: "LF",
+    mtime_ms: 1000,
+  });
+  fakeFs.set("C:\\notes\\other.md", {
+    content: "第一行\n这里有 needle 关键词\n第三行\n",
     encoding: "UTF-8",
     eol: "LF",
     mtime_ms: 1000,
@@ -325,6 +372,37 @@ describe("app boot integration (mock IPC)", () => {
     // 切回 hello.md 标签：编辑器内容可见
     await waitFor(() =>
       (document.querySelector(".cm-content")?.textContent ?? "").includes("你好 Stxt")
+    );
+  });
+
+  it("Ctrl+Shift+F 全局搜索渲染分组结果，点击定位打开文件", async () => {
+    window.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "F", ctrlKey: true, shiftKey: true, bubbles: true })
+    );
+    await waitFor(() => document.querySelector(".gsearch-backdrop:not(.hidden)") !== null);
+    const input = document.querySelector<HTMLInputElement>(".gsearch-query")!;
+    expect(document.activeElement).toBe(input);
+    // 范围默认为当前文件目录
+    expect(document.querySelector(".gsearch-root")?.textContent).toContain("C:\\notes");
+    input.value = "needle";
+    input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await waitFor(() => document.querySelectorAll(".gsearch-row").length > 0);
+    expect(document.querySelector(".gsearch-file-name")?.textContent).toContain("other.md");
+    expect(document.querySelector(".gsearch-row mark")?.textContent).toBe("needle");
+    expect(document.querySelector(".gsearch-status")?.textContent).toContain("1 处匹配");
+    const searchCall = invokeCalls.find((c) => c.cmd === "search_in_folder");
+    expect(searchCall).toBeDefined();
+    expect((searchCall!.args.request as { query: string }).query).toBe("needle");
+    // 点击结果：面板关闭、打开 other.md 并定位
+    document
+      .querySelector<HTMLElement>(".gsearch-row")!
+      .dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true }));
+    await waitFor(() =>
+      (document.querySelector("#tabs-container")?.textContent ?? "").includes("other.md")
+    );
+    expect(document.querySelector(".gsearch-backdrop:not(.hidden)")).toBeNull();
+    await waitFor(() =>
+      (document.querySelector(".cm-content")?.textContent ?? "").includes("needle")
     );
   });
 });

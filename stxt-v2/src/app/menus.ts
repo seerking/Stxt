@@ -412,6 +412,9 @@ export function initMenuActions(ctx: AppContext): void {
     ctx.editorView.focus();
   });
   ctx.bindMenuAction("menu-search-goto", () => ctx.openGotoModal());
+  ctx.bindMenuAction("menu-search-global", () => {
+    void import("./globalSearch").then((m) => m.openGlobalSearch(ctx));
+  });
 
   // 4) 视图(V) 菜单项
   ctx.bindMenuAction("menu-view-md-read", () => ctx.applyViewMode("md-read", false));

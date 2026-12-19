@@ -4,6 +4,7 @@ pub mod fs_ops;
 mod integration_tests;
 pub mod logging;
 pub mod local_media;
+pub mod search;
 pub mod sftp;
 pub mod storage;
 pub mod updater;
@@ -103,6 +104,9 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             fs_ops::list_custom_fonts,
             fs_ops::read_custom_font_data,
             fs_ops::delete_custom_font,
+            search::search_in_folder,
+            search::cancel_search,
+            search::replace_in_folder,
             local_media::resolve_image_media,
             local_media::resolve_custom_font_url,
             storage::get_data_dir_info,
