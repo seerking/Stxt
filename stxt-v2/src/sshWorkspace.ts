@@ -1,5 +1,6 @@
 import { sshApi, SshHostSummary, SshOpenParams, SshVaultStatus } from "./ipc/ssh";
-import type { SshTerminalInstance, SshThemeId } from "./sshTerminal";
+import { resolveSshTheme } from "./sshTerminal";
+import type { SshTerminalInstance, SshThemeId, SshThemePreference } from "./sshTerminal";
 import { formatError, showToast } from "./toast";
 
 interface SshTab {
@@ -18,24 +19,29 @@ export interface SshWorkspaceController {
 }
 
 const CLOSE_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`;
-const THEME_STORAGE_KEY = "stxt.ssh.theme";
+const THEME_STORAGE_KEY = "stxt.ssh.theme.v2";
 const FONT_SIZE_STORAGE_KEY = "stxt.ssh.fontSize";
 
-const THEME_OPTIONS: Array<{ id: SshThemeId; label: string }> = [
+const THEME_OPTIONS: Array<{ id: SshThemePreference; label: string }> = [
+  { id: "auto", label: "跟随界面" },
   { id: "tokyo-night", label: "Tokyo Night" },
   { id: "one-dark", label: "One Dark" },
   { id: "dracula", label: "Dracula" },
   { id: "solarized-light", label: "Solarized Light" },
 ];
 
-function loadThemeId(): SshThemeId {
+function loadThemePreference(): SshThemePreference {
   try {
-    const val = localStorage.getItem(THEME_STORAGE_KEY) as SshThemeId | null;
+    const val = localStorage.getItem(THEME_STORAGE_KEY) as SshThemePreference | null;
     if (val && THEME_OPTIONS.some((t) => t.id === val)) return val;
   } catch {
     // ignore
   }
-  return "tokyo-night";
+  return "auto";
+}
+
+function uiIsDark(): boolean {
+  return document.documentElement.getAttribute("data-theme") === "dark";
 }
 
 function loadFontSize(): number {
@@ -98,7 +104,8 @@ document.addEventListener("keydown", (e) => {
 });
 
 export function initSshWorkspace(rootEl: HTMLElement): SshWorkspaceController {
-  let currentTheme: SshThemeId = loadThemeId();
+  let themePreference: SshThemePreference = loadThemePreference();
+  const currentTheme = (): SshThemeId => resolveSshTheme(themePreference, uiIsDark());
   let currentFontSize: number = loadFontSize();
 
   rootEl.innerHTML = `
@@ -136,7 +143,7 @@ export function initSshWorkspace(rootEl: HTMLElement): SshWorkspaceController {
           <button id="ssh-ws-reconnect-btn" class="ssh-ws-tool-btn hidden" type="button" title="重新连接当前终端">重连</button>
           <button id="ssh-ws-find-btn" class="ssh-ws-tool-btn" type="button" title="终端内查找 (Ctrl+Shift+F)">查找</button>
           <select id="ssh-ws-theme-sel" class="ssh-ws-tool-select" title="终端配色主题">
-            ${THEME_OPTIONS.map((t) => `<option value="${t.id}"${t.id === currentTheme ? " selected" : ""}>${t.label}</option>`).join("")}
+            ${THEME_OPTIONS.map((t) => `<option value="${t.id}"${t.id === themePreference ? " selected" : ""}>${t.label}</option>`).join("")}
           </select>
           <button id="ssh-ws-font-dec" class="ssh-ws-tool-btn" type="button" title="减小字号">A-</button>
           <span id="ssh-ws-font-label" class="ssh-ws-font-label">${currentFontSize}px</span>
@@ -416,7 +423,7 @@ export function initSshWorkspace(rootEl: HTMLElement): SshWorkspaceController {
     // 懒加载 xterm.js 与插件，仅在实际发起连接时拉取终端分包
     const { mountSshTerminal } = await import("./sshTerminal");
     const instance = await mountSshTerminal(tab.container, tab.params, {
-      themeId: currentTheme,
+      themeId: currentTheme(),
       fontSize: currentFontSize,
       onStatusChange: (status) => {
         tab.status = status;
@@ -484,17 +491,26 @@ export function initSshWorkspace(rootEl: HTMLElement): SshWorkspaceController {
       closeSearchBar();
     }
   };
+  const applyThemeToTabs = () => {
+    const resolved = currentTheme();
+    for (const t of tabs) {
+      t.instance?.setTheme(resolved);
+      if (t.instance) t.container.style.background = t.instance.getBackground();
+    }
+  };
   themeSel.onchange = () => {
-    currentTheme = themeSel.value as SshThemeId;
+    themePreference = themeSel.value as SshThemePreference;
     try {
-      localStorage.setItem(THEME_STORAGE_KEY, currentTheme);
+      localStorage.setItem(THEME_STORAGE_KEY, themePreference);
     } catch {
       // ignore
     }
-    for (const t of tabs) {
-      t.instance?.setTheme(currentTheme);
-    }
+    applyThemeToTabs();
   };
+  // 主界面明暗切换时，已打开终端实时跟随（auto 偏好），不重连。
+  new MutationObserver(() => {
+    if (themePreference === "auto") applyThemeToTabs();
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   const applyFontSize = (next: number) => {
     currentFontSize = Math.min(22, Math.max(11, next));
     fontLabel.textContent = `${currentFontSize}px`;
