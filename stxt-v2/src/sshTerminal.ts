@@ -4,6 +4,7 @@ import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import { sshApi, SshOpenParams } from "./ipc/ssh";
+import { openExternalUrl } from "./ipc/system";
 import { formatError } from "./toast";
 
 export type SshThemeId = "tokyo-night" | "one-dark" | "dracula" | "solarized-light";
@@ -123,7 +124,9 @@ export async function mountSshTerminal(
   const fitAddon = new FitAddon();
   const searchAddon = new SearchAddon();
   const webLinksAddon = new WebLinksAddon((_event, uri) => {
-    window.open(uri, "_blank", "noopener,noreferrer");
+    openExternalUrl(uri).catch(() => {
+      window.open(uri, "_blank", "noopener,noreferrer");
+    });
   });
   term.loadAddon(fitAddon);
   term.loadAddon(searchAddon);

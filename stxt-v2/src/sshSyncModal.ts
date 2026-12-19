@@ -7,6 +7,7 @@ import {
   saveGitHubToken,
 } from "./githubBackup";
 import { sshApi } from "./ipc/ssh";
+import { openExternalUrl } from "./ipc/system";
 import { formatError, showToast } from "./toast";
 
 const LAST_SYNC_KEY = "stxt.ssh.lastSyncAt";
@@ -57,7 +58,7 @@ export function openSshSyncModal(onRestored?: () => void): void {
 
         <div id="ssh-sync-login-box" style="display:flex;flex-direction:column;gap:8px;">
           <div style="font-size:12px;color:var(--muted);line-height:1.5;">
-            第 1 步：<a href="${CREATE_TOKEN_URL}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);font-weight:500;">点击打开 GitHub 获取授权令牌</a>（已自动勾选所需权限，点页面底部绿色按钮生成后复制）。
+            第 1 步：<a id="ssh-sync-token-link" href="${CREATE_TOKEN_URL}" style="color:var(--accent);font-weight:500;">点击打开 GitHub 获取授权令牌</a>（已自动勾选所需权限，点页面底部绿色按钮生成后复制）。
           </div>
           <label class="sftp-field">
             <span>第 2 步：粘贴 GitHub 授权令牌并登录</span>
@@ -109,6 +110,15 @@ export function openSshSyncModal(onRestored?: () => void): void {
     if (e.target === backdrop) closeModal();
   };
   (backdrop.querySelector("#ssh-sync-close") as HTMLButtonElement).onclick = closeModal;
+  const tokenLink = backdrop.querySelector("#ssh-sync-token-link") as HTMLAnchorElement | null;
+  if (tokenLink) {
+    tokenLink.onclick = (e) => {
+      e.preventDefault();
+      openExternalUrl(CREATE_TOKEN_URL).catch(() => {
+        window.open(CREATE_TOKEN_URL, "_blank", "noopener,noreferrer");
+      });
+    };
+  }
 
   const syncUi = () => {
     const token = getSavedGitHubToken();
