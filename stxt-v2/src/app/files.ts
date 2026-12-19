@@ -2,6 +2,7 @@
 import { buildSaveFilters, detectFileTypeFromName } from "../fileTypes";
 import { hasHighlights, migrateHighlightsPath, saveHighlightsForPath } from "../highlighter";
 import { isImageFile } from "../imageViewer";
+import { isPdfFile } from "../pdfFile";
 import { cancelDraftTimer, clearDraft, schedulePortableStoreSync } from "../persistence";
 import { sftpApi } from "../sftpClient";
 import { isRemoteVirtualPath, makeRemoteVirtualPath } from "../sftpTypes";
@@ -13,6 +14,7 @@ import {
   listSiblingImages,
   readTextFile,
   resolveImageMedia,
+  resolvePdfMedia,
   statFile,
   writeTextFile,
 } from "../ipc/files";
@@ -118,6 +120,26 @@ export function registerFiles(ctx: AppContext): void {
     } catch (e) {
       console.error("加载图片失败:", tab.path, e);
       showToast(`加载图片失败：${formatError(e)}`, "error");
+    }
+  }
+
+  async function ensurePdfTabLoaded(tab: TabItem) {
+    if (tab.kind !== "pdf" || !tab.pdfData) return;
+    try {
+      if (!tab.pdfData.url && !tab.pdfData.data && tab.path) {
+        const res = tab.remote
+          ? await sftpApi.readPdfFile(tab.remote.sessionId, tab.remote.remotePath)
+          : await resolvePdfMedia(tab.path);
+        tab.pdfData.url = res.url;
+        tab.pdfData.sizeBytes = res.size_bytes;
+      }
+      const ctrl = await ctx.ensurePdfController();
+      if (ctx.activeTabId === tab.id && ctx.tabs.includes(tab)) {
+        ctrl.bindTab(tab);
+      }
+    } catch (e) {
+      console.error("加载 PDF 失败:", tab.path, e);
+      showToast(`加载 PDF 失败：${formatError(e)}`, "error");
     }
   }
 
@@ -229,6 +251,15 @@ export function registerFiles(ctx: AppContext): void {
       return;
     }
     const name = p.split(/[\\/]/).pop() || p;
+    if (isPdfFile(p, name)) {
+      if (lazyIfImage) {
+        ctx.createPdfTab(name, p, undefined, false);
+      } else {
+        ctx.createPdfTab(name, p, undefined, true);
+        ctx.recordRecentFile(p);
+      }
+      return;
+    }
     if (isImageFile(p, name)) {
       if (lazyIfImage) {
         ctx.createImageTab(name, p, undefined, false);
@@ -274,10 +305,10 @@ export function registerFiles(ctx: AppContext): void {
         multiple: true,
         filters: [
           {
-            name: "文本 / Markdown / 图片",
+            name: "文本 / Markdown / 图片 / PDF",
             extensions: [
               "txt", "md", "markdown", "json", "js", "ts", "html", "css", "xml", "yml", "yaml", "ini", "log",
-              "png", "apng", "jpg", "jpeg", "jfif", "jpe", "gif", "webp", "bmp", "dib", "svg", "ico", "cur", "avif",
+              "png", "apng", "jpg", "jpeg", "jfif", "jpe", "gif", "webp", "bmp", "dib", "svg", "ico", "cur", "avif", "pdf",
             ],
           },
           { name: "所有文件", extensions: ["*"] },
@@ -518,6 +549,7 @@ export function registerFiles(ctx: AppContext): void {
   ctx.recordRecentFile = recordRecentFile;
   ctx.renderRecentMenu = renderRecentMenu;
   ctx.ensureImageTabLoaded = ensureImageTabLoaded;
+  ctx.ensurePdfTabLoaded = ensurePdfTabLoaded;
   ctx.navigateSiblingImage = navigateSiblingImage;
   ctx.reloadTabFromDisk = reloadTabFromDisk;
   ctx.checkExternalModification = checkExternalModification;
@@ -556,7 +588,10 @@ export function initDropHandlers(ctx: AppContext): void {
       if (!files || files.length === 0) return;
       e.preventDefault();
       for (const file of Array.from(files)) {
-        if (isImageFile(file.name) || file.type.startsWith("image/")) {
+        if (isPdfFile(file.name) || file.type === "application/pdf") {
+          const data = await file.arrayBuffer();
+          ctx.createPdfTab(file.name, null, { data, sizeBytes: file.size });
+        } else if (isImageFile(file.name) || file.type.startsWith("image/")) {
           const dataUrl = await new Promise<string>((resolve, reject) => {
             const reader = new FileReader();
             reader.onload = () => resolve(String(reader.result || ""));

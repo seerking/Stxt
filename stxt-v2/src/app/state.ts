@@ -9,6 +9,7 @@ import type { SftpDoubleClickAction } from "../sftpTypes";
 import type {
   CustomFontInfo,
   MarkdownPreviewController,
+  PdfViewerController,
   PendingConfirmAction,
   SftpWorkspaceController,
   TabItem,
@@ -63,6 +64,8 @@ export function createState(initialSettings: AppSettings) {
     markdownPreviewPromise: null as Promise<MarkdownPreviewController> | null,
     sftpController: null as SftpWorkspaceController | null,
     sftpControllerPromise: null as Promise<SftpWorkspaceController> | null,
+    pdfController: null as PdfViewerController | null,
+    pdfControllerPromise: null as Promise<PdfViewerController> | null,
 
     pendingConfirmAction: null as PendingConfirmAction | null,
     allowWindowClose: false,

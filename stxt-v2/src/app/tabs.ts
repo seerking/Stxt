@@ -2,6 +2,8 @@
 import { buildUntitledTitle, cachedLangExtension, detectFileTypeFromName, replaceUntitledExtension } from "../fileTypes";
 import type { FileTypeId } from "../fileTypes";
 import { createDefaultImageData, isImageFile } from "../imageViewer";
+import { createDefaultPdfData, isPdfFile } from "../pdfFile";
+import type { PdfTabData } from "../pdfFile";
 import type { ImageTabData } from "../imageViewer";
 import { sftpApi } from "../sftpClient";
 import { createInitialSftpTabState, makeRemoteVirtualPath } from "../sftpTypes";
@@ -113,6 +115,12 @@ export function registerTabs(ctx: AppContext): void {
           })
           .catch((err) => showToast(`SFTP 面板加载失败：${formatError(err)}`, "error"));
       }
+      return;
+    }
+    if (target.kind === "pdf") {
+      ctx.renderTabs();
+      ctx.applyViewMode("edit", false);
+      void ctx.ensurePdfTabLoaded(target);
       return;
     }
     if (target.kind === "image") {
@@ -260,6 +268,54 @@ export function registerTabs(ctx: AppContext): void {
     return tab;
   }
 
+  function createPdfTab(
+    title: string,
+    path: string | null,
+    initialData?: Partial<PdfTabData>,
+    activate = true,
+    remote?: RemoteTabSource
+  ): TabItem {
+    const id = ctx.nextTabId++;
+    // 沿用上次的缩放偏好（适应宽度/百分比），无记录默认适应宽度
+    let zoomPref: Partial<PdfTabData> = {};
+    try {
+      const raw = localStorage.getItem("stxt_pdf_zoom");
+      if (raw) {
+        const parsed = JSON.parse(raw) as { fitWidth?: boolean; scale?: number };
+        if (typeof parsed.fitWidth === "boolean") zoomPref.fitWidth = parsed.fitWidth;
+        if (typeof parsed.scale === "number" && parsed.scale > 0) zoomPref.scale = parsed.scale;
+      }
+    } catch {
+      // 偏好损坏时用默认值
+    }
+    const pdfData = { ...createDefaultPdfData(), ...zoomPref, ...initialData };
+    const tab: TabItem = {
+      id,
+      draftId: `pdf_${id}`,
+      kind: "pdf",
+      title,
+      path,
+      encoding: "PDF",
+      eol: defaultEolForPlatform(),
+      fileType: "txt",
+      dirty: false,
+      viewMode: "edit",
+      state: ctx.createEditorState("", null, "txt"),
+      diskMtimeMs: null,
+      diskSizeBytes: null,
+      externalAlertedMtimeMs: null,
+      pdfData,
+      remote,
+    };
+    ctx.tabs.push(tab);
+    if (activate) {
+      ctx.switchTab(id);
+    } else {
+      ctx.renderTabs();
+    }
+    return tab;
+  }
+
   function openSftpTab(autoOpenConnect = true): TabItem {
     const id = ctx.nextTabId++;
     const sessionId = `sftp_${Date.now()}_${id}`;
@@ -311,6 +367,10 @@ export function registerTabs(ctx: AppContext): void {
     }
     const virtualPath = makeRemoteVirtualPath(siteLabel, remotePath);
     const remote: RemoteTabSource = { sessionId, siteLabel, remotePath };
+    if (isPdfFile(remotePath, name)) {
+      ctx.createPdfTab(name, virtualPath, undefined, true, remote);
+      return;
+    }
     if (isImageFile(remotePath, name)) {
       ctx.createImageTab(name, virtualPath, undefined, true, remote);
       return;
@@ -360,6 +420,7 @@ export function registerTabs(ctx: AppContext): void {
   ctx.createNewTabByType = createNewTabByType;
   ctx.setActiveTabFileType = setActiveTabFileType;
   ctx.createImageTab = createImageTab;
+  ctx.createPdfTab = createPdfTab;
   ctx.openSftpTab = openSftpTab;
   ctx.openRemoteFile = openRemoteFile;
 }

@@ -50,7 +50,7 @@ if (firstScreenGzip > FIRST_SCREEN_GZIP_BUDGET) {
   failed = true;
 }
 for (const ref of uniqueRefs) {
-  if (/markdown|sftp/i.test(ref)) {
+  if (/markdown|sftp|pdf/i.test(ref)) {
     console.error(`功能 chunk ${ref} 被首屏引用，懒加载已回退。`);
     failed = true;
   }
@@ -62,6 +62,12 @@ for (const name of readdirSync(assetsDir)) {
   const file = join(assetsDir, name);
   if (!statSync(file).isFile()) continue;
   const size = gzipSize(file);
+  // pdf.js worker 是独立同源静态资源（打开 PDF 才加载），不计单 chunk 预算；
+  // 首屏预算与「pdf chunk 不得被首屏引用」检查仍然生效。
+  if (/worker/i.test(name)) {
+    console.log(`(worker 资源 ${name}: gzip ${kb(size)}，不计单 chunk 预算)`);
+    continue;
+  }
   if (size > SINGLE_CHUNK_GZIP_BUDGET) {
     console.error(`chunk ${name} gzip ${kb(size)} 超过单 chunk 预算 ${kb(SINGLE_CHUNK_GZIP_BUDGET)}。`);
     failed = true;

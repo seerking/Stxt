@@ -53,6 +53,7 @@ export function registerViewMode(ctx: AppContext): void {
       ctx.editorPane.classList.add("hidden");
       ctx.previewPane.classList.add("hidden");
       ctx.imagePane.classList.add("hidden");
+      ctx.pdfPane.classList.add("hidden");
       ctx.tocPane.classList.add("hidden");
       ctx.sftpPane.classList.remove("hidden");
       ctx.btnPreview.classList.remove("active");
@@ -63,6 +64,19 @@ export function registerViewMode(ctx: AppContext): void {
     }
 
     ctx.sftpPane.classList.add("hidden");
+    if (tab && tab.kind === "pdf") {
+      ctx.editorPane.classList.add("hidden");
+      ctx.previewPane.classList.add("hidden");
+      ctx.imagePane.classList.add("hidden");
+      ctx.pdfPane.classList.remove("hidden");
+      ctx.tocPane.classList.add("hidden");
+      ctx.btnPreview.classList.remove("active");
+      ctx.btnToc.classList.remove("active");
+      ctx.syncViewMenuChecks(mode);
+      ctx.updateStatusBar();
+      return;
+    }
+    ctx.pdfPane.classList.add("hidden");
     if (tab && tab.kind === "image") {
       ctx.editorPane.classList.add("hidden");
       ctx.previewPane.classList.add("hidden");

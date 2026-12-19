@@ -19,7 +19,7 @@ import type {
   TransferTaskView,
   VaultStatus,
 } from "../sftpTypes";
-import type { FileMeta, FileReadResult, ImageMediaResult } from "./types";
+import type { FileMeta, FileReadResult, ImageMediaResult, PdfMediaResult } from "./types";
 
 /** 远程读取与本地读取共用 Rust FileReadResult 结构体。 */
 export type RemoteFileReadResult = FileReadResult;
@@ -100,6 +100,8 @@ export const sftpApi = {
     }),
   readImageFile: (sessionId: string, path: string) =>
     invoke<RemoteImageMediaResult>("sftp_read_image_file", { sessionId, path }),
+  readPdfFile: (sessionId: string, path: string) =>
+    invoke<PdfMediaResult>("sftp_read_pdf_file", { sessionId, path }),
   listSiblingImages: (sessionId: string, path: string) =>
     invoke<string[]>("sftp_list_sibling_images", { sessionId, path }),
 

@@ -105,7 +105,7 @@ export function buildCommands(ctx: AppContext): PaletteCommand[] {
       keywords: `new ${def.id}`,
       run: () => ctx.createNewTabByType(def.id),
     })),
-    { id: "file.open", title: "打开文件 / 图片...", category: "文件", shortcut: "Ctrl+O", keywords: "open", run: () => ctx.openFileDialog() },
+    { id: "file.open", title: "打开文件 / 图片 / PDF...", category: "文件", shortcut: "Ctrl+O", keywords: "open pdf", run: () => ctx.openFileDialog() },
     { id: "file.quickOpen", title: "快速打开文件...", category: "文件", shortcut: "Ctrl+P", keywords: "quick open", run: () => openPalette(ctx, "files") },
     { id: "file.sftp", title: "连接 SFTP 管理器...", category: "文件", shortcut: "Ctrl+Shift+U", keywords: "sftp remote", run: () => ctx.openSftpTab(true) },
     { id: "file.save", title: "保存", category: "文件", shortcut: "Ctrl+S", keywords: "save", enabled: hasTab, run: () => ctx.saveCurrentTab(false) },

@@ -4,7 +4,7 @@ use crate::fs_ops::{
     detect_image_mime_from_bytes, detect_unsupported_image_format, encode_text_lossless,
     image_mime_for_path, normalize_eol, FileMeta, FileReadResult,
 };
-use crate::local_media::{ImageMediaResult, MediaRegistry};
+use crate::local_media::{is_pdf_bytes, ImageMediaResult, MediaRegistry};
 use crate::sftp::known_hosts::{self, HostKeyCheckResult};
 use russh::client::{self, Config, Handle, Handler};
 use russh::keys::{HashAlg, PublicKeyOrCertificate};
@@ -22,6 +22,7 @@ use zeroize::Zeroizing;
 
 const MAX_REMOTE_TEXT_BYTES: u64 = 100 * 1024 * 1024;
 const MAX_REMOTE_IMAGE_BYTES: u64 = 50 * 1024 * 1024;
+const MAX_REMOTE_PDF_BYTES: u64 = 100 * 1024 * 1024;
 const CONNECT_TIMEOUT_SECS: u64 = 15;
 const KEEPALIVE_INTERVAL_SECS: u64 = 20;
 const SFTP_OP_TIMEOUT_SECS: u64 = 30;
@@ -843,6 +844,67 @@ impl SessionPool {
             url,
             size_bytes,
             mime: mime.to_string(),
+        })
+    }
+
+    pub async fn read_pdf_file(
+        &self,
+        registry: &MediaRegistry,
+        session_id: &str,
+        path: &str,
+    ) -> Result<ImageMediaResult, AppError> {
+        let norm = normalize_remote_path(path);
+        let norm_for_read = norm.clone();
+
+        let (bytes, mtime_ms) = self
+            .run_with_reconnect(session_id, move |sftp| {
+                let p = norm_for_read.clone();
+                async move {
+                    let meta = sftp.metadata(p.clone()).await?;
+                    if meta.size.unwrap_or(0) > MAX_REMOTE_PDF_BYTES {
+                        return Err(SftpError::UnexpectedBehavior(
+                            "远程 PDF 超过 100MB 限制".to_string(),
+                        ));
+                    }
+                    let data = sftp.read(p).await?;
+                    Ok((data, mtime_ms_from_attrs(&meta)))
+                }
+            })
+            .await?;
+
+        if bytes.len() as u64 > MAX_REMOTE_PDF_BYTES {
+            return Err(AppError::from("远程 PDF 超过 100MB 限制".to_string()));
+        }
+        if !is_pdf_bytes(&bytes) {
+            return Err(AppError::from(
+                "这不是有效的 PDF 文件，或文件已损坏".to_string(),
+            ));
+        }
+
+        let size_bytes = bytes.len() as u64;
+        let cache_dir = std::env::temp_dir().join("stxt-sftp-pdf-cache");
+        std::fs::create_dir_all(&cache_dir)
+            .map_err(|e| format!("创建远程 PDF 缓存目录失败: {e}"))?;
+
+        let mut hasher = Sha256::new();
+        hasher.update(session_id.as_bytes());
+        hasher.update(b":");
+        hasher.update(path.as_bytes());
+        let digest = hasher.finalize();
+        let mut hex = String::with_capacity(24);
+        for b in &digest[..12] {
+            use std::fmt::Write as _;
+            let _ = write!(&mut hex, "{b:02x}");
+        }
+        let cache_file = cache_dir.join(format!("{hex}.pdf"));
+        atomic_write_bytes(&cache_file, &bytes)?;
+
+        let id = registry.register("sftp_pdf", cache_file, "application/pdf", MAX_REMOTE_PDF_BYTES);
+        let url = registry.build_url(&id, mtime_ms / 1000);
+        Ok(ImageMediaResult {
+            url,
+            size_bytes,
+            mime: "application/pdf".to_string(),
         })
     }
 

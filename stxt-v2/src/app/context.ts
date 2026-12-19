@@ -5,6 +5,7 @@ import type { EditorState } from "@codemirror/state";
 import type { FileTypeId } from "../fileTypes";
 import type { HighlightColor } from "../highlighter";
 import type { ImageTabData } from "../imageViewer";
+import type { PdfTabData } from "../pdfFile";
 import type { DraftEntry } from "../persistence";
 import type { RemoteTabSource } from "../sftpTypes";
 import type {
@@ -29,6 +30,7 @@ import type { createState } from "./state";
 import type {
   EolMode,
   MarkdownPreviewController,
+  PdfViewerController,
   PendingConfirmAction,
   SftpWorkspaceController,
   TabItem,
@@ -66,6 +68,7 @@ export type AppContext = ReturnType<typeof createState> &
   renderTabs(): void;
   ensureMarkdownPreview(): Promise<MarkdownPreviewController>;
   ensureSftpController(): Promise<SftpWorkspaceController>;
+  ensurePdfController(): Promise<PdfViewerController>;
   ensureLangForTab(tab: TabItem): void;
   getRecentFiles(): string[];
   recordRecentFile(filePath: string): void;
@@ -77,6 +80,7 @@ export type AppContext = ReturnType<typeof createState> &
   toggleSplitView(): void;
   ensureImageTabLoaded(tab: TabItem): Promise<void>;
   navigateSiblingImage(direction: -1 | 1): Promise<void>;
+  ensurePdfTabLoaded(tab: TabItem): Promise<void>;
   reloadTabFromDisk(tabId: number, silent?: boolean): Promise<void>;
   checkExternalModification(tab: TabItem | undefined): Promise<void>;
   switchTab(id: number): void;
@@ -84,6 +88,7 @@ export type AppContext = ReturnType<typeof createState> &
   createNewTabByType(typeId: FileTypeId): void;
   setActiveTabFileType(typeId: FileTypeId): void;
   createImageTab(title: string, path: string | null, initialData?: Partial<ImageTabData>, activate?: boolean, remote?: RemoteTabSource): TabItem;
+  createPdfTab(title: string, path: string | null, initialData?: Partial<PdfTabData>, activate?: boolean, remote?: RemoteTabSource): TabItem;
   openSftpTab(autoOpenConnect?: boolean): TabItem;
   openRemoteFile(sessionId: string, siteLabel: string, remotePath: string, name: string): Promise<void>;
   hasDirtyTextTabs(): boolean;

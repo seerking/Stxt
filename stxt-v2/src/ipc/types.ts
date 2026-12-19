@@ -33,7 +33,8 @@ export interface ImageReadResult {
   mime: string;
 }
 
-/** local_media::ImageMediaResult（本地与 SFTP 图片共用） */
+/** local_media::ImageMediaResult（本地与 SFTP 图片/PDF 共用） */
+export type PdfMediaResult = ImageMediaResult;
 export interface ImageMediaResult {
   url: string;
   size_bytes: number;

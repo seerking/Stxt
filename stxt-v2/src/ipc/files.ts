@@ -8,6 +8,7 @@ import type {
   FileReadResult,
   ImageMediaResult,
   ImageReadResult,
+  PdfMediaResult,
   ReplaceRequest,
   ReplaceResult,
   SearchRequest,
@@ -50,6 +51,10 @@ export function listSiblingImages(path: string): Promise<string[]> {
 
 export function resolveImageMedia(path: string): Promise<ImageMediaResult> {
   return invoke<ImageMediaResult>("resolve_image_media", { path });
+}
+
+export function resolvePdfMedia(path: string): Promise<PdfMediaResult> {
+  return invoke<PdfMediaResult>("resolve_pdf_media", { path });
 }
 
 export function importCustomFont(sourcePath: string): Promise<CustomFontInfo> {

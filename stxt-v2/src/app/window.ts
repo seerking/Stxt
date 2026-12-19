@@ -85,6 +85,8 @@ export function registerWindow(ctx: AppContext): void {
     const [removed] = ctx.tabs.splice(idx, 1);
     if (removed.kind === "text") {
       void clearDraft(removed.draftId);
+    } else if (removed.kind === "pdf") {
+      removed.pdfData?.dispose?.();
     } else if (removed.kind === "sftp" && removed.sftpState) {
       ctx.sftpController?.unregisterTabState(removed.sftpState.sessionId);
     }
@@ -163,6 +165,8 @@ export function registerWindow(ctx: AppContext): void {
         ctx.clearTabTimers(ctx.tabs[i].id);
         if (ctx.tabs[i].kind === "text") {
           void clearDraft(ctx.tabs[i].draftId);
+        } else if (ctx.tabs[i].kind === "pdf") {
+          ctx.tabs[i].pdfData?.dispose?.();
         } else if (ctx.tabs[i].kind === "sftp" && ctx.tabs[i].sftpState) {
           ctx.sftpController?.unregisterTabState(ctx.tabs[i].sftpState!.sessionId);
         }

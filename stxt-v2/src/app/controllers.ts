@@ -3,7 +3,7 @@
 import { cachedLangExtension, loadLangExtension } from "../fileTypes";
 import { ImageLightbox, ImageViewerController } from "../imageViewer";
 import type { AppContext } from "./context";
-import type { MarkdownPreviewController, SftpWorkspaceController, TabItem } from "./types";
+import type { MarkdownPreviewController, PdfViewerController, SftpWorkspaceController, TabItem } from "./types";
 import { isTauriRuntime } from "./utils";
 import { largeFilePolicy } from "../largeFile";
 
@@ -101,6 +101,25 @@ export function registerControllers(ctx: AppContext): void {
     void loadLangExtension(typeId).then(apply).catch(() => {});
   }
 
+  function ensurePdfController(): Promise<PdfViewerController> {
+    if (ctx.pdfController) return Promise.resolve(ctx.pdfController);
+    if (!ctx.pdfControllerPromise) {
+      ctx.pdfControllerPromise = import("../pdfViewer")
+        .then(({ PdfViewerController }) => {
+          ctx.pdfController = new PdfViewerController({
+            onStatusChange: () => ctx.updateStatusBar(),
+          });
+          return ctx.pdfController;
+        })
+        .catch((err) => {
+          ctx.pdfControllerPromise = null;
+          throw err;
+        });
+    }
+    return ctx.pdfControllerPromise;
+  }
+
+  ctx.ensurePdfController = ensurePdfController;
   ctx.ensureMarkdownPreview = ensureMarkdownPreview;
   ctx.ensureSftpController = ensureSftpController;
   ctx.ensureLangForTab = ensureLangForTab;
