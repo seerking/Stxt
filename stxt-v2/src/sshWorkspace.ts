@@ -113,7 +113,6 @@ export function initSshWorkspace(rootEl: HTMLElement): SshWorkspaceController {
           <div style="display:flex;gap:4px;">
             <button id="ssh-ws-new-btn" class="tool-btn primary" type="button" style="padding:3px 9px;font-size:12px;">+ 新建</button>
             <button id="ssh-ws-manage-btn" class="tool-btn" type="button" style="padding:3px 8px;font-size:12px;">管理</button>
-            <button id="ssh-ws-sync-btn" class="tool-btn" type="button" style="padding:3px 8px;font-size:12px;" title="GitHub 加密云同步">同步</button>
           </div>
         </div>
         <div class="ssh-ws-search-wrap">
@@ -122,6 +121,9 @@ export function initSshWorkspace(rootEl: HTMLElement): SshWorkspaceController {
         <div id="ssh-ws-tree" class="ssh-ws-tree"></div>
       </div>
       <div id="ssh-ws-side-snips-panel" class="ssh-ws-side-panel hidden"></div>
+      <div style="border-top:1px solid var(--border);padding:8px 10px;background:var(--surface);">
+        <button id="ssh-ws-sync-btn" type="button" style="width:100%;display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:var(--radius-sm);border:1px solid var(--border);background:var(--panel);color:var(--text);font-size:12px;cursor:pointer;text-align:left;"></button>
+      </div>
     </aside>
     <div class="ssh-ws-main">
       <div id="ssh-ws-tabbar" class="ssh-ws-tabbar">
@@ -170,6 +172,36 @@ export function initSshWorkspace(rootEl: HTMLElement): SshWorkspaceController {
   const newBtn = rootEl.querySelector("#ssh-ws-new-btn") as HTMLButtonElement;
   const manageBtn = rootEl.querySelector("#ssh-ws-manage-btn") as HTMLButtonElement;
   const syncBtn = rootEl.querySelector("#ssh-ws-sync-btn") as HTMLButtonElement;
+  const GH_ICON = `<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" style="flex-shrink:0;"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.1.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.06 11.06 0 0 1 5.79 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.14 0 1.54-.01 2.79-.01 3.17 0 .31.21.67.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>`;
+  const renderGithubFooter = () => {
+    try {
+      const token = localStorage.getItem("stxt.github.token");
+      const rawUser = localStorage.getItem("stxt.github.user");
+      const user = rawUser ? (JSON.parse(rawUser) as { login?: string; avatar_url?: string }) : null;
+      syncBtn.innerHTML = "";
+      if (token && user?.login) {
+        if (user.avatar_url) {
+          const img = document.createElement("img");
+          img.src = user.avatar_url;
+          img.alt = user.login;
+          img.style.cssText = "width:18px;height:18px;border-radius:50%;flex-shrink:0;";
+          syncBtn.appendChild(img);
+        }
+        const span = document.createElement("span");
+        span.style.cssText = "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;";
+        span.textContent = `@${user.login} · 云同步`;
+        syncBtn.appendChild(span);
+      } else if (token) {
+        syncBtn.innerHTML = `${GH_ICON}<span style="flex:1;">GitHub 已登录 · 云同步</span>`;
+      } else {
+        syncBtn.innerHTML = `${GH_ICON}<span style="flex:1;">登录 GitHub 账号（云同步）</span>`;
+      }
+    } catch {
+      syncBtn.innerHTML = `${GH_ICON}<span style="flex:1;">登录 GitHub 账号（云同步）</span>`;
+    }
+  };
+  renderGithubFooter();
+  window.addEventListener("stxt:github-auth-changed", renderGithubFooter);
   syncBtn.onclick = () => {
     void import("./sshSyncModal").then(({ openSshSyncModal }) => {
       openSshSyncModal(() => void refreshHosts());

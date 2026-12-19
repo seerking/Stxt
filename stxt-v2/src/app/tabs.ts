@@ -655,4 +655,12 @@ export function registerTabs(ctx: AppContext): void {
   if (menuToolsSftp) {
     menuToolsSftp.onclick = () => ctx.openSftpTab(true);
   }
+  const menuToolsGithub = document.getElementById("menu-tools-github");
+  if (menuToolsGithub) {
+    menuToolsGithub.onclick = () => {
+      void import("../sshSyncModal").then(({ openSshSyncModal }) => {
+        openSshSyncModal(() => void sshWsController?.refreshHosts());
+      });
+    };
+  }
 }

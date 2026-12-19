@@ -1,6 +1,13 @@
 const GIST_FILENAME = "stxt-vault-backup.json";
 const GIST_DESCRIPTION = "Stxt Encrypted Site Vault Backup (Argon2id + AES-256-GCM)";
 const TOKEN_STORAGE_KEY = "stxt.github.token";
+const USER_STORAGE_KEY = "stxt.github.user";
+
+export interface GitHubUserProfile {
+  login: string;
+  name?: string | null;
+  avatar_url?: string;
+}
 
 export interface GitHubDeviceCodeResponse {
   device_code: string;
@@ -18,16 +25,58 @@ export function getSavedGitHubToken(): string | null {
   }
 }
 
+export function getSavedGitHubUser(): GitHubUserProfile | null {
+  try {
+    const raw = localStorage.getItem(USER_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as GitHubUserProfile) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveGitHubUser(user: GitHubUserProfile | null): void {
+  try {
+    if (user) {
+      localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
+    } else {
+      localStorage.removeItem(USER_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function saveGitHubToken(token: string | null): void {
   try {
     if (token) {
       localStorage.setItem(TOKEN_STORAGE_KEY, token);
     } else {
       localStorage.removeItem(TOKEN_STORAGE_KEY);
+      localStorage.removeItem(USER_STORAGE_KEY);
     }
   } catch {
     // ignore storage errors
   }
+}
+
+export async function fetchGitHubUser(token: string): Promise<GitHubUserProfile> {
+  const res = await fetch("https://api.github.com/user", {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: "application/vnd.github+json",
+    },
+  });
+  if (!res.ok) {
+    throw new Error(`验证 GitHub 账号失败 (${res.status})`);
+  }
+  const data = (await res.json()) as GitHubUserProfile;
+  const profile: GitHubUserProfile = {
+    login: data.login,
+    name: data.name ?? null,
+    avatar_url: data.avatar_url,
+  };
+  saveGitHubUser(profile);
+  return profile;
 }
 
 export async function startGitHubDeviceFlow(
