@@ -53,6 +53,8 @@ export function initSshWorkspace(
   const tabs: SshTab[] = [];
   let activeTabId: string | null = null;
   let cachedSites: SiteSummary[] = [];
+  let vaultInitialized = false;
+  let vaultUnlocked = false;
 
   function renderTabs() {
     tabbarEl.innerHTML = "";
@@ -133,6 +135,22 @@ export function initSshWorkspace(
 
   function renderTree() {
     treeEl.innerHTML = "";
+    if (vaultInitialized && !vaultUnlocked) {
+      const lockBox = document.createElement("div");
+      lockBox.style.cssText =
+        "padding:16px 12px;text-align:center;display:flex;flex-direction:column;gap:8px;align-items:center;";
+      const msg = document.createElement("div");
+      msg.style.cssText = "font-size:12px;opacity:0.7;";
+      msg.textContent = "站点密码库已加密锁定";
+      const unlockBtn = document.createElement("button");
+      unlockBtn.type = "button";
+      unlockBtn.className = "tool-btn primary";
+      unlockBtn.textContent = "解锁站点库";
+      unlockBtn.onclick = () => callbacks.onOpenSiteManager();
+      lockBox.append(msg, unlockBtn);
+      treeEl.appendChild(lockBox);
+      return;
+    }
     const q = searchEl.value.trim().toLowerCase();
     const filtered = cachedSites.filter(
       (s) =>
@@ -206,12 +224,20 @@ export function initSshWorkspace(
   async function refreshSites(): Promise<void> {
     try {
       const status = await sftpApi.vaultStatus();
+      vaultInitialized = status.initialized;
+      vaultUnlocked = status.unlocked;
       cachedSites = status.unlocked ? await sftpApi.listSites() : [];
     } catch {
+      vaultInitialized = false;
+      vaultUnlocked = false;
       cachedSites = [];
     }
     renderTree();
   }
+
+  window.addEventListener("stxt:sites-updated", () => {
+    void refreshSites();
+  });
 
   void refreshSites();
 

@@ -94,6 +94,7 @@ export function createSites(ctx: SftpContext) {
       ctx.vaultStatus = { initialized: false, unlocked: false, site_count: 0 };
       ctx.sites = [];
     }
+    window.dispatchEvent(new CustomEvent("stxt:sites-updated"));
   }
 
   function renderSiteSidebar(): void {
