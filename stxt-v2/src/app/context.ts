@@ -79,7 +79,7 @@ export type AppContext = ReturnType<typeof createState> &
   applyViewMode(mode: ViewMode, focusEditor?: boolean): void;
   toggleSplitView(): void;
   enterReadingMode(): Promise<void>;
-  exitReadingMode(): Promise<void>;
+  exitReadingMode(restoreFocus?: boolean): Promise<void>;
   toggleReadingMode(): Promise<void>;
   isReadingModeAvailable(): boolean;
   applyReadingSettings(): void;

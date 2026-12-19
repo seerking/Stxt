@@ -187,7 +187,7 @@ export function registerReading(ctx: AppContext): void {
     }
   }
 
-  async function exitReadingMode(): Promise<void> {
+  async function exitReadingMode(restoreFocus = true): Promise<void> {
     if (!ctx.readingModeActive) return;
     const tab = ctx.getActiveTab();
     const sameTab = !!tab && tab.id === readingTabId && tab.kind === "text";
@@ -236,14 +236,14 @@ export function registerReading(ctx: AppContext): void {
           selection: { anchor: line.from },
           scrollIntoView: true,
         });
-        ctx.editorView.focus();
+        if (restoreFocus) ctx.editorView.focus();
       } else {
         ctx.previewPane.scrollTop = scrollTopForRatio(
           ratio,
           ctx.previewPane.scrollHeight,
           ctx.previewPane.clientHeight
         );
-        document.getElementById("btn-reading")?.focus();
+        if (restoreFocus) document.getElementById("btn-reading")?.focus();
       }
     }
     announce("已退出阅读模式。");

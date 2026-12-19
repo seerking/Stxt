@@ -885,11 +885,12 @@ impl SessionPool {
         let cache_dir = std::env::temp_dir().join("stxt-sftp-pdf-cache");
         std::fs::create_dir_all(&cache_dir)
             .map_err(|e| format!("创建远程 PDF 缓存目录失败: {e}"))?;
+        prune_remote_pdf_cache(&cache_dir, 16, Duration::from_secs(24 * 3600));
 
         let mut hasher = Sha256::new();
         hasher.update(session_id.as_bytes());
         hasher.update(b":");
-        hasher.update(path.as_bytes());
+        hasher.update(norm.as_bytes());
         let digest = hasher.finalize();
         let mut hex = String::with_capacity(24);
         for b in &digest[..12] {
@@ -1018,6 +1019,41 @@ pub fn format_sftp_error(err: &SftpError) -> String {
         SftpError::Timeout => "SFTP 操作超时，请检查网络连接".to_string(),
         SftpError::UnexpectedBehavior(msg) => msg.clone(),
         other => format!("SFTP 通信异常: {other}"),
+    }
+}
+
+fn prune_remote_pdf_cache(dir: &Path, max_files: usize, max_age: Duration) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let now = SystemTime::now();
+    let mut kept: Vec<(PathBuf, SystemTime)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let modified = entry
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .unwrap_or(UNIX_EPOCH);
+        let expired = now
+            .duration_since(modified)
+            .map(|age| age > max_age)
+            .unwrap_or(false);
+        if expired {
+            let _ = std::fs::remove_file(&path);
+        } else {
+            kept.push((path, modified));
+        }
+    }
+    if kept.len() > max_files {
+        kept.sort_by_key(|(_, modified)| *modified);
+        let remove_count = kept.len() - max_files;
+        for (path, _) in kept.into_iter().take(remove_count) {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
 

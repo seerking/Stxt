@@ -278,6 +278,14 @@ fn build_matcher(
 }
 
 fn is_binary_bytes(bytes: &[u8]) -> bool {
+    // UTF-16 LE / BE 文本天然包含大量 0x00，先按 BOM 放行，避免误判为二进制。
+    // 注意：UTF-32 LE BOM (FF FE 00 00) 不属于 UTF-16，保持二进制过滤。
+    if bytes.starts_with(&[0xFF, 0xFE]) && !bytes.starts_with(&[0xFF, 0xFE, 0x00, 0x00]) {
+        return false;
+    }
+    if bytes.starts_with(&[0xFE, 0xFF]) {
+        return false;
+    }
     let sample = &bytes[..bytes.len().min(8192)];
     sample.contains(&0)
 }
@@ -542,20 +550,38 @@ fn replace_in_dir(
             continue;
         }
         let (content, encoding) = decode_bytes_auto(&bytes);
-        let count = matcher
-            .find_iter(&content)
-            .filter(|m| m.start() != m.end())
-            .count();
+        let mut count = 0usize;
+        let mut replaced = String::with_capacity(content.len());
+        for segment in content.split_inclusive('\n') {
+            let (without_lf, has_lf) = match segment.strip_suffix('\n') {
+                Some(s) => (s, true),
+                None => (segment, false),
+            };
+            let (line_body, ending) = match (without_lf.strip_suffix('\r'), has_lf) {
+                (Some(s), true) => (s, "\r\n"),
+                (None, true) => (without_lf, "\n"),
+                (_, false) => (without_lf, ""),
+            };
+            let line_hits = matcher
+                .find_iter(line_body)
+                .filter(|m| m.start() != m.end())
+                .count();
+            if line_hits == 0 {
+                replaced.push_str(segment);
+            } else {
+                count += line_hits;
+                let new_line = if is_regex {
+                    matcher.replace_all(line_body, replacement)
+                } else {
+                    matcher.replace_all(line_body, NoExpand(replacement))
+                };
+                replaced.push_str(&new_line);
+                replaced.push_str(ending);
+            }
+        }
         if count == 0 {
             continue;
         }
-        let replaced: String = if is_regex {
-            matcher.replace_all(&content, replacement).into_owned()
-        } else {
-            matcher
-                .replace_all(&content, NoExpand(replacement))
-                .into_owned()
-        };
         // 写回前复核文件未被外部修改（大小/修改时间变化则跳过）
         let meta2 = fs::metadata(&path).ok();
         let unchanged = meta2
@@ -787,6 +813,41 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dir.join("a.txt")).unwrap(),
             "version 2.1\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn search_and_replace_utf16_bom() {
+        let dir = temp_dir("utf16");
+        let mut utf16_le = vec![0xFFu8, 0xFEu8];
+        for unit in "hello world\n".encode_utf16() {
+            utf16_le.extend_from_slice(&unit.to_le_bytes());
+        }
+        assert!(!is_binary_bytes(&utf16_le));
+        assert!(is_binary_bytes(&[0xFF, 0xFE, 0x00, 0x00, b'a', 0, 0, 0]));
+        write(&dir, "u16.txt", &utf16_le);
+
+        let matcher = build_matcher("hello", false, true, false).unwrap();
+        let res = search_in_dir(&dir, &matcher, 100, &|| false);
+        assert_eq!(res.total_matches, 1);
+        assert_eq!(res.files[0].relative_path, "u16.txt");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replace_matches_line_by_line_like_search() {
+        let dir = temp_dir("line-replace");
+        write(&dir, "a.txt", "foo\r\nbar\r\nfoo bar\r\n".as_bytes());
+        let matcher = build_matcher(r"foo\s+bar", true, true, false).unwrap();
+        let found = search_in_dir(&dir, &matcher, 100, &|| false);
+        assert_eq!(found.total_matches, 1);
+
+        let replaced = replace_in_dir(&dir, &matcher, "X", false, &[], &|| false);
+        assert_eq!(replaced.replacements, 1);
+        assert_eq!(
+            fs::read_to_string(dir.join("a.txt")).unwrap(),
+            "foo\r\nbar\r\nX\r\n"
         );
         let _ = fs::remove_dir_all(&dir);
     }

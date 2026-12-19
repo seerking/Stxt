@@ -2,7 +2,7 @@
 import { buildUntitledTitle, cachedLangExtension, detectFileTypeFromName, replaceUntitledExtension } from "../fileTypes";
 import type { FileTypeId } from "../fileTypes";
 import { createDefaultImageData, isImageFile } from "../imageViewer";
-import { createDefaultPdfData, isPdfFile } from "../pdfFile";
+import { createDefaultPdfData, isPdfFile, PDF_ZOOM_STORAGE_KEY } from "../pdfFile";
 import type { PdfTabData } from "../pdfFile";
 import type { ImageTabData } from "../imageViewer";
 import { sftpApi } from "../sftpClient";
@@ -111,7 +111,7 @@ export function registerTabs(ctx: AppContext): void {
   function switchTab(id: number) {
     // 阅读模式中切走标签：先退出沉浸态（同步拆除外壳）再切换
     if (ctx.readingModeActive && id !== ctx.activeTabId) {
-      void ctx.exitReadingMode();
+      void ctx.exitReadingMode(false);
     }
     const current = ctx.getActiveTab();
     if (current && current.kind === "text") {
@@ -298,7 +298,7 @@ export function registerTabs(ctx: AppContext): void {
     // 沿用上次的缩放偏好（适应宽度/百分比），无记录默认适应宽度
     let zoomPref: Partial<PdfTabData> = {};
     try {
-      const raw = localStorage.getItem("stxt_pdf_zoom");
+      const raw = localStorage.getItem(PDF_ZOOM_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as { fitWidth?: boolean; scale?: number };
         if (typeof parsed.fitWidth === "boolean") zoomPref.fitWidth = parsed.fitWidth;
