@@ -124,6 +124,15 @@
             <button id="menu-view-settings" class="dropdown-item" type="button"><span>设置与更新...</span><kbd></kbd></button>
           </div>
         </div>
+
+        <!-- 工具(T) -->
+        <div class="menubar-item" data-menu="tools">
+          <button class="menubar-trigger" type="button">工具(<u>T</u>)</button>
+          <div class="dropdown-menu menubar-dropdown hidden" role="menu">
+            <button id="menu-tools-ssh" class="dropdown-item" type="button"><span>SSH 终端连接</span><kbd></kbd></button>
+            <button id="menu-tools-sftp" class="dropdown-item" type="button"><span>SFTP 文件传输</span><kbd>Ctrl+Shift+U</kbd></button>
+          </div>
+        </div>
       </div>
         <div class="toolbar-sep"></div>
         <!-- 文件组 -->
@@ -572,6 +581,9 @@
             <div id="sftp-logs-body" class="sftp-drawer-body hidden"></div>
           </div>
         </section>
+
+        <!-- 独立 SSH 终端工作区（类 iShell Pro） -->
+        <section id="ssh-pane" class="sftp-pane hidden" style="flex-direction:row;"></section>
       </main>
 
       <!-- 底部状态栏 -->

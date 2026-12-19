@@ -19,7 +19,7 @@ export type ViewMode = "edit" | "md-read" | "md-split";
 export interface TabItem {
   id: number;
   draftId: string;
-  kind: "text" | "image" | "sftp" | "pdf";
+  kind: "text" | "image" | "sftp" | "pdf" | "ssh";
   title: string;
   path: string | null;
   encoding: string;

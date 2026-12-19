@@ -11,6 +11,7 @@ export function queryCoreDom() {
     imagePane: document.getElementById("image-pane")!,
     pdfPane: document.getElementById("pdf-pane")!,
     sftpPane: document.getElementById("sftp-pane")!,
+    sshPane: document.getElementById("ssh-pane")!,
     statusPath: document.getElementById("status-path")!,
     statusMode: document.getElementById("status-mode")!,
     statusCursor: document.getElementById("status-cursor")!,

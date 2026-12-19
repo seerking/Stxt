@@ -1,7 +1,7 @@
 // 标签页右键菜单的纯逻辑：关闭栈与菜单项可用性（可单测，不依赖 DOM/ctx）。
 import type { RemoteTabSource } from "./sftpTypes";
 
-export type TabKind = "text" | "image" | "sftp" | "pdf";
+export type TabKind = "text" | "image" | "sftp" | "pdf" | "ssh";
 
 /** 已关闭标签的恢复记录：只存定位信息，不存内容（重开即从磁盘/远程重读）。 */
 export interface ClosedTabEntry {

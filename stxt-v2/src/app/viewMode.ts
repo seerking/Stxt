@@ -49,6 +49,22 @@ export function registerViewMode(ctx: AppContext): void {
 
   function applyViewMode(mode: ViewMode, focusEditor = false) {
     const tab = ctx.getActiveTab();
+    if (tab && tab.kind === "ssh") {
+      ctx.editorPane.classList.add("hidden");
+      ctx.previewPane.classList.add("hidden");
+      ctx.imagePane.classList.add("hidden");
+      ctx.pdfPane.classList.add("hidden");
+      ctx.tocPane.classList.add("hidden");
+      ctx.sftpPane.classList.add("hidden");
+      ctx.sshPane.classList.remove("hidden");
+      ctx.btnPreview.classList.remove("active");
+      ctx.btnToc.classList.remove("active");
+      ctx.syncViewMenuChecks(mode);
+      ctx.updateStatusBar();
+      return;
+    }
+
+    ctx.sshPane.classList.add("hidden");
     if (tab && tab.kind === "sftp") {
       ctx.editorPane.classList.add("hidden");
       ctx.previewPane.classList.add("hidden");
