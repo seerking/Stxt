@@ -198,6 +198,14 @@ export function createEvents(ctx: SftpContext) {
     document.getElementById("btn-sftp-save-site")!.onclick = () => void ctx.actions.handleSaveSite();
     ctx.btnDeleteSite.onclick = () => void ctx.actions.handleDeleteSite();
     ctx.btnConnectGo.onclick = () => void ctx.actions.handleConnectFromModal();
+    const btnMainSsh = document.getElementById("btn-ssh-terminal");
+    if (btnMainSsh) {
+      btnMainSsh.onclick = () => void ctx.actions.openConnectModal();
+    }
+    const btnTopbarSsh = document.getElementById("btn-sftp-open-ssh");
+    if (btnTopbarSsh) {
+      btnTopbarSsh.onclick = () => void ctx.actions.openConnectModal();
+    }
     const btnConnectSsh = document.getElementById("btn-sftp-connect-ssh");
     if (btnConnectSsh) {
       btnConnectSsh.onclick = async () => {

@@ -168,6 +168,13 @@
               <line x1="6" x2="6.01" y1="17.5" y2="17.5"/>
             </svg>
           </button>
+
+          <button id="btn-ssh-terminal" class="ndd-btn" title="连接 SSH 终端">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="4 17 10 11 4 5"/>
+              <line x1="12" y1="19" x2="20" y2="19"/>
+            </svg>
+          </button>
         </div>
 
         <div class="toolbar-sep"></div>
@@ -478,6 +485,7 @@
               <span id="sftp-conn-dot" class="sftp-status-dot disconnected"></span>
               <span id="sftp-conn-label" class="sftp-conn-label">未连接服务器</span>
               <button id="btn-sftp-sites" class="tool-btn primary" type="button">站点 / 连接...</button>
+              <button id="btn-sftp-open-ssh" class="tool-btn" type="button">连接 SSH 终端</button>
               <button id="btn-sftp-reconnect" class="tool-btn ghost hidden" type="button">重新连接</button>
               <button id="btn-sftp-disconnect" class="tool-btn ghost hidden" type="button">断开</button>
             </div>
