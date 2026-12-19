@@ -65,6 +65,68 @@ export interface DataDirInfo {
   portable: boolean;
 }
 
+/** search::SearchRequest */
+export interface SearchRequest {
+  root: string;
+  query: string;
+  is_regex: boolean;
+  case_sensitive: boolean;
+  whole_word: boolean;
+  max_results: number | null;
+  request_id: number;
+}
+
+/** search::SearchMatch */
+export interface SearchMatch {
+  line: number;
+  column: number;
+  end_column: number;
+  preview: string;
+  preview_match_start: number;
+  preview_match_end: number;
+}
+
+/** search::SearchFileResult */
+export interface SearchFileResult {
+  path: string;
+  relative_path: string;
+  matches: SearchMatch[];
+}
+
+/** search::SearchResult */
+export interface SearchResult {
+  files: SearchFileResult[];
+  total_matches: number;
+  total_files: number;
+  scanned_files: number;
+  skipped_files: number;
+  truncated: boolean;
+  cancelled: boolean;
+  elapsed_ms: number;
+}
+
+/** search::ReplaceRequest */
+export interface ReplaceRequest {
+  root: string;
+  query: string;
+  replacement: string;
+  is_regex: boolean;
+  case_sensitive: boolean;
+  whole_word: boolean;
+  exclude_paths: string[];
+  request_id: number;
+}
+
+/** search::ReplaceResult */
+export interface ReplaceResult {
+  files_changed: number;
+  replacements: number;
+  changed_files: string[];
+  skipped_excluded: number;
+  errors: string[];
+  cancelled: boolean;
+}
+
 /** updater::UpdateInfo */
 export interface UpdateInfo {
   has_update: boolean;

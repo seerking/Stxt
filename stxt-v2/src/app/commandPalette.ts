@@ -131,6 +131,7 @@ export function buildCommands(ctx: AppContext): PaletteCommand[] {
     { id: "search.next", title: "查找下一个", category: "查找", shortcut: "F3", keywords: "find next", enabled: isText, run: edit(() => findNext(ctx.editorView)) },
     { id: "search.prev", title: "查找上一个", category: "查找", shortcut: "Shift+F3", keywords: "find previous", enabled: isText, run: edit(() => findPrevious(ctx.editorView)) },
     { id: "search.goto", title: "跳转到指定行...", category: "查找", shortcut: "Ctrl+G", keywords: "goto line", enabled: isText, run: () => ctx.openGotoModal() },
+    { id: "search.global", title: "文件夹全局搜索...", category: "查找", shortcut: "Ctrl+Shift+F", keywords: "global search folder grep", run: () => import("./globalSearch").then((m) => m.openGlobalSearch(ctx)) },
     // 视图
     { id: "view.mdRead", title: "Markdown 纯阅读模式", category: "视图", keywords: "markdown read preview", enabled: isMd, run: () => ctx.applyViewMode("md-read", false) },
     { id: "view.mdSplit", title: "双栏编辑与预览", category: "视图", keywords: "markdown split preview", enabled: isMd, run: () => ctx.applyViewMode("md-split", true) },

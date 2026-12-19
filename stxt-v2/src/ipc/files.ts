@@ -8,6 +8,10 @@ import type {
   FileReadResult,
   ImageMediaResult,
   ImageReadResult,
+  ReplaceRequest,
+  ReplaceResult,
+  SearchRequest,
+  SearchResult,
 } from "./types";
 
 export function statFile(path: string): Promise<FileMeta> {
@@ -67,4 +71,18 @@ export function deleteCustomFont(fileName: string): Promise<void> {
 
 export function resolveCustomFontUrl(fileName: string): Promise<string> {
   return invoke<string>("resolve_custom_font_url", { fileName });
+}
+
+/** 文件夹全局搜索（search.rs）：结果按文件分组，带上限/截断/取消。 */
+export function searchInFolder(request: SearchRequest): Promise<SearchResult> {
+  return invoke<SearchResult>("search_in_folder", { request });
+}
+
+export function cancelSearch(requestId: number): Promise<void> {
+  return invoke<void>("cancel_search", { requestId });
+}
+
+/** 文件夹全部替换：后端原子写 + 编码保持，exclude_paths 中的文件跳过。 */
+export function replaceInFolder(request: ReplaceRequest): Promise<ReplaceResult> {
+  return invoke<ReplaceResult>("replace_in_folder", { request });
 }

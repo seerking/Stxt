@@ -13,6 +13,7 @@ export function registerShortcuts(ctx: AppContext): void {
       !ctx.confirmCloseModal.classList.contains("hidden") ||
       !ctx.remoteSaveConflictModal.classList.contains("hidden") ||
       document.querySelector(".palette-backdrop:not(.hidden)") !== null ||
+      document.querySelector(".gsearch-backdrop:not(.hidden)") !== null ||
       (ctx.sftpController?.isAnyModalOpen() ?? false)
     );
   }
@@ -84,6 +85,12 @@ export function initKeyboardShortcuts(ctx: AppContext): void {
   window.addEventListener("keydown", (e) => {
     const key = e.key.toLowerCase();
     // 命令面板 / 快速打开（懒加载面板模块，不进首屏 chunk）
+    // 文件夹全局搜索（懒加载面板模块，不进首屏 chunk）
+    if (e.ctrlKey && e.shiftKey && !e.altKey && key === "f") {
+      e.preventDefault();
+      void import("./globalSearch").then((m) => m.openGlobalSearch(ctx));
+      return;
+    }
     if (e.ctrlKey && !e.altKey && key === "p") {
       e.preventDefault();
       const mode = e.shiftKey ? "commands" : "files";
