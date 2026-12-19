@@ -2,7 +2,7 @@
 import { HIGHLIGHT_COLORS } from "../highlighter";
 import type { HighlightColor } from "../highlighter";
 import { schedulePortableStoreSync } from "../persistence";
-import { DEFAULT_EDITOR_FONT, clampFontSize, clampLineHeight, persistSetting, persistSettings } from "../settings";
+import { DEFAULT_EDITOR_FONT, clampFontSize, clampLineHeight, normalizeThemeStyle, persistSetting, persistSettings } from "../settings";
 import { sftpApi } from "../sftpClient";
 import { clampSftpConcurrency } from "../sftpTypes";
 import { formatError, showToast } from "../toast";
@@ -257,7 +257,7 @@ export function initSettingsUi(ctx: AppContext): void {
   };
 
   ctx.setThemeStyle.onchange = () => {
-    ctx.themeStyle = ctx.setThemeStyle.value;
+    ctx.themeStyle = normalizeThemeStyle(ctx.setThemeStyle.value);
     persistSetting("themeStyle", ctx.themeStyle);
     document.documentElement.setAttribute("data-style", ctx.themeStyle);
   };

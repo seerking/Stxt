@@ -9,7 +9,7 @@ import type { AppContext } from "./context";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { searchKeymap } from "@codemirror/search";
 import { EditorState } from "@codemirror/state";
-import { oneDark } from "@codemirror/theme-one-dark";
+import { editorThemeExtension } from "./editorTheme";
 import { EditorView, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from "@codemirror/view";
 
 export function registerEditor(ctx: AppContext): void {
@@ -72,7 +72,7 @@ export function registerEditor(ctx: AppContext): void {
         keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
         ctx.langCompartment.of(policy.syntaxHighlight ? cachedLangExtension(fileType) : []),
         ctx.wrapCompartment.of(policy.wordWrap && ctx.wordWrapEnabled ? EditorView.lineWrapping : []),
-        ctx.themeCompartment.of(ctx.isDark ? oneDark : []),
+        ctx.themeCompartment.of(editorThemeExtension(ctx.isDark)),
         EditorView.updateListener.of((update) => {
           const tab = ctx.getActiveTab();
           if (!tab || tab.kind !== "text") return;
@@ -120,6 +120,56 @@ export function registerEditor(ctx: AppContext): void {
     }
   }
 
+  // 空状态引导：未命名且内容为空的文本标签显示居中卡片（打开/新建/最近/快捷键）。
+  // 卡片仅占中心区域、不遮挡编辑；点击卡片空白处聚焦编辑器，输入即自动隐藏
+  // （docChanged -> updateStatusBar -> syncEmptyState）。
+  let emptyRecentSignature = "";
+  function syncEmptyState() {
+    const el = document.getElementById("editor-empty-state");
+    if (!el) return;
+    const tab = ctx.getActiveTab();
+    const show =
+      !!tab &&
+      tab.kind === "text" &&
+      !tab.path &&
+      !tab.remote &&
+      tab.viewMode !== "md-read" &&
+      ctx.editorView.state.doc.length === 0;
+    el.classList.toggle("hidden", !show);
+    if (!show) return;
+    const recent = ctx.getRecentFiles().slice(0, 5);
+    const signature = recent.join("\n");
+    if (signature === emptyRecentSignature) return;
+    emptyRecentSignature = signature;
+    const list = document.getElementById("empty-recent-list");
+    if (!list) return;
+    list.innerHTML = "";
+    if (recent.length === 0) return;
+    const label = document.createElement("div");
+    label.className = "empty-recent-label";
+    label.textContent = "最近打开";
+    list.appendChild(label);
+    for (const path of recent) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "empty-recent-item";
+      btn.title = path;
+      const name = document.createElement("span");
+      name.className = "empty-recent-name";
+      name.textContent = path.split(/[\\/]/).pop() || path;
+      const dir = document.createElement("span");
+      dir.className = "empty-recent-path";
+      dir.textContent = path;
+      btn.append(name, dir);
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        void ctx.openFileByPath(path).catch(() => {});
+      };
+      list.appendChild(btn);
+    }
+  }
+
+  ctx.syncEmptyState = syncEmptyState;
   ctx.isMarkdownFile = isMarkdownFile;
   ctx.scheduleHighlightPersist = scheduleHighlightPersist;
   ctx.scheduleTabDraft = scheduleTabDraft;
@@ -132,4 +182,20 @@ export function initEditorView(ctx: AppContext): void {
     state: ctx.createEditorState("", null, "txt"),
     parent: ctx.editorPane,
   });
+}
+
+export function initEmptyState(ctx: AppContext): void {
+  const el = document.getElementById("editor-empty-state");
+  if (!el) return;
+  el.addEventListener("click", () => ctx.editorView.focus());
+  document.getElementById("btn-empty-open")!.onclick = (e) => {
+    e.stopPropagation();
+    void ctx.openFileDialog();
+  };
+  document.getElementById("btn-empty-new")!.onclick = (e) => {
+    e.stopPropagation();
+    ctx.createNewTabByType("md");
+    ctx.editorView.focus();
+  };
+  ctx.syncEmptyState();
 }

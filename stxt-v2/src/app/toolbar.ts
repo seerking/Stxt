@@ -4,7 +4,7 @@ import type { HighlightColor } from "../highlighter";
 import { persistSetting } from "../settings";
 import type { AppContext } from "./context";
 import { queryHighlightDom, queryThemeIconDom } from "./dom";
-import { oneDark } from "@codemirror/theme-one-dark";
+import { editorThemeExtension } from "./editorTheme";
 
 export function registerToolbar(ctx: AppContext): void {
   function applyHighlightColorUI(color: HighlightColor, opts?: { persist?: boolean }) {
@@ -95,7 +95,7 @@ export function initThemeToggle(ctx: AppContext): void {
     document.documentElement.setAttribute("data-theme", ctx.isDark ? "dark" : "light");
     ctx.syncThemeIcon();
     ctx.editorView.dispatch({
-      effects: ctx.themeCompartment.reconfigure(ctx.isDark ? oneDark : []),
+      effects: ctx.themeCompartment.reconfigure(editorThemeExtension(ctx.isDark)),
     });
   };
 }

@@ -12,9 +12,17 @@ export const DEFAULT_EDITOR_FONT = '"Cascadia Code", "Microsoft YaHei UI", monos
 export const SETTINGS_SCHEMA_VERSION = 1;
 export const SETTINGS_VERSION_KEY = "stxt_settings_schema_version";
 
+/** 界面风格（收敛后仅两套）：cpui=极简专业（默认），editorial=纸墨（可选）。
+ *  历史 fluent/geek 已下线，老用户存量值在 parse 时映射到 cpui，不报错不丢其他设置。 */
+export type ThemeStyle = "cpui" | "editorial";
+
+export function normalizeThemeStyle(raw: string | null | undefined): ThemeStyle {
+  return raw === "editorial" ? "editorial" : "cpui";
+}
+
 export interface AppSettings {
   isDark: boolean;
-  themeStyle: string;
+  themeStyle: ThemeStyle;
   wordWrap: boolean;
   showToc: boolean;
   fontSize: number;
@@ -90,7 +98,13 @@ export const SETTINGS_SCHEMA: { [K in SettingKey]: SettingField<AppSettings[K]> 
     parse: (raw) => raw === "dark",
     serialize: (v) => (v ? "dark" : "light"),
   },
-  themeStyle: stringField("stxt_style", "cpui"),
+  themeStyle: {
+    storageKey: "stxt_style",
+    defaultValue: "cpui",
+    // fluent/geek/未知值 -> cpui（极简专业）；editorial 保留
+    parse: (raw) => normalizeThemeStyle(raw),
+    serialize: (v) => normalizeThemeStyle(v),
+  },
   wordWrap: boolField("stxt_word_wrap", false),
   showToc: boolField("stxt_show_toc", false),
   fontSize: {

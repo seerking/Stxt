@@ -37,8 +37,10 @@
         </div>
       </header>
 
-      <!-- 极简顶部菜单栏 -->
-      <nav id="menu-bar" class="menu-bar" role="menubar">
+      <!-- 工具栏（菜单 + 线性图标，极简专业） -->
+      <nav id="toolbar" class="toolbar" aria-label="工具栏">
+      <!-- 菜单（并入工具栏左侧，省一层高度） -->
+      <div id="menu-bar" class="menu-bar" role="menubar" aria-label="主菜单">
         <!-- 文件(F) -->
         <div class="menubar-item" data-menu="file">
           <button class="menubar-trigger" type="button">文件(<u>F</u>)</button>
@@ -119,10 +121,8 @@
             <button id="menu-view-settings" class="dropdown-item" type="button"><span>设置与更新...</span><kbd></kbd></button>
           </div>
         </div>
-      </nav>
-
-      <!-- 极简线性图标工具栏（CPUI / shadcn 风格） -->
-      <nav id="toolbar" class="toolbar">
+      </div>
+        <div class="toolbar-sep"></div>
         <!-- 文件组 -->
         <div class="toolbar-group">
           <button id="btn-toolbar-new" class="ndd-btn" title="新建标签 (Ctrl+N)">
@@ -325,7 +325,22 @@
           </div>
           <div id="toc-list" class="toc-list"></div>
         </aside>
-        <div id="editor-pane" class="editor-pane"></div>
+        <div id="editor-pane" class="editor-pane">
+          <div id="editor-empty-state" class="editor-empty-state hidden">
+            <div class="empty-state-title">Stxt</div>
+            <div class="empty-state-actions">
+              <button id="btn-empty-open" class="tool-btn primary" type="button">打开文件…</button>
+              <button id="btn-empty-new" class="tool-btn" type="button">新建 Markdown</button>
+            </div>
+            <div id="empty-recent-list" class="empty-recent-list"></div>
+            <div class="empty-state-keys">
+              <span><kbd>Ctrl+O</kbd> 打开</span>
+              <span><kbd>Ctrl+N</kbd> 新建</span>
+              <span><kbd>Ctrl+S</kbd> 保存</span>
+              <span><kbd>Ctrl+F</kbd> 查找</span>
+            </div>
+          </div>
+        </div>
         <div id="preview-pane" class="preview-pane hidden"></div>
         <div id="image-pane" class="image-pane hidden">
           <div id="image-stage" class="image-stage" data-bg="checker">
@@ -371,12 +386,12 @@
               <span id="sftp-conn-dot" class="sftp-status-dot disconnected"></span>
               <span id="sftp-conn-label" class="sftp-conn-label">未连接服务器</span>
               <button id="btn-sftp-sites" class="tool-btn primary" type="button">站点 / 连接...</button>
-              <button id="btn-sftp-reconnect" class="tool-btn hidden" type="button">重新连接</button>
-              <button id="btn-sftp-disconnect" class="tool-btn hidden" type="button">断开</button>
+              <button id="btn-sftp-reconnect" class="tool-btn ghost hidden" type="button">重新连接</button>
+              <button id="btn-sftp-disconnect" class="tool-btn ghost hidden" type="button">断开</button>
             </div>
             <div class="sftp-topbar-right">
-              <button id="btn-sftp-upload" class="tool-btn" type="button" title="上传左侧选中项到右侧远程目录">上传 →</button>
-              <button id="btn-sftp-download" class="tool-btn" type="button" title="下载右侧选中项到左侧本地目录">← 下载</button>
+              <button id="btn-sftp-upload" class="tool-btn ghost" type="button" title="上传左侧选中项到右侧远程目录">上传 →</button>
+              <button id="btn-sftp-download" class="tool-btn ghost" type="button" title="下载右侧选中项到左侧本地目录">← 下载</button>
               <label class="sftp-toggle-chip" title="同步浏览：本地与远程同步进入或返回同名子目录">
                 <input type="checkbox" id="chk-sftp-sync" />
                 <span>同步浏览</span>
@@ -385,7 +400,7 @@
                 <input type="checkbox" id="chk-sftp-hidden" />
                 <span>隐藏文件</span>
               </label>
-              <button id="btn-sftp-toggle-queue" class="tool-btn" type="button" title="展开/收起底部传输队列">传输队列</button>
+              <button id="btn-sftp-toggle-queue" class="tool-btn ghost" type="button" title="展开/收起底部传输队列">传输队列</button>
             </div>
           </div>
 
@@ -631,10 +646,8 @@
                       <div class="setting-desc">切换标签栏、工具栏与画布的整体视觉风格</div>
                     </div>
                     <select id="set-theme-style" class="theme-select">
-                      <option value="cpui">极简 CPUI</option>
-                      <option value="fluent">云母 Fluent</option>
+                      <option value="cpui">极简专业</option>
                       <option value="editorial">纸墨 Editorial</option>
-                      <option value="geek">极客 Geek</option>
                     </select>
                   </div>
                   <div class="setting-row">
