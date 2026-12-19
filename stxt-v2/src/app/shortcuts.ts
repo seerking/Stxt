@@ -12,6 +12,7 @@ export function registerShortcuts(ctx: AppContext): void {
       !ctx.gotoModal.classList.contains("hidden") ||
       !ctx.confirmCloseModal.classList.contains("hidden") ||
       !ctx.remoteSaveConflictModal.classList.contains("hidden") ||
+      document.querySelector(".palette-backdrop:not(.hidden)") !== null ||
       (ctx.sftpController?.isAnyModalOpen() ?? false)
     );
   }
@@ -82,6 +83,13 @@ export function initKeyboardShortcuts(ctx: AppContext): void {
   // 全局快捷键
   window.addEventListener("keydown", (e) => {
     const key = e.key.toLowerCase();
+    // 命令面板 / 快速打开（懒加载面板模块，不进首屏 chunk）
+    if (e.ctrlKey && !e.altKey && key === "p") {
+      e.preventDefault();
+      const mode = e.shiftKey ? "commands" : "files";
+      void import("./commandPalette").then((m) => m.openPalette(ctx, mode));
+      return;
+    }
     if (e.ctrlKey && !e.altKey && e.key === "Tab") {
       if (ctx.tabs.length > 1) {
         e.preventDefault();

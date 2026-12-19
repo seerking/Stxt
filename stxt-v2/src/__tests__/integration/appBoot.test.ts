@@ -270,4 +270,61 @@ describe("app boot integration (mock IPC)", () => {
     expect(rows.length).toBeLessThan(200);
     expect(document.getElementById("sftp-local-foot")?.textContent ?? "").toContain("10000");
   });
+
+  it("Ctrl+Shift+P 打开命令面板，过滤后 Enter 执行命令，Esc 关闭", async () => {
+    window.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "P", ctrlKey: true, shiftKey: true, bubbles: true })
+    );
+    await waitFor(() => document.querySelector(".palette-backdrop:not(.hidden)") !== null);
+    const input = document.querySelector<HTMLInputElement>(".palette-input")!;
+    expect(document.activeElement).toBe(input);
+    // 输入过滤：只剩设置相关命令
+    input.value = "设置与更新";
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    await flush();
+    const rows = document.querySelectorAll(".palette-row");
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows[0].textContent).toContain("设置与更新");
+    expect(input.getAttribute("aria-activedescendant")).toBe("palette-row-0");
+    // Enter 执行：打开设置弹窗，面板关闭
+    input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await waitFor(() => !document.getElementById("settings-modal")!.classList.contains("hidden"));
+    expect(document.querySelector(".palette-backdrop:not(.hidden)")).toBeNull();
+    click("btn-settings-close");
+    await flush();
+
+    // Esc 关闭并恢复焦点
+    const focusTarget = document.getElementById("btn-toolbar-open")!;
+    focusTarget.focus();
+    window.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "P", ctrlKey: true, shiftKey: true, bubbles: true })
+    );
+    await waitFor(() => document.querySelector(".palette-backdrop:not(.hidden)") !== null);
+    const input2 = document.querySelector<HTMLInputElement>(".palette-input")!;
+    input2.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await flush();
+    expect(document.querySelector(".palette-backdrop:not(.hidden)")).toBeNull();
+    expect(document.activeElement).toBe(focusTarget);
+  });
+
+  it("Ctrl+P 快速打开列出已打开标签，Enter 切换标签", async () => {
+    window.dispatchEvent(
+      new window.KeyboardEvent("keydown", { key: "p", ctrlKey: true, bubbles: true })
+    );
+    await waitFor(() => document.querySelector(".palette-backdrop:not(.hidden)") !== null);
+    const input = document.querySelector<HTMLInputElement>(".palette-input")!;
+    input.value = "hello";
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+    await flush();
+    const rows = document.querySelectorAll(".palette-row");
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows[0].textContent).toContain("hello.md");
+    input.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await flush();
+    expect(document.querySelector(".palette-backdrop:not(.hidden)")).toBeNull();
+    // 切回 hello.md 标签：编辑器内容可见
+    await waitFor(() =>
+      (document.querySelector(".cm-content")?.textContent ?? "").includes("你好 Stxt")
+    );
+  });
 });
