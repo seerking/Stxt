@@ -147,6 +147,9 @@ export function buildCommands(ctx: AppContext): PaletteCommand[] {
     // 标签页
     { id: "tabs.next", title: "切换到下一个标签", category: "标签页", shortcut: "Ctrl+Tab", keywords: "next tab", enabled: () => ctx.tabs.length > 1, run: () => switchTabByOffset(ctx, 1) },
     { id: "tabs.prev", title: "切换到上一个标签", category: "标签页", shortcut: "Ctrl+Shift+Tab", keywords: "previous tab", enabled: () => ctx.tabs.length > 1, run: () => switchTabByOffset(ctx, -1) },
+    { id: "tabs.reopenClosed", title: "重开已关闭标签", category: "标签页", shortcut: "Ctrl+Shift+T", keywords: "reopen closed tab restore", enabled: () => ctx.closedTabs.length > 0, run: () => ctx.reopenClosedTab() },
+    { id: "tabs.closeRight", title: "关闭右侧标签", category: "标签页", keywords: "close tabs to right", enabled: () => ctx.tabs.findIndex((t) => t.id === ctx.activeTabId) < ctx.tabs.length - 1, run: () => { if (ctx.activeTabId !== null) ctx.closeTabsToRight(ctx.activeTabId); } },
+    { id: "tabs.closeAll", title: "关闭全部标签", category: "标签页", keywords: "close all tabs", enabled: () => ctx.tabs.length > 1, run: () => ctx.closeAllTabs() },
     // 设置
     { id: "settings.open", title: "设置与更新...", category: "设置", keywords: "settings preferences", run: () => clickById("btn-settings") },
     ...([

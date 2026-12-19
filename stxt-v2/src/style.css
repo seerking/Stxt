@@ -762,6 +762,28 @@ textarea:disabled {
   margin: 4px 4px;
 }
 
+/* 标签页右键菜单：固定定位于鼠标处（坐标由 JS 钳制在窗口内） */
+.tab-context-menu {
+  position: fixed;
+  top: 0;
+  left: 0;
+  min-width: 232px;
+  max-width: min(340px, calc(100vw - 12px));
+  z-index: 120;
+}
+.tab-context-menu .dropdown-item > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dropdown-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.dropdown-item:disabled:hover {
+  background: transparent;
+}
+
 /* 按钮三档：primary（强调实底）/ secondary（默认描边）/ ghost（无边框） */
 .tool-btn {
   height: var(--control-height);

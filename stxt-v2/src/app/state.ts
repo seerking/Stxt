@@ -6,6 +6,7 @@ import type { HighlightColor } from "../highlighter";
 import type { ImageLightbox, ImageViewerController } from "../imageViewer";
 import type { AppSettings } from "../settings";
 import type { SftpDoubleClickAction } from "../sftpTypes";
+import type { ClosedTabEntry } from "../tabContext";
 import type {
   CustomFontInfo,
   MarkdownPreviewController,
@@ -26,6 +27,8 @@ export function createState(initialSettings: AppSettings) {
     nextTabId: 1,
     tabs: [] as TabItem[],
     activeTabId: null as number | null,
+    /** 已关闭标签栈（Ctrl+Shift+T 重开），仅内存不持久化 */
+    closedTabs: [] as ClosedTabEntry[],
 
     isDark: initialSettings.isDark,
     themeStyle: initialSettings.themeStyle,
