@@ -188,10 +188,13 @@ mod tests {
                 SiteSaveInput {
                     id: None,
                     name: "Srv".into(),
+                    group: String::new(),
                     host: "example.com".into(),
                     port: 22,
                     username: "u".into(),
                     password: Some("pw-secret".into()),
+                    private_key: None,
+                    passphrase: None,
                     default_local_dir: String::new(),
                     default_remote_dir: String::new(),
                 },

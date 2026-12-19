@@ -59,7 +59,7 @@ impl client::Handler for SshClientHandler {
 
     async fn check_server_key(
         &mut self,
-        _server_public_key: &russh::keys::PublicKey,
+        _server_public_key: &russh::keys::PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
         Ok(true)
     }
@@ -74,7 +74,10 @@ pub async fn ssh_open(
 ) -> Result<String, AppError> {
     let (host, port, username, password, private_key, passphrase) =
         if let Some(ref site_id) = params.site_id {
-            let vault = sftp_state.vault.lock().await;
+            let vault = sftp_state
+                .vault
+                .lock()
+                .map_err(|_| AppError::from("站点库锁定失败".to_string()))?;
             let profile = vault.get_site_full(site_id)?;
             (
                 profile.host,
