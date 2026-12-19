@@ -5,11 +5,17 @@
 import { HIGHLIGHT_COLORS, HighlightColor } from "./highlighter";
 import { ImageBgMode } from "./imageViewer";
 import { SftpDoubleClickAction, clampSftpConcurrency } from "./sftpTypes";
+import {
+  READING_FONT_SIZE_DEFAULT,
+  READING_WIDTH_DEFAULT,
+  clampReadingFontSize,
+  clampReadingWidth,
+} from "./readingMode";
 
 export const DEFAULT_EDITOR_FONT = '"Cascadia Code", "Microsoft YaHei UI", monospace';
 
 /** 当前设置 schema 版本。新增/变更字段语义时递增并在 migrateSettings 中处理。 */
-export const SETTINGS_SCHEMA_VERSION = 1;
+export const SETTINGS_SCHEMA_VERSION = 2;
 export const SETTINGS_VERSION_KEY = "stxt_settings_schema_version";
 
 /** 界面风格（收敛后仅两套）：cpui=极简专业（默认），editorial=纸墨（可选）。
@@ -39,6 +45,12 @@ export interface AppSettings {
   sftpDoubleClickAction: SftpDoubleClickAction;
   sftpMaxConcurrency: number;
   sftpShowHidden: boolean;
+  /** 阅读模式正文字号（px） */
+  readingFontSize: number;
+  /** 阅读模式版心宽度（px） */
+  readingWidth: number;
+  /** 进入阅读模式时是否同时窗口全屏 */
+  readingFullscreen: boolean;
 }
 
 export type SettingKey = keyof AppSettings;
@@ -166,6 +178,20 @@ export const SETTINGS_SCHEMA: { [K in SettingKey]: SettingField<AppSettings[K]> 
     serialize: (v) => String(clampSftpConcurrency(v)),
   },
   sftpShowHidden: boolField("stxt_sftp_show_hidden", false),
+  // schema v2 新增：阅读模式三项。旧数据缺失时 parse 回退默认值，不迁移不丢设置。
+  readingFontSize: {
+    storageKey: "stxt_reading_font_size",
+    defaultValue: READING_FONT_SIZE_DEFAULT,
+    parse: (raw) => clampReadingFontSize(raw === null ? NaN : Number(raw)),
+    serialize: (v) => String(clampReadingFontSize(v)),
+  },
+  readingWidth: {
+    storageKey: "stxt_reading_width",
+    defaultValue: READING_WIDTH_DEFAULT,
+    parse: (raw) => clampReadingWidth(raw === null ? NaN : Number(raw)),
+    serialize: (v) => String(clampReadingWidth(v)),
+  },
+  readingFullscreen: boolField("stxt_reading_fullscreen", false),
 };
 
 export const DEFAULT_SETTINGS: AppSettings = Object.fromEntries(

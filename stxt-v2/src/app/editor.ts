@@ -114,6 +114,10 @@ export function registerEditor(ctx: AppContext): void {
   }
 
   function ensureEditableModeForAction() {
+    // 阅读模式中触发编辑类动作：先退出沉浸态再切双栏
+    if (ctx.readingModeActive) {
+      void ctx.exitReadingMode();
+    }
     const tab = ctx.getActiveTab();
     if (tab && tab.viewMode === "md-read") {
       ctx.applyViewMode("md-split", true);

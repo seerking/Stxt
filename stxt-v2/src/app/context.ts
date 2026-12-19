@@ -78,6 +78,11 @@ export type AppContext = ReturnType<typeof createState> &
   syncTocVisibility(): void;
   applyViewMode(mode: ViewMode, focusEditor?: boolean): void;
   toggleSplitView(): void;
+  enterReadingMode(): Promise<void>;
+  exitReadingMode(): Promise<void>;
+  toggleReadingMode(): Promise<void>;
+  isReadingModeAvailable(): boolean;
+  applyReadingSettings(): void;
   ensureImageTabLoaded(tab: TabItem): Promise<void>;
   navigateSiblingImage(direction: -1 | 1): Promise<void>;
   ensurePdfTabLoaded(tab: TabItem): Promise<void>;

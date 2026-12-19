@@ -3584,3 +3584,128 @@ input[type="checkbox"]:focus-visible {
   border-radius: var(--radius-sm); background: var(--surface); color: var(--text); outline: none;
 }
 .pdf-password-row input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--ring); }
+
+/* ==========================================================================
+   阅读模式（沉浸）：隐藏 chrome，预览居中版心；顶部进度细条与迷你工具条。
+   版心宽度/字号由设置经 --reading-width / --reading-font-size 注入。
+   ========================================================================== */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+body.reading-mode .tab-bar,
+body.reading-mode .toolbar,
+body.reading-mode .status-bar {
+  display: none;
+}
+
+.preview-pane.reading {
+  border-left: none;
+  padding: 56px max(32px, calc(50% - var(--reading-width, 760px) / 2)) 96px;
+  font-size: var(--reading-font-size, 16px);
+  line-height: 1.85;
+  outline: none;
+}
+
+.preview-pane.reading .reading-plain {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-ui);
+}
+
+/* 大纲在阅读模式中为左侧悬浮淡入层，不挤压版心 */
+.toc-pane.reading-toc {
+  position: fixed;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 60;
+  box-shadow: var(--shadow-menu);
+  animation: reading-toc-in var(--motion) ease;
+}
+
+@keyframes reading-toc-in {
+  from { opacity: 0; transform: translateX(-8px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.reading-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  z-index: 70;
+  background: transparent;
+  pointer-events: none;
+}
+
+.reading-progress.hidden,
+.reading-toolbar.hidden {
+  display: none;
+}
+
+.reading-progress-fill {
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width 80ms linear;
+}
+
+.reading-toolbar {
+  position: fixed;
+  top: 14px;
+  right: 18px;
+  z-index: 71;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-menu);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-4px);
+  transition: opacity var(--motion) ease, transform var(--motion) ease;
+}
+
+.reading-toolbar.visible,
+.reading-toolbar:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+.reading-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.reading-tool-btn:hover {
+  background: var(--btn-hover-bg);
+  color: var(--text);
+}
+
+.reading-tool-btn.active {
+  background: var(--btn-active-bg);
+  color: var(--accent);
+}

@@ -46,6 +46,9 @@ export function registerSettingsUi(ctx: AppContext): void {
       sftpDoubleClickAction: ctx.sftpDoubleClickAction,
       sftpMaxConcurrency: ctx.sftpMaxConcurrency,
       sftpShowHidden: ctx.sftpShowHidden,
+      readingFontSize: ctx.readingFontSize,
+      readingWidth: ctx.readingWidth,
+      readingFullscreen: ctx.readingFullscreen,
     });
     schedulePortableStoreSync();
   }
@@ -89,6 +92,11 @@ export function registerSettingsUi(ctx: AppContext): void {
     ctx.setRestoreSession.checked = ctx.restoreSessionEnabled;
     ctx.setMdReader.checked = ctx.mdDefaultReader;
     ctx.setShowToc.checked = ctx.showToc;
+    ctx.setReadingFontSize.value = String(ctx.readingFontSize);
+    ctx.setReadingFontSizeVal.textContent = `${ctx.readingFontSize}px`;
+    ctx.setReadingWidth.value = String(ctx.readingWidth);
+    ctx.setReadingWidthVal.textContent = `${ctx.readingWidth}px`;
+    ctx.setReadingFullscreen.checked = ctx.readingFullscreen;
     ctx.setFontFamily.value = ctx.editorFontFamily;
     ctx.setFontSize.value = String(ctx.editorFontSize);
     ctx.setFontSizeVal.textContent = `${ctx.editorFontSize}px`;
@@ -278,6 +286,22 @@ export function initSettingsUi(ctx: AppContext): void {
     ctx.showToc = ctx.setShowToc.checked;
     persistSetting("showToc", ctx.showToc);
     ctx.syncTocVisibility();
+  };
+  ctx.setReadingFontSize.oninput = () => {
+    ctx.readingFontSize = Number(ctx.setReadingFontSize.value);
+    ctx.setReadingFontSizeVal.textContent = `${ctx.readingFontSize}px`;
+    persistSetting("readingFontSize", ctx.readingFontSize);
+    ctx.applyReadingSettings();
+  };
+  ctx.setReadingWidth.oninput = () => {
+    ctx.readingWidth = Number(ctx.setReadingWidth.value);
+    ctx.setReadingWidthVal.textContent = `${ctx.readingWidth}px`;
+    persistSetting("readingWidth", ctx.readingWidth);
+    ctx.applyReadingSettings();
+  };
+  ctx.setReadingFullscreen.onchange = () => {
+    ctx.readingFullscreen = ctx.setReadingFullscreen.checked;
+    persistSetting("readingFullscreen", ctx.readingFullscreen);
   };
   ctx.setFontFamily.onchange = () => {
     ctx.editorFontFamily = ctx.setFontFamily.value;
