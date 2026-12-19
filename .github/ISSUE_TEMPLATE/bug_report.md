@@ -12,7 +12,7 @@ labels: bug
 2.
 
 ## 环境
-- Stxt 版本：（设置页或标题栏可见，如 v2.1.0）
+- Stxt 版本：（设置页或标题栏可见，如 v2.2.0）
 - Windows 版本：（如 Windows 11 23H2）
 - 安装方式：单文件 exe / 便携 ZIP / MSI
 
