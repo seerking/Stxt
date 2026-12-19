@@ -8,6 +8,14 @@ import { openExternalUrl } from "./ipc/system";
 import { formatError } from "./toast";
 
 export type SshThemeId = "tokyo-night" | "one-dark" | "dracula" | "solarized-light";
+/** 终端主题偏好：auto = 跟随主界面明暗，具体 id = 手动固定。 */
+export type SshThemePreference = "auto" | SshThemeId;
+
+/** auto 时按主界面明暗解析：浅色 Solarized Light，深色 Tokyo Night。 */
+export function resolveSshTheme(pref: SshThemePreference, uiDark: boolean): SshThemeId {
+  if (pref !== "auto") return pref;
+  return uiDark ? "tokyo-night" : "solarized-light";
+}
 
 export const SSH_THEMES: Record<SshThemeId, { label: string; theme: ITheme }> = {
   "tokyo-night": {
@@ -67,7 +75,9 @@ export const SSH_THEMES: Record<SshThemeId, { label: string; theme: ITheme }> = 
       background: "#fdf6e3",
       foreground: "#586e75",
       cursor: "#268bd2",
-      selectionBackground: "rgba(38,139,210,0.22)",
+      cursorAccent: "#fdf6e3",
+      selectionBackground: "rgba(38,139,210,0.28)",
+      selectionInactiveBackground: "rgba(38,139,210,0.16)",
       black: "#073642",
       red: "#dc322f",
       green: "#859900",
@@ -75,7 +85,15 @@ export const SSH_THEMES: Record<SshThemeId, { label: string; theme: ITheme }> = 
       blue: "#268bd2",
       magenta: "#d33682",
       cyan: "#2aa198",
-      white: "#eee8d5",
+      white: "#93a1a1",
+      brightBlack: "#586e75",
+      brightRed: "#cb4b16",
+      brightGreen: "#859900",
+      brightYellow: "#b58900",
+      brightBlue: "#268bd2",
+      brightMagenta: "#d33682",
+      brightCyan: "#2aa198",
+      brightWhite: "#fdf6e3",
     },
   },
 };
