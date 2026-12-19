@@ -25,7 +25,7 @@ pub struct DataDirInfo {
     pub portable: bool,
 }
 
-fn is_dir_writable(dir: &Path) -> bool {
+pub(crate) fn is_dir_writable(dir: &Path) -> bool {
     if fs::create_dir_all(dir).is_err() {
         return false;
     }

@@ -190,29 +190,68 @@ fn fetch_sha256_from_github(agent: &ureq::Agent, sha256_url: &str) -> Result<Str
         .ok_or_else(|| "SHA256SUMS.txt 中未找到 Stxt.exe 的有效校验值".to_string()).map_err(AppError::from)
 }
 
-fn update_part_paths() -> Result<(PathBuf, PathBuf, PathBuf, PathBuf), AppError> {
-    let exe_path = std::env::current_exe().map_err(|e| e.to_string())?;
-    let part_path = exe_path.with_extension("exe.part");
-    let meta_path = exe_path.with_extension("exe.part.meta");
-    let new_path = exe_path.with_extension("exe.new");
-    Ok((exe_path, part_path, meta_path, new_path))
+struct UpdatePaths {
+    exe_path: PathBuf,
+    staging_dir: PathBuf,
+    part_path: PathBuf,
+    meta_path: PathBuf,
+    new_path: PathBuf,
+    needs_elevation: bool,
 }
 
-fn check_exe_dir_writable(exe_path: &Path) -> Result<(), AppError> {
-    let dir = exe_path
+fn update_paths_for(
+    exe_path: PathBuf,
+    fallback_dir: Option<PathBuf>,
+) -> Result<UpdatePaths, AppError> {
+    let exe_dir = exe_path
         .parent()
         .ok_or_else(|| "无法定位程序所在目录".to_string())?;
-    let probe = dir.join(format!(".stxt-upd-probe-{}", std::process::id()));
-    match File::create(&probe) {
-        Ok(_) => {
-            let _ = fs::remove_file(&probe);
-            Ok(())
-        }
-        Err(_) => Err(AppError::from(
-            "当前程序目录无写入权限（例如 Program Files），请以管理员运行或前往 GitHub Releases 手动更新"
-                .to_string(),
-        )),
+    if crate::storage::is_dir_writable(exe_dir) {
+        Ok(UpdatePaths {
+            part_path: exe_path.with_extension("exe.part"),
+            meta_path: exe_path.with_extension("exe.part.meta"),
+            new_path: exe_path.with_extension("exe.new"),
+            staging_dir: exe_dir.to_path_buf(),
+            exe_path,
+            needs_elevation: false,
+        })
+    } else {
+        let base = fallback_dir.unwrap_or_else(|| std::env::temp_dir().join("Stxt"));
+        let staging_dir = base.join("updates");
+        fs::create_dir_all(&staging_dir)
+            .map_err(|e| format!("无法创建更新临时目录 ({}): {e}", staging_dir.display()))?;
+        Ok(UpdatePaths {
+            part_path: staging_dir.join("Stxt.exe.part"),
+            meta_path: staging_dir.join("Stxt.exe.part.meta"),
+            new_path: staging_dir.join("Stxt.exe.new"),
+            staging_dir,
+            exe_path,
+            needs_elevation: true,
+        })
     }
+}
+
+fn resolve_update_paths(app: &tauri::AppHandle) -> Result<UpdatePaths, AppError> {
+    use tauri::Manager;
+    let exe_path = std::env::current_exe().map_err(|e| e.to_string())?;
+    let fallback_dir = app.path().app_data_dir().ok();
+    update_paths_for(exe_path, fallback_dir)
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn build_update_bat(exe_path: &Path, tmp_exe: &Path, needs_elevation: bool) -> String {
+    let exe_s = exe_path.to_string_lossy().replace('%', "%%");
+    let tmp_s = tmp_exe.to_string_lossy().replace('%', "%%");
+    // 提权模式下通过 explorer.exe 拉起，避免更新后继续以管理员权限运行
+    let relaunch = if needs_elevation {
+        format!("start \"\" explorer.exe \"{exe_s}\"")
+    } else {
+        format!("start \"\" \"{exe_s}\"")
+    };
+    // 使用 copy /y 兼容跨盘符替换（例如 %APPDATA% 在 C: 而程序安装在 D:\Program Files）
+    format!(
+        "@echo off\r\nchcp 65001 >nul\r\nset RETRIES=30\r\n:retry\r\ntimeout /t 1 /nobreak >nul\r\ncopy /y \"{tmp_s}\" \"{exe_s}\" >nul 2>&1\r\nif not errorlevel 1 goto done\r\nset /a RETRIES-=1\r\nif %RETRIES% GTR 0 goto retry\r\nexit /b 1\r\n:done\r\ndel /f /q \"{tmp_s}\" >nul 2>&1\r\n{relaunch}\r\ndel \"%~f0\"\r\n"
+    )
 }
 
 #[tauri::command]
@@ -308,14 +347,17 @@ pub async fn check_update(state: tauri::State<'_, UpdateState>) -> Result<Update
 }
 
 #[tauri::command]
-pub fn get_pending_update_progress(download_url: String) -> Result<u64, AppError> {
+pub fn get_pending_update_progress(
+    app: tauri::AppHandle,
+    download_url: String,
+) -> Result<u64, AppError> {
     if !is_allowed_release_url(&download_url, "Stxt.exe") {
         return Ok(0);
     }
-    let (_, part_path, meta_path, _) = update_part_paths()?;
-    if let Ok(saved_url) = fs::read_to_string(&meta_path) {
+    let paths = resolve_update_paths(&app)?;
+    if let Ok(saved_url) = fs::read_to_string(&paths.meta_path) {
         if saved_url.trim() == download_url.trim() {
-            if let Ok(meta) = fs::metadata(&part_path) {
+            if let Ok(meta) = fs::metadata(&paths.part_path) {
                 return Ok(meta.len());
             }
         }
@@ -330,15 +372,18 @@ pub fn pause_update(state: tauri::State<'_, UpdateState>) -> Result<(), AppError
 }
 
 #[tauri::command]
-pub fn cancel_update(state: tauri::State<'_, UpdateState>) -> Result<(), AppError> {
+pub fn cancel_update(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, UpdateState>,
+) -> Result<(), AppError> {
     state.canceled.store(true, Ordering::SeqCst);
     // 仅在下载线程未运行时直接删文件，避免 Windows 上共享句柄锁导致删除失败；
     // 若正在下载，下载循环会立即 drop 文件句柄并负责清理。
     if !state.running.load(Ordering::SeqCst) {
-        if let Ok((_, part_path, meta_path, new_path)) = update_part_paths() {
-            let _ = fs::remove_file(part_path);
-            let _ = fs::remove_file(meta_path);
-            let _ = fs::remove_file(new_path);
+        if let Ok(paths) = resolve_update_paths(&app) {
+            let _ = fs::remove_file(&paths.part_path);
+            let _ = fs::remove_file(&paths.meta_path);
+            let _ = fs::remove_file(&paths.new_path);
         }
     }
     Ok(())
@@ -379,8 +424,13 @@ pub async fn install_update(
         let upd_state = app_handle.state::<UpdateState>();
         let _guard = RunningGuard(&upd_state.running);
 
-        let (exe_path, part_path, meta_path, tmp_exe) = update_part_paths()?;
-        check_exe_dir_writable(&exe_path)?;
+        let paths = resolve_update_paths(&app_handle)?;
+        let exe_path = paths.exe_path;
+        let staging_dir = paths.staging_dir;
+        let part_path = paths.part_path;
+        let meta_path = paths.meta_path;
+        let tmp_exe = paths.new_path;
+        let needs_elevation = paths.needs_elevation;
 
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(12))
@@ -407,20 +457,32 @@ pub async fn install_update(
             fetch_sha256_from_github(&agent, &sums_url)?
         };
 
+        // 若上次已下载并通过校验（例如用户取消了 UAC 提权后重试），直接跳过下载进入替换阶段
+        let already_verified = fs::read_to_string(&meta_path)
+            .ok()
+            .is_some_and(|saved_url| saved_url.trim() == download_url.trim())
+            && tmp_exe.is_file()
+            && sha256_file_hex(&tmp_exe)
+                .ok()
+                .is_some_and(|h| h == expected_sha256);
+
         // 若目标下载链接变化，清理旧断点文件
         let mut existing_len: u64 = 0;
-        if let Ok(saved_url) = fs::read_to_string(&meta_path) {
-            if saved_url.trim() == download_url.trim() {
-                if let Ok(meta) = fs::metadata(&part_path) {
-                    existing_len = meta.len();
+        if !already_verified {
+            let _ = fs::remove_file(&tmp_exe);
+            if let Ok(saved_url) = fs::read_to_string(&meta_path) {
+                if saved_url.trim() == download_url.trim() {
+                    if let Ok(meta) = fs::metadata(&part_path) {
+                        existing_len = meta.len();
+                    }
+                } else {
+                    let _ = fs::remove_file(&part_path);
                 }
             } else {
                 let _ = fs::remove_file(&part_path);
             }
-        } else {
-            let _ = fs::remove_file(&part_path);
+            let _ = fs::write(&meta_path, download_url.trim());
         }
-        let _ = fs::write(&meta_path, download_url.trim());
 
         let candidates: Vec<(String, String)> = match mode.as_str() {
             "mirror" => vec![
@@ -438,7 +500,7 @@ pub async fn install_update(
         let mut downloaded_total = existing_len;
         let mut total_size = expected;
         let mut last_err = String::new();
-        let mut completed = expected > 0 && downloaded_total == expected;
+        let mut completed = already_verified || (expected > 0 && downloaded_total == expected);
 
         if !completed {
             for (source_name, url) in candidates {
@@ -652,44 +714,65 @@ pub async fn install_update(
             return Err(AppError::from(format!("下载更新失败（已保留断点，可重试续传）: {last_err}")));
         }
 
-        // 强制 SHA-256 完整性校验，阻断篡改包与损坏包
-        let actual_sha256 = sha256_file_hex(&part_path)?;
-        if actual_sha256 != expected_sha256 {
-            let _ = fs::remove_file(&part_path);
-            let _ = fs::remove_file(&meta_path);
-            return Err(AppError::from(format!(
-                "安装包 SHA-256 校验失败，已拒绝安装并清理文件（期望 {}...，实际 {}...）",
-                &expected_sha256[..12],
-                &actual_sha256[..12]
-            )));
-        }
+        if !already_verified {
+            // 强制 SHA-256 完整性校验，阻断篡改包与损坏包
+            let actual_sha256 = sha256_file_hex(&part_path)?;
+            if actual_sha256 != expected_sha256 {
+                let _ = fs::remove_file(&part_path);
+                let _ = fs::remove_file(&meta_path);
+                return Err(AppError::from(format!(
+                    "安装包 SHA-256 校验失败，已拒绝安装并清理文件（期望 {}...，实际 {}...）",
+                    &expected_sha256[..12],
+                    &actual_sha256[..12]
+                )));
+            }
 
-        let _ = fs::remove_file(&meta_path);
-        fs::rename(&part_path, &tmp_exe).map_err(|e| format!("准备安装文件失败: {e}"))?;
+            fs::rename(&part_path, &tmp_exe).map_err(|e| format!("准备安装文件失败: {e}"))?;
+        }
 
         #[cfg(target_os = "windows")]
         {
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-            let bat_path = exe_path.with_extension("update.bat");
-            let exe_s = exe_path.to_string_lossy().replace('%', "%%");
-            let tmp_s = tmp_exe.to_string_lossy().replace('%', "%%");
-            let bat = format!(
-                "@echo off\r\nchcp 65001 >nul\r\nset RETRIES=20\r\n:retry\r\ntimeout /t 1 /nobreak >nul\r\nmove /y \"{tmp_s}\" \"{exe_s}\" >nul 2>&1\r\nif not errorlevel 1 goto done\r\nset /a RETRIES-=1\r\nif %RETRIES% GTR 0 goto retry\r\nexit /b 1\r\n:done\r\nstart \"\" \"{exe_s}\"\r\ndel \"%~f0\"\r\n"
-            );
-            fs::write(&bat_path, bat).map_err(|e| e.to_string())?;
-            std::process::Command::new("cmd")
-                .arg("/C")
-                .arg(&bat_path)
-                .creation_flags(CREATE_NO_WINDOW)
-                .spawn()
-                .map_err(|e| e.to_string())?;
+            let bat_path = staging_dir.join("stxt-update.bat");
+            let bat = build_update_bat(&exe_path, &tmp_exe, needs_elevation);
+            fs::write(&bat_path, bat).map_err(|e| format!("写入更新脚本失败: {e}"))?;
+
+            if needs_elevation {
+                let bat_ps = bat_path.to_string_lossy().replace('\'', "''");
+                let ps_cmd = format!(
+                    "try {{ Start-Process -FilePath '{bat_ps}' -Verb RunAs -WindowStyle Hidden -ErrorAction Stop }} catch {{ exit 1 }}"
+                );
+                let status = std::process::Command::new("powershell")
+                    .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_cmd])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .status()
+                    .map_err(|e| format!("请求管理员权限失败: {e}"))?;
+                if !status.success() {
+                    return Err(AppError::from(
+                        "未获得管理员权限（已取消 UAC 授权），未能替换程序文件；安装包已保留，可重试更新"
+                            .to_string(),
+                    ));
+                }
+            } else {
+                std::process::Command::new("cmd")
+                    .arg("/C")
+                    .arg(&bat_path)
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn()
+                    .map_err(|e| format!("启动更新脚本失败: {e}"))?;
+            }
+            let _ = fs::remove_file(&meta_path);
             std::process::exit(0)
         }
 
         #[cfg(not(target_os = "windows"))]
-        Ok("completed".to_string())
+        {
+            let _ = (&exe_path, &staging_dir, needs_elevation);
+            let _ = fs::remove_file(&meta_path);
+            Ok("completed".to_string())
+        }
     })
     .await
     .map_err(|e| format!("更新任务异常: {e}"))?;
@@ -746,5 +829,63 @@ fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210  Stxt.exe
             Some("fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210")
         );
         assert!(parse_sha256_for_asset("short_hash  Stxt.exe", "Stxt.exe").is_none());
+    }
+
+    #[test]
+    fn test_update_paths_writable_dir() {
+        let base = std::env::temp_dir().join(format!("stxt-upd-w-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let exe = base.join("Stxt.exe");
+        let paths = update_paths_for(exe.clone(), None).unwrap();
+        assert!(!paths.needs_elevation);
+        assert_eq!(paths.staging_dir, base);
+        assert_eq!(paths.part_path, exe.with_extension("exe.part"));
+        assert_eq!(paths.meta_path, exe.with_extension("exe.part.meta"));
+        assert_eq!(paths.new_path, exe.with_extension("exe.new"));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_update_paths_readonly_fallback() {
+        use std::os::unix::fs::PermissionsExt;
+        // Skip if running as root where chmod 0o555 is still writable.
+        let base = std::env::temp_dir().join(format!("stxt-upd-ro-{}", std::process::id()));
+        let ro_dir = base.join("program");
+        let fallback = base.join("appdata");
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&ro_dir).unwrap();
+        let mut perms = fs::metadata(&ro_dir).unwrap().permissions();
+        perms.set_mode(0o555);
+        fs::set_permissions(&ro_dir, perms).unwrap();
+
+        if !crate::storage::is_dir_writable(&ro_dir) {
+            let exe = ro_dir.join("Stxt.exe");
+            let paths = update_paths_for(exe, Some(fallback.clone())).unwrap();
+            assert!(paths.needs_elevation);
+            assert_eq!(paths.staging_dir, fallback.join("updates"));
+            assert!(paths.staging_dir.is_dir());
+            assert_eq!(paths.part_path, fallback.join("updates").join("Stxt.exe.part"));
+            assert_eq!(paths.new_path, fallback.join("updates").join("Stxt.exe.new"));
+        }
+
+        let mut restore = fs::metadata(&ro_dir).unwrap().permissions();
+        restore.set_mode(0o755);
+        let _ = fs::set_permissions(&ro_dir, restore);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_build_update_bat() {
+        let exe = Path::new(r"C:\Program Files\Stxt\Stxt.exe");
+        let tmp = Path::new(r"C:\Users\100%\AppData\Roaming\com.stxt.editor\updates\Stxt.exe.new");
+        let elevated = build_update_bat(exe, tmp, true);
+        assert!(elevated.contains(r#"copy /y "C:\Users\100%%\AppData\Roaming\com.stxt.editor\updates\Stxt.exe.new" "C:\Program Files\Stxt\Stxt.exe""#));
+        assert!(elevated.contains(r#"start "" explorer.exe "C:\Program Files\Stxt\Stxt.exe""#));
+
+        let normal = build_update_bat(exe, tmp, false);
+        assert!(normal.contains(r#"start "" "C:\Program Files\Stxt\Stxt.exe""#));
+        assert!(!normal.contains("explorer.exe"));
     }
 }
