@@ -41,6 +41,7 @@ export function createDefaultPdfData(): PdfTabData {
   };
 }
 
+export const PDF_ZOOM_STORAGE_KEY = "stxt_pdf_zoom";
 export const PDF_MIN_SCALE = 0.25;
 export const PDF_MAX_SCALE = 4;
 export const PDF_ZOOM_PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3] as const;

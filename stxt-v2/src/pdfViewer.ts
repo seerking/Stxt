@@ -11,6 +11,7 @@ import {
   findTextMatches,
   fitWidthScale,
   parsePageInput,
+  PDF_ZOOM_STORAGE_KEY,
   stepZoom,
   type PdfTabData,
   type PdfTextMatch,
@@ -19,8 +20,6 @@ import type { TabItem } from "./app/types";
 import { formatError, showToast } from "./toast";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
-
-const PDF_ZOOM_STORAGE_KEY = "stxt_pdf_zoom";
 
 interface PageTextItem {
   str: string;
@@ -82,6 +81,7 @@ export class PdfViewerController {
   private observer: IntersectionObserver | null = null;
   private resizeObserver: ResizeObserver | null = null;
   private passwordCallback: ((password: string) => void) | null = null;
+  private passwordIncorrect = false;
   private searchMatches: PdfTextMatch[] = [];
   private searchIndex = -1;
   private searchSeq = 0;
@@ -111,8 +111,23 @@ export class PdfViewerController {
   // ---------- 标签绑定与文档加载 ----------
 
   public bindTab(tab: TabItem): void {
+    // 若从另一加密 PDF 切走且密码框正打开，保留回调以便切回时继续提示
+    if (this.tab && this.tab.id !== tab.id && this.passwordCallback) {
+      this.pendingPasswords.set(this.tab.id, {
+        callback: this.passwordCallback,
+        incorrect: this.passwordIncorrect,
+      });
+    }
+    this.observer?.disconnect();
+    this.observer = null;
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    for (const r of this.renders.values()) r.cancel();
+    this.renders.clear();
+
     this.tab = tab;
     this.data = tab.pdfData ?? null;
+    this.searchSeq++;
     this.searchMatches = [];
     this.searchIndex = -1;
     this.searchInput.value = "";
@@ -161,12 +176,13 @@ export class PdfViewerController {
       loading: true,
     };
     task.onPassword = (updatePassword: (password: string) => void, reason: number) => {
+      const incorrect = reason === pdfjs.PasswordResponses.INCORRECT_PASSWORD;
       if (this.tab?.id !== tab.id) {
         // 非激活标签的加密文档等切回时再问：先挂起回调
-        this.pendingPasswords.set(tab.id, updatePassword);
+        this.pendingPasswords.set(tab.id, { callback: updatePassword, incorrect });
         return;
       }
-      this.askPassword(updatePassword, reason === pdfjs.PasswordResponses.INCORRECT_PASSWORD);
+      this.askPassword(updatePassword, incorrect);
     };
     task.promise
       .then(async (doc) => {
@@ -203,7 +219,10 @@ export class PdfViewerController {
     return entry;
   }
 
-  private pendingPasswords = new Map<number, (password: string) => void>();
+  private pendingPasswords = new Map<
+    number,
+    { callback: (password: string) => void; incorrect: boolean }
+  >();
 
   private friendlyError(err: unknown): string {
     const name = (err as { name?: string })?.name ?? "";
@@ -235,6 +254,7 @@ export class PdfViewerController {
     this.syncZoomSelect();
     const hasOutline = Boolean(entry.outline && entry.outline.length > 0);
     this.btnOutline.disabled = !hasOutline;
+    this.btnOutline.classList.toggle("active", hasOutline && data.outlineOpen);
     this.outlineEl.classList.toggle("hidden", !(hasOutline && data.outlineOpen));
     if (hasOutline) this.renderOutline(entry.outline!);
     if (entry.error) {
@@ -245,7 +265,7 @@ export class PdfViewerController {
       const pending = this.pendingPasswords.get(this.tab!.id);
       if (pending) {
         this.pendingPasswords.delete(this.tab!.id);
-        this.askPassword(pending, false);
+        this.askPassword(pending.callback, pending.incorrect);
       } else {
         this.showState("正在加载 PDF…");
       }
@@ -621,8 +641,10 @@ export class PdfViewerController {
       .map((m, idx) => ({ m, idx }))
       .filter(({ m }) => m.page === pageNum);
     if (pageMatches.length === 0) return;
+    const seq = this.searchSeq;
     void entry.doc?.getPage(pageNum).then((page) => {
-      if (this.data !== data) return;
+      if (this.data !== data || seq !== this.searchSeq || this.searchMatches.length === 0) return;
+      el.querySelector(".pdf-highlight-layer")?.remove();
       const viewport = page.getViewport({ scale: data.scale });
       const layer = document.createElement("div");
       layer.className = "pdf-highlight-layer";
@@ -689,6 +711,7 @@ export class PdfViewerController {
 
   private askPassword(callback: (password: string) => void, incorrect: boolean): void {
     this.passwordCallback = callback;
+    this.passwordIncorrect = incorrect;
     this.hideState();
     this.passwordBox.classList.remove("hidden");
     const label = this.passwordBox.querySelector(".pdf-password-label");
@@ -704,6 +727,7 @@ export class PdfViewerController {
   private hidePassword(): void {
     this.passwordBox.classList.add("hidden");
     this.passwordCallback = null;
+    this.passwordIncorrect = false;
   }
 
   // ---------- 工具栏与键盘 ----------

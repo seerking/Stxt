@@ -2,7 +2,7 @@ use crate::error::AppError;
 use crate::fs_ops::{detect_image_mime_for_path, font_mime_for_ext, resolve_custom_fonts_dir};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,13 +20,20 @@ struct MediaEntry {
     path: PathBuf,
     mime: &'static str,
     max_bytes: u64,
+    key: String,
+}
+
+#[derive(Default)]
+struct RegistryInner {
+    by_id: HashMap<String, MediaEntry>,
+    id_by_key: HashMap<String, String>,
+    order: VecDeque<String>,
 }
 
 pub struct MediaRegistry {
     token: String,
     next_id: AtomicU64,
-    by_id: Mutex<HashMap<String, MediaEntry>>,
-    id_by_key: Mutex<HashMap<String, String>>,
+    inner: Mutex<RegistryInner>,
 }
 
 impl Default for MediaRegistry {
@@ -57,8 +64,7 @@ impl MediaRegistry {
         Self {
             token,
             next_id: AtomicU64::new(1),
-            by_id: Mutex::new(HashMap::new()),
-            id_by_key: Mutex::new(HashMap::new()),
+            inner: Mutex::new(RegistryInner::default()),
         }
     }
 
@@ -70,37 +76,43 @@ impl MediaRegistry {
 
     pub fn register(&self, prefix: &str, path: PathBuf, mime: &'static str, max_bytes: u64) -> String {
         let key = format!("{prefix}:{}", Self::normalize_key(&path));
-        if let Ok(key_map) = self.id_by_key.lock() {
-            if let Some(existing_id) = key_map.get(&key) {
+        if let Ok(mut inner) = self.inner.lock() {
+            if let Some(existing_id) = inner.id_by_key.get(&key) {
                 return existing_id.clone();
             }
-        }
-
-        let id = format!("{prefix}_{}", self.next_id.fetch_add(1, Ordering::Relaxed));
-        if let (Ok(mut by_id), Ok(mut key_map)) = (self.by_id.lock(), self.id_by_key.lock()) {
-            if by_id.len() >= MAX_REGISTRY_ENTRIES {
-                by_id.clear();
-                key_map.clear();
+            let id = format!("{prefix}_{}", self.next_id.fetch_add(1, Ordering::Relaxed));
+            while inner.by_id.len() >= MAX_REGISTRY_ENTRIES {
+                if let Some(oldest_id) = inner.order.pop_front() {
+                    if let Some(removed) = inner.by_id.remove(&oldest_id) {
+                        inner.id_by_key.remove(&removed.key);
+                    }
+                } else {
+                    break;
+                }
             }
-            by_id.insert(
+            inner.by_id.insert(
                 id.clone(),
                 MediaEntry {
                     path,
                     mime,
                     max_bytes,
+                    key: key.clone(),
                 },
             );
-            key_map.insert(key, id.clone());
+            inner.id_by_key.insert(key, id.clone());
+            inner.order.push_back(id.clone());
+            return id;
         }
-        id
+        format!("{prefix}_{}", self.next_id.fetch_add(1, Ordering::Relaxed))
     }
 
     pub fn lookup(&self, id: &str, token: &str) -> Option<(PathBuf, &'static str, u64)> {
         if token != self.token {
             return None;
         }
-        let guard = self.by_id.lock().ok()?;
+        let guard = self.inner.lock().ok()?;
         guard
+            .by_id
             .get(id)
             .map(|e| (e.path.clone(), e.mime, e.max_bytes))
     }
@@ -351,5 +363,28 @@ mod tests {
             .parse()
             .unwrap();
         assert!(parse_media_request(&bad).is_none());
+    }
+
+    #[test]
+    fn test_media_registry_fifo_eviction() {
+        let reg = MediaRegistry::new();
+        let mut ids = Vec::new();
+        for i in 0..=MAX_REGISTRY_ENTRIES {
+            ids.push(reg.register(
+                "img",
+                PathBuf::from(format!("/tmp/file_{i}.png")),
+                "image/png",
+                MAX_IMAGE_BYTES,
+            ));
+        }
+        let url_first = reg.build_url(&ids[0], 1);
+        let uri_first: http::Uri = url_first.parse().unwrap();
+        let (first_id, tok) = parse_media_request(&uri_first).unwrap();
+        assert!(reg.lookup(&first_id, &tok).is_none());
+
+        let url_last = reg.build_url(ids.last().unwrap(), 1);
+        let uri_last: http::Uri = url_last.parse().unwrap();
+        let (last_id, tok2) = parse_media_request(&uri_last).unwrap();
+        assert!(reg.lookup(&last_id, &tok2).is_some());
     }
 }
