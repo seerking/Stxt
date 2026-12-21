@@ -6,6 +6,12 @@ use std::time::Duration;
 const GIST_FILENAME: &str = "stxt-vault-backup.json";
 const GIST_DESCRIPTION: &str = "Stxt Encrypted Site Vault Backup (Argon2id + AES-256-GCM)";
 const USER_AGENT: &str = "Stxt";
+const DEVICE_CODE_URL: &str = "https://github.com/login/device/code";
+const DEVICE_TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
+const DEVICE_GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:device_code";
+/// Public GitHub OAuth App Client ID (Device Flow enabled, no client_secret required).
+/// Can be overridden at build time via `STXT_GITHUB_CLIENT_ID`.
+const DEFAULT_GITHUB_CLIENT_ID: &str = "Ov23li2UpLZEueEDwI0i";
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct GitHubUserProfile {
@@ -20,9 +26,37 @@ pub struct GitHubBackupResult {
     pub updated_at: String,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct GitHubDeviceStartResult {
+    pub device_code: String,
+    pub user_code: String,
+    pub verification_uri: String,
+    pub expires_in: u64,
+    pub interval: u64,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum GitHubDevicePollResult {
+    Ok { access_token: String },
+    Pending { interval: Option<u64> },
+    SlowDown { interval: Option<u64> },
+    Expired,
+    Denied,
+}
+
+#[derive(Deserialize)]
+struct DeviceTokenRawResponse {
+    access_token: Option<String>,
+    error: Option<String>,
+    error_description: Option<String>,
+    interval: Option<u64>,
+}
+
 #[derive(Deserialize)]
 struct GistListEntry {
     id: String,
+    updated_at: Option<String>,
     files: Option<HashMap<String, serde_json::Value>>,
 }
 
@@ -45,10 +79,57 @@ fn make_agent() -> ureq::Agent {
         .build()
 }
 
+fn resolve_client_id(override_id: Option<&str>) -> Result<String, AppError> {
+    if let Some(id) = override_id.map(str::trim).filter(|s| !s.is_empty()) {
+        return Ok(id.to_string());
+    }
+    if let Some(id) = option_env!("STXT_GITHUB_CLIENT_ID")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Ok(id.to_string());
+    }
+    let default_id = DEFAULT_GITHUB_CLIENT_ID.trim();
+    if !default_id.is_empty() {
+        return Ok(default_id.to_string());
+    }
+    Err(AppError::from(
+        "当前版本尚未配置 GitHub OAuth Client ID，请先在下方使用已有令牌登录或配置 STXT_GITHUB_CLIENT_ID".to_string(),
+    ))
+}
+
+fn parse_device_poll_response(raw: DeviceTokenRawResponse) -> Result<GitHubDevicePollResult, AppError> {
+    if let Some(token) = raw.access_token.filter(|s| !s.trim().is_empty()) {
+        return Ok(GitHubDevicePollResult::Ok {
+            access_token: token,
+        });
+    }
+    match raw.error.as_deref() {
+        Some("authorization_pending") => Ok(GitHubDevicePollResult::Pending {
+            interval: raw.interval,
+        }),
+        Some("slow_down") => Ok(GitHubDevicePollResult::SlowDown {
+            interval: raw.interval,
+        }),
+        Some("expired_token") => Ok(GitHubDevicePollResult::Expired),
+        Some("access_denied") => Ok(GitHubDevicePollResult::Denied),
+        Some(code) => {
+            let desc = raw.error_description.unwrap_or_default();
+            let msg = if desc.is_empty() {
+                format!("GitHub 授权失败 ({code})")
+            } else {
+                format!("GitHub 授权失败 ({code}): {desc}")
+            };
+            Err(AppError::from(msg))
+        }
+        None => Err(AppError::from("GitHub 返回了无法识别的授权响应".to_string())),
+    }
+}
+
 fn map_ureq_err(prefix: &str, err: ureq::Error) -> AppError {
     match err {
         ureq::Error::Status(401, _) => {
-            AppError::from("GitHub 令牌无效或已过期，请重新生成并粘贴".to_string())
+            AppError::from("GitHub 令牌无效或已过期，请重新登录".to_string())
         }
         ureq::Error::Status(403, _) => {
             AppError::from("GitHub 令牌权限不足，请确认已勾选 gist 权限".to_string())
@@ -58,7 +139,7 @@ fn map_ureq_err(prefix: &str, err: ureq::Error) -> AppError {
     }
 }
 
-fn find_backup_gist_id(agent: &ureq::Agent, token: &str) -> Result<Option<String>, AppError> {
+fn find_backup_gist(agent: &ureq::Agent, token: &str) -> Result<Option<GitHubBackupResult>, AppError> {
     let resp = agent
         .get("https://api.github.com/gists?per_page=50")
         .set("Authorization", &format!("Bearer {token}"))
@@ -77,7 +158,68 @@ fn find_backup_gist_id(agent: &ureq::Agent, token: &str) -> Result<Option<String
                 .map(|f| f.contains_key(GIST_FILENAME))
                 .unwrap_or(false)
         })
-        .map(|g| g.id))
+        .map(|g| GitHubBackupResult {
+            gist_id: g.id,
+            updated_at: g.updated_at.unwrap_or_default(),
+        }))
+}
+
+#[tauri::command]
+pub async fn github_device_start(
+    client_id: Option<String>,
+) -> Result<GitHubDeviceStartResult, AppError> {
+    let resolved_id = resolve_client_id(client_id.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let agent = make_agent();
+        let body = serde_json::json!({
+            "client_id": resolved_id,
+            "scope": "gist",
+        });
+        let resp = agent
+            .post(DEVICE_CODE_URL)
+            .set("Accept", "application/json")
+            .set("User-Agent", USER_AGENT)
+            .send_json(body)
+            .map_err(|e| map_ureq_err("发起 GitHub 设备授权失败", e))?;
+        let started: GitHubDeviceStartResult = resp
+            .into_json()
+            .map_err(|e| AppError::from(format!("解析 GitHub 授权码失败: {e}")))?;
+        Ok(started)
+    })
+    .await
+    .map_err(|e| AppError::from(format!("任务执行失败: {e}")))?
+}
+
+#[tauri::command]
+pub async fn github_device_poll(
+    device_code: String,
+    client_id: Option<String>,
+) -> Result<GitHubDevicePollResult, AppError> {
+    let device_code = device_code.trim().to_string();
+    if device_code.is_empty() {
+        return Err(AppError::from("device_code 不能为空".to_string()));
+    }
+    let resolved_id = resolve_client_id(client_id.as_deref())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let agent = make_agent();
+        let body = serde_json::json!({
+            "client_id": resolved_id,
+            "device_code": device_code,
+            "grant_type": DEVICE_GRANT_TYPE,
+        });
+        let resp = agent
+            .post(DEVICE_TOKEN_URL)
+            .set("Accept", "application/json")
+            .set("User-Agent", USER_AGENT)
+            .send_json(body)
+            .map_err(|e| map_ureq_err("轮询 GitHub 授权状态失败", e))?;
+        let raw: DeviceTokenRawResponse = resp
+            .into_json()
+            .map_err(|e| AppError::from(format!("解析 GitHub 授权结果失败: {e}")))?;
+        parse_device_poll_response(raw)
+    })
+    .await
+    .map_err(|e| AppError::from(format!("任务执行失败: {e}")))?
 }
 
 #[tauri::command]
@@ -105,6 +247,20 @@ pub async fn github_fetch_user(token: String) -> Result<GitHubUserProfile, AppEr
 }
 
 #[tauri::command]
+pub async fn github_gist_check(token: String) -> Result<Option<GitHubBackupResult>, AppError> {
+    let token = token.trim().to_string();
+    if token.is_empty() {
+        return Err(AppError::from("请先登录 GitHub".to_string()));
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let agent = make_agent();
+        find_backup_gist(&agent, &token)
+    })
+    .await
+    .map_err(|e| AppError::from(format!("任务执行失败: {e}")))?
+}
+
+#[tauri::command]
 pub async fn github_gist_backup(
     token: String,
     content: String,
@@ -115,7 +271,7 @@ pub async fn github_gist_backup(
     }
     tauri::async_runtime::spawn_blocking(move || {
         let agent = make_agent();
-        let existing_id = find_backup_gist_id(&agent, &token)?;
+        let existing_id = find_backup_gist(&agent, &token)?.map(|g| g.gist_id);
         let body = serde_json::json!({
             "description": GIST_DESCRIPTION,
             "public": false,
@@ -156,7 +312,8 @@ pub async fn github_gist_restore(token: String) -> Result<String, AppError> {
     }
     tauri::async_runtime::spawn_blocking(move || {
         let agent = make_agent();
-        let gist_id = find_backup_gist_id(&agent, &token)?
+        let gist_id = find_backup_gist(&agent, &token)?
+            .map(|g| g.gist_id)
             .ok_or_else(|| AppError::from("未在当前 GitHub 账号下找到 Stxt 加密备份 Gist".to_string()))?;
         let resp = agent
             .get(&format!("https://api.github.com/gists/{gist_id}"))
@@ -177,4 +334,84 @@ pub async fn github_gist_restore(token: String) -> Result<String, AppError> {
     })
     .await
     .map_err(|e| AppError::from(format!("任务执行失败: {e}")))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_resolve_client_id_override() {
+        let id = resolve_client_id(Some("  Ov23liTestId  ")).unwrap();
+        assert_eq!(id, "Ov23liTestId");
+    }
+
+    #[test]
+    fn test_parse_device_poll_ok() {
+        let res = parse_device_poll_response(DeviceTokenRawResponse {
+            access_token: Some("gho_abc123".to_string()),
+            error: None,
+            error_description: None,
+            interval: None,
+        })
+        .unwrap();
+        assert_eq!(
+            res,
+            GitHubDevicePollResult::Ok {
+                access_token: "gho_abc123".to_string()
+            }
+        );
+    }
+
+    #[test]
+    fn test_parse_device_poll_states() {
+        let pending = parse_device_poll_response(DeviceTokenRawResponse {
+            access_token: None,
+            error: Some("authorization_pending".to_string()),
+            error_description: None,
+            interval: Some(5),
+        })
+        .unwrap();
+        assert_eq!(pending, GitHubDevicePollResult::Pending { interval: Some(5) });
+
+        let slow = parse_device_poll_response(DeviceTokenRawResponse {
+            access_token: None,
+            error: Some("slow_down".to_string()),
+            error_description: None,
+            interval: Some(10),
+        })
+        .unwrap();
+        assert_eq!(slow, GitHubDevicePollResult::SlowDown { interval: Some(10) });
+
+        let expired = parse_device_poll_response(DeviceTokenRawResponse {
+            access_token: None,
+            error: Some("expired_token".to_string()),
+            error_description: None,
+            interval: None,
+        })
+        .unwrap();
+        assert_eq!(expired, GitHubDevicePollResult::Expired);
+
+        let denied = parse_device_poll_response(DeviceTokenRawResponse {
+            access_token: None,
+            error: Some("access_denied".to_string()),
+            error_description: None,
+            interval: None,
+        })
+        .unwrap();
+        assert_eq!(denied, GitHubDevicePollResult::Denied);
+    }
+
+    #[test]
+    fn test_parse_device_poll_error() {
+        let err = parse_device_poll_response(DeviceTokenRawResponse {
+            access_token: None,
+            error: Some("incorrect_client_credentials".to_string()),
+            error_description: Some("bad client id".to_string()),
+            interval: None,
+        })
+        .unwrap_err();
+        assert!(err.to_string().contains("incorrect_client_credentials"));
+        assert!(err.to_string().contains("bad client id"));
+    }
 }

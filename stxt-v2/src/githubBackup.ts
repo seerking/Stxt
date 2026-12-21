@@ -62,6 +62,50 @@ export async function fetchGitHubUser(token: string): Promise<GitHubUserProfile>
   return profile;
 }
 
+export interface GitHubDeviceStartResult {
+  device_code: string;
+  user_code: string;
+  verification_uri: string;
+  expires_in: number;
+  interval: number;
+}
+
+export type GitHubDevicePollResult =
+  | { status: "ok"; access_token: string }
+  | { status: "pending"; interval?: number | null }
+  | { status: "slow_down"; interval?: number | null }
+  | { status: "expired" }
+  | { status: "denied" };
+
+export async function startGitHubDeviceFlow(
+  clientId?: string,
+): Promise<GitHubDeviceStartResult> {
+  return invoke<GitHubDeviceStartResult>("github_device_start", {
+    clientId: clientId?.trim() || null,
+  });
+}
+
+export async function pollGitHubDeviceFlow(
+  deviceCode: string,
+  clientId?: string,
+): Promise<GitHubDevicePollResult> {
+  return invoke<GitHubDevicePollResult>("github_device_poll", {
+    deviceCode,
+    clientId: clientId?.trim() || null,
+  });
+}
+
+export async function checkGistBackup(
+  token: string,
+): Promise<{ gistId: string; updatedAt: string } | null> {
+  const data = await invoke<{ gist_id: string; updated_at: string } | null>(
+    "github_gist_check",
+    { token },
+  );
+  if (!data) return null;
+  return { gistId: data.gist_id, updatedAt: data.updated_at };
+}
+
 export async function backupVaultToGist(
   token: string,
   encryptedVaultJson: string,
