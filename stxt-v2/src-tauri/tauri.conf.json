@@ -31,5 +31,10 @@
     "icon": [
       "../../assets/stxt.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEUyNTkwNzY3N0Y0Qjc5MzgKUldRNGVVdC9ad2RaNGlYUE5xdThTdnh3L3JVMEE5dHNCbmYrZFRJT3FKcUZMUjQ1TTM5QTlwQUMK"
+    }
   }
 }
