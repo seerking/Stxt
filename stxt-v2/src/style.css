@@ -4300,3 +4300,201 @@ body.reading-mode .status-bar {
   color: #a9c7ff;
   background: rgba(122, 162, 247, 0.16);
 }
+
+/* SSH 快捷命令面板 */
+.ssh-qc-drawer {
+  width: 280px;
+  flex-shrink: 0;
+  border-left: 1px solid #262c3a;
+  background: var(--surface, #141821);
+  color: var(--text, #c8d0e0);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.ssh-qc-drawer.hidden {
+  display: none;
+}
+.ssh-qc-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border, #262c3a);
+  gap: 6px;
+}
+.ssh-qc-title {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ssh-qc-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.ssh-qc-search-wrap {
+  padding: 8px 10px 4px;
+}
+.ssh-qc-groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 4px 10px 8px;
+  border-bottom: 1px solid var(--border, #262c3a);
+}
+.ssh-qc-chip {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border, #2d3548);
+  background: var(--panel, transparent);
+  color: var(--muted, #8a94a8);
+  cursor: pointer;
+}
+.ssh-qc-chip.active {
+  border-color: var(--accent, #7aa2f7);
+  color: var(--accent, #a9c7ff);
+  background: rgba(122, 162, 247, 0.14);
+}
+.ssh-qc-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ssh-qc-item {
+  position: relative;
+  border: 1px solid var(--border, #262c3a);
+  border-radius: var(--radius-sm, 6px);
+  padding: 7px 8px;
+  background: var(--panel, rgba(255, 255, 255, 0.02));
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+.ssh-qc-item:hover {
+  border-color: var(--accent, #7aa2f7);
+  background: rgba(122, 162, 247, 0.08);
+}
+.ssh-qc-item.pinned {
+  border-left: 2px solid var(--accent, #7aa2f7);
+}
+.ssh-qc-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 3px;
+}
+.ssh-qc-item-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ssh-qc-badge {
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(122, 162, 247, 0.15);
+  color: #7aa2f7;
+  flex-shrink: 0;
+}
+.ssh-qc-badge.danger {
+  background: rgba(247, 118, 142, 0.18);
+  color: var(--danger, #f7768e);
+}
+.ssh-qc-item-cmd {
+  display: block;
+  font-size: 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--muted, #8a94a8);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.ssh-qc-hover-actions {
+  display: none;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 6px;
+}
+.ssh-qc-item:hover .ssh-qc-hover-actions {
+  display: flex;
+}
+.ssh-qc-del-btn {
+  color: var(--danger, #f7768e) !important;
+}
+.ssh-qc-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.48);
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.ssh-qc-modal {
+  width: 100%;
+  max-width: 420px;
+  background: var(--surface, #1a1f2b);
+  border: 1px solid var(--border, #2e3648);
+  border-radius: 10px;
+  padding: 16px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+  color: var(--text);
+}
+.ssh-qc-modal-title {
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+.ssh-qc-modal-code {
+  display: block;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.25);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.ssh-qc-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ssh-qc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+.ssh-qc-field.hidden {
+  display: none;
+}
+.ssh-qc-field input,
+.ssh-qc-field textarea,
+.ssh-qc-field select {
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+}
+.ssh-qc-row {
+  display: flex;
+  gap: 8px;
+}
+.ssh-qc-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+

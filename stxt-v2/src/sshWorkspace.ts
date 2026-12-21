@@ -140,6 +140,7 @@ export function initSshWorkspace(rootEl: HTMLElement): SshWorkspaceController {
         </div>
         <div class="ssh-ws-tabbar-tools">
           <button id="ssh-ws-split-btn" class="ssh-ws-tool-btn" type="button" title="左右分屏显示两个终端">分屏</button>
+          <button id="ssh-ws-cmd-btn" class="ssh-ws-tool-btn" type="button" title="快捷命令面板">快捷命令</button>
           <button id="ssh-ws-mon-btn" class="ssh-ws-tool-btn" type="button" title="无 Agent 实时监控面板">监控</button>
           <button id="ssh-ws-reconnect-btn" class="ssh-ws-tool-btn hidden" type="button" title="重新连接当前终端">重连</button>
           <button id="ssh-ws-find-btn" class="ssh-ws-tool-btn" type="button" title="终端内查找 (Ctrl+Shift+F)">查找</button>
@@ -159,6 +160,7 @@ export function initSshWorkspace(rootEl: HTMLElement): SshWorkspaceController {
       </div>
       <div class="ssh-ws-body-row">
         <div id="ssh-ws-viewport" class="ssh-ws-viewport" style="flex:1;min-width:0;"></div>
+        <aside id="ssh-ws-cmd-drawer" class="ssh-qc-drawer hidden"></aside>
         <aside id="ssh-ws-mon-drawer" class="ssh-mon-drawer hidden"></aside>
       </div>
     </div>
@@ -169,6 +171,8 @@ export function initSshWorkspace(rootEl: HTMLElement): SshWorkspaceController {
   const sideHostsPanel = rootEl.querySelector("#ssh-ws-side-hosts-panel") as HTMLElement;
   const sideSnipsPanel = rootEl.querySelector("#ssh-ws-side-snips-panel") as HTMLElement;
   const splitBtn = rootEl.querySelector("#ssh-ws-split-btn") as HTMLButtonElement;
+  const cmdBtn = rootEl.querySelector("#ssh-ws-cmd-btn") as HTMLButtonElement;
+  const cmdDrawer = rootEl.querySelector("#ssh-ws-cmd-drawer") as HTMLElement;
   const monBtn = rootEl.querySelector("#ssh-ws-mon-btn") as HTMLButtonElement;
   const monDrawer = rootEl.querySelector("#ssh-ws-mon-drawer") as HTMLElement;
 
@@ -337,6 +341,63 @@ export function initSshWorkspace(rootEl: HTMLElement): SshWorkspaceController {
       if (t.container.style.display !== "none") t.instance?.fit();
     }
   };
+
+  let quickCmdController: import("./sshQuickCommands").QuickCommandsPanelController | null = null;
+  let quickCmdOpen = false;
+  const setQuickCmdOpen = (open: boolean, persist = true) => {
+    quickCmdOpen = open;
+    cmdBtn.classList.toggle("active", open);
+    cmdDrawer.classList.toggle("hidden", !open);
+    if (persist) {
+      void import("./sshQuickCommands").then(({ saveQuickCommandsDrawerOpen }) => {
+        saveQuickCommandsDrawerOpen(open);
+      });
+    }
+    if (open) {
+      if (!quickCmdController) {
+        void import("./sshQuickCommands").then(({ mountSshQuickCommandsPanel }) => {
+          quickCmdController = mountSshQuickCommandsPanel(cmdDrawer, {
+            onSendActive: (payload) => {
+              const active = getActiveTab();
+              if (!active?.instance || active.status !== "connected") return false;
+              active.instance.sendText(payload);
+              active.instance.focus();
+              return true;
+            },
+            onClose: () => setQuickCmdOpen(false),
+            getActiveHostId: () => {
+              const active = getActiveTab();
+              const host = active?.params.host;
+              if (!host) return "";
+              const found = cachedHosts.find(
+                (h) => h.host === host && h.port === (active?.params.port ?? 22),
+              );
+              return found?.id ?? `${host}:${active?.params.port ?? 22}`;
+            },
+            getHosts: () =>
+              cachedHosts.map((h) => ({
+                id: h.id,
+                label: h.name || `${h.username}@${h.host}:${h.port}`,
+              })),
+          });
+        });
+      } else {
+        quickCmdController.refresh();
+      }
+    }
+    for (const t of tabs) {
+      if (t.container.style.display !== "none") t.instance?.fit();
+    }
+  };
+
+  cmdBtn.onclick = () => setQuickCmdOpen(!quickCmdOpen);
+  try {
+    if (localStorage.getItem("stxt.ssh.quickCommands.drawerOpen") === "1") {
+      setQuickCmdOpen(true, false);
+    }
+  } catch {
+    // ignore storage errors
+  }
 
   const openSearchBar = () => {
     searchBar.classList.remove("hidden");

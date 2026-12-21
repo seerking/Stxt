@@ -287,11 +287,23 @@ export function openSshSyncModal(onRestored?: () => void): void {
     remotePullBtn.textContent = "拉取中...";
     try {
       const rawJson = await restoreVaultFromGist(token);
-      await sshApi.vaultImportRaw(rawJson);
+      let vaultJson = rawJson;
+      try {
+        const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+        if (parsed && typeof parsed === "object" && Array.isArray(parsed.quick_commands)) {
+          const { saveQuickCommands } = await import("./sshQuickCommands");
+          saveQuickCommands(parsed.quick_commands as import("./sshQuickCommands").SshQuickCommand[]);
+          const { quick_commands: _qc, ...rest } = parsed;
+          vaultJson = JSON.stringify(rest);
+        }
+      } catch {
+        // keep original rawJson if parsing fails
+      }
+      await sshApi.vaultImportRaw(vaultJson);
       setLastSync(new Date().toISOString());
       syncUi();
       onRestored?.();
-      showToast("已从私有 Gist 恢复密文，请输入主密码解锁", "success", 2600);
+      showToast("已从私有 Gist 恢复密文与快捷命令，请输入主密码解锁", "success", 2600);
       closeModal();
     } catch (e) {
       showErr(formatError(e));
@@ -438,7 +450,16 @@ export function openSshSyncModal(onRestored?: () => void): void {
     backupBtn.textContent = hasRemoteBackup ? "覆盖备份中..." : "备份中...";
     try {
       const rawJson = await sshApi.vaultExportRaw();
-      const res = await backupVaultToGist(token, rawJson);
+      let payload = rawJson;
+      try {
+        const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+        const { loadQuickCommands } = await import("./sshQuickCommands");
+        parsed.quick_commands = loadQuickCommands();
+        payload = JSON.stringify(parsed);
+      } catch {
+        // fallback to raw vault JSON
+      }
+      const res = await backupVaultToGist(token, payload);
       setLastSync(res.updatedAt || new Date().toISOString());
       hasRemoteBackup = true;
       syncUi();
