@@ -109,14 +109,23 @@ export async function checkGistBackup(
 export async function backupVaultToGist(
   token: string,
   encryptedVaultJson: string,
-): Promise<{ gistId: string; updatedAt: string }> {
-  const data = await invoke<{ gist_id: string; updated_at: string }>(
-    "github_gist_backup",
-    { token, content: encryptedVaultJson },
-  );
-  return { gistId: data.gist_id, updatedAt: data.updated_at };
+): Promise<{ gistId: string; updatedAt: string; deletedCount: number }> {
+  const data = await invoke<{
+    gist_id: string;
+    updated_at: string;
+    deleted_count?: number;
+  }>("github_gist_backup", { token, content: encryptedVaultJson });
+  return {
+    gistId: data.gist_id,
+    updatedAt: data.updated_at,
+    deletedCount: data.deleted_count ?? 0,
+  };
 }
 
 export async function restoreVaultFromGist(token: string): Promise<string> {
   return invoke<string>("github_gist_restore", { token });
+}
+
+export async function deleteGistBackup(token: string): Promise<number> {
+  return invoke<number>("github_gist_delete", { token });
 }
