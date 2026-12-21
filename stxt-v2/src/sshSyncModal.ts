@@ -1,6 +1,7 @@
 import {
   backupVaultToGist,
   checkGistBackup,
+  deleteGistBackup,
   fetchGitHubUser,
   getSavedGitHubToken,
   getSavedGitHubUser,
@@ -115,9 +116,10 @@ export function openSshSyncModal(onRestored?: () => void): void {
         </div>
 
         <div id="ssh-sync-actions" style="display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center;">
-          <div style="display:flex;gap:8px;">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button id="ssh-sync-backup-btn" class="tool-btn primary" type="button">立即加密备份</button>
             <button id="ssh-sync-restore-btn" class="tool-btn" type="button">从云端恢复</button>
+            <button id="ssh-sync-delete-btn" class="tool-btn danger hidden" type="button">删除云端存档</button>
           </div>
           <button id="ssh-sync-logout-btn" class="tool-btn danger hidden" type="button">退出登录</button>
         </div>
@@ -145,11 +147,13 @@ export function openSshSyncModal(onRestored?: () => void): void {
   const patSaveBtn = backdrop.querySelector("#ssh-sync-pat-save") as HTMLButtonElement;
   const backupBtn = backdrop.querySelector("#ssh-sync-backup-btn") as HTMLButtonElement;
   const restoreBtn = backdrop.querySelector("#ssh-sync-restore-btn") as HTMLButtonElement;
+  const deleteBtn = backdrop.querySelector("#ssh-sync-delete-btn") as HTMLButtonElement;
   const logoutBtn = backdrop.querySelector("#ssh-sync-logout-btn") as HTMLButtonElement;
   const errEl = backdrop.querySelector("#ssh-sync-error") as HTMLElement;
 
   let pollTimer: number | null = null;
   let closed = false;
+  let hasRemoteBackup = false;
   let currentVerificationUri = "https://github.com/login/device";
   let currentUserCode = "";
 
@@ -220,7 +224,9 @@ export function openSshSyncModal(onRestored?: () => void): void {
       authStatusEl.appendChild(meta);
       loginBox.classList.add("hidden");
       backupBtn.disabled = false;
+      backupBtn.textContent = hasRemoteBackup ? "覆盖云端存档" : "立即加密备份";
       restoreBtn.disabled = false;
+      deleteBtn.classList.toggle("hidden", !hasRemoteBackup);
       logoutBtn.classList.remove("hidden");
     } else {
       const text = document.createElement("div");
@@ -228,8 +234,11 @@ export function openSshSyncModal(onRestored?: () => void): void {
       authStatusEl.appendChild(text);
       loginBox.classList.remove("hidden");
       remoteBanner.classList.add("hidden");
+      hasRemoteBackup = false;
       backupBtn.disabled = true;
+      backupBtn.textContent = "立即加密备份";
       restoreBtn.disabled = true;
+      deleteBtn.classList.add("hidden");
       logoutBtn.classList.add("hidden");
     }
   };
@@ -237,13 +246,18 @@ export function openSshSyncModal(onRestored?: () => void): void {
   const inspectCloudBackup = async (token: string) => {
     try {
       const found = await checkGistBackup(token);
-      if (closed || !found) {
+      if (closed) return;
+      if (!found) {
+        hasRemoteBackup = false;
         remoteBanner.classList.add("hidden");
+        syncUi();
         return;
       }
+      hasRemoteBackup = true;
       const ts = found.updatedAt ? new Date(found.updatedAt).toLocaleString() : "未知时间";
-      remoteText.textContent = `检测到云端已有加密备份（更新于 ${ts}），可直接拉取到本机。`;
+      remoteText.textContent = `检测到云端已有加密备份（更新于 ${ts}），可直接拉取到本机，或点击“覆盖云端存档”替换为当前主机库。`;
       remoteBanner.classList.remove("hidden");
+      syncUi();
     } catch {
       // silent best-effort check
     }
@@ -411,20 +425,70 @@ export function openSshSyncModal(onRestored?: () => void): void {
     clearErr();
     const token = getSavedGitHubToken();
     if (!token) return;
+    if (
+      hasRemoteBackup &&
+      !window.confirm(
+        "云端已存在旧备份，本次上传将创建新存档并彻底删除旧存档（含历史版本），确定覆盖？",
+      )
+    ) {
+      return;
+    }
     backupBtn.disabled = true;
-    backupBtn.textContent = "备份中...";
+    deleteBtn.disabled = true;
+    backupBtn.textContent = hasRemoteBackup ? "覆盖备份中..." : "备份中...";
     try {
       const rawJson = await sshApi.vaultExportRaw();
       const res = await backupVaultToGist(token, rawJson);
       setLastSync(res.updatedAt || new Date().toISOString());
+      hasRemoteBackup = true;
       syncUi();
       remoteBanner.classList.add("hidden");
-      showToast("已加密备份 SSH 主机库到私有 Gist", "success", 2200);
+      const msg =
+        res.deletedCount > 0
+          ? `已覆盖备份到私有 Gist（已删除 ${res.deletedCount} 个旧存档）`
+          : "已加密备份 SSH 主机库到私有 Gist";
+      showToast(msg, "success", 2400);
     } catch (e) {
       showErr(formatError(e));
     } finally {
       backupBtn.disabled = false;
-      backupBtn.textContent = "立即加密备份";
+      deleteBtn.disabled = false;
+      syncUi();
+    }
+  };
+
+  deleteBtn.onclick = async () => {
+    clearErr();
+    const token = getSavedGitHubToken();
+    if (!token) return;
+    if (
+      !window.confirm(
+        "确定彻底删除 GitHub 云端的所有 Stxt 加密存档（含历史版本）？不会影响本机数据。",
+      )
+    ) {
+      return;
+    }
+    deleteBtn.disabled = true;
+    backupBtn.disabled = true;
+    deleteBtn.textContent = "删除中...";
+    try {
+      const deletedCount = await deleteGistBackup(token);
+      hasRemoteBackup = false;
+      remoteBanner.classList.add("hidden");
+      syncUi();
+      showToast(
+        deletedCount > 0
+          ? `已删除云端 ${deletedCount} 个加密存档`
+          : "云端没有找到可删除的存档",
+        "info",
+        2200,
+      );
+    } catch (e) {
+      showErr(formatError(e));
+    } finally {
+      deleteBtn.disabled = false;
+      backupBtn.disabled = false;
+      deleteBtn.textContent = "删除云端存档";
     }
   };
 

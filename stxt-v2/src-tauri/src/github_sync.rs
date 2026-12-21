@@ -24,6 +24,8 @@ pub struct GitHubUserProfile {
 pub struct GitHubBackupResult {
     pub gist_id: String,
     pub updated_at: String,
+    #[serde(default)]
+    pub deleted_count: usize,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -139,9 +141,12 @@ fn map_ureq_err(prefix: &str, err: ureq::Error) -> AppError {
     }
 }
 
-fn find_backup_gist(agent: &ureq::Agent, token: &str) -> Result<Option<GitHubBackupResult>, AppError> {
+fn find_all_backup_gists(
+    agent: &ureq::Agent,
+    token: &str,
+) -> Result<Vec<GitHubBackupResult>, AppError> {
     let resp = agent
-        .get("https://api.github.com/gists?per_page=50")
+        .get("https://api.github.com/gists?per_page=100")
         .set("Authorization", &format!("Bearer {token}"))
         .set("Accept", "application/vnd.github+json")
         .set("User-Agent", USER_AGENT)
@@ -150,9 +155,9 @@ fn find_backup_gist(agent: &ureq::Agent, token: &str) -> Result<Option<GitHubBac
     let gists: Vec<GistListEntry> = resp
         .into_json()
         .map_err(|e| AppError::from(format!("解析 Gist 列表失败: {e}")))?;
-    Ok(gists
+    let mut matches: Vec<GitHubBackupResult> = gists
         .into_iter()
-        .find(|g| {
+        .filter(|g| {
             g.files
                 .as_ref()
                 .map(|f| f.contains_key(GIST_FILENAME))
@@ -161,7 +166,26 @@ fn find_backup_gist(agent: &ureq::Agent, token: &str) -> Result<Option<GitHubBac
         .map(|g| GitHubBackupResult {
             gist_id: g.id,
             updated_at: g.updated_at.unwrap_or_default(),
-        }))
+            deleted_count: 0,
+        })
+        .collect();
+    matches.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    Ok(matches)
+}
+
+fn find_backup_gist(agent: &ureq::Agent, token: &str) -> Result<Option<GitHubBackupResult>, AppError> {
+    Ok(find_all_backup_gists(agent, token)?.into_iter().next())
+}
+
+fn delete_gist(agent: &ureq::Agent, token: &str, gist_id: &str) -> Result<(), AppError> {
+    agent
+        .delete(&format!("https://api.github.com/gists/{gist_id}"))
+        .set("Authorization", &format!("Bearer {token}"))
+        .set("Accept", "application/vnd.github+json")
+        .set("User-Agent", USER_AGENT)
+        .call()
+        .map_err(|e| map_ureq_err("删除旧 Gist 存档失败", e))?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -271,7 +295,10 @@ pub async fn github_gist_backup(
     }
     tauri::async_runtime::spawn_blocking(move || {
         let agent = make_agent();
-        let existing_id = find_backup_gist(&agent, &token)?.map(|g| g.gist_id);
+        let old_ids: Vec<String> = find_all_backup_gists(&agent, &token)?
+            .into_iter()
+            .map(|g| g.gist_id)
+            .collect();
         let body = serde_json::json!({
             "description": GIST_DESCRIPTION,
             "public": false,
@@ -281,12 +308,9 @@ pub async fn github_gist_backup(
                 }
             }
         });
-        let req = if let Some(id) = existing_id {
-            agent.patch(&format!("https://api.github.com/gists/{id}"))
-        } else {
-            agent.post("https://api.github.com/gists")
-        };
-        let resp = req
+        // Upload the new private Gist first so existing backups are never lost if upload fails.
+        let resp = agent
+            .post("https://api.github.com/gists")
             .set("Authorization", &format!("Bearer {token}"))
             .set("Accept", "application/vnd.github+json")
             .set("User-Agent", USER_AGENT)
@@ -295,10 +319,44 @@ pub async fn github_gist_backup(
         let detail: GistDetail = resp
             .into_json()
             .map_err(|e| AppError::from(format!("解析 Gist 响应失败: {e}")))?;
+
+        let mut deleted_count = 0usize;
+        for old_id in old_ids {
+            if old_id == detail.id {
+                continue;
+            }
+            delete_gist(&agent, &token, &old_id)?;
+            deleted_count += 1;
+        }
+
         Ok(GitHubBackupResult {
             gist_id: detail.id,
             updated_at: detail.updated_at.unwrap_or_default(),
+            deleted_count,
         })
+    })
+    .await
+    .map_err(|e| AppError::from(format!("任务执行失败: {e}")))?
+}
+
+#[tauri::command]
+pub async fn github_gist_delete(token: String) -> Result<usize, AppError> {
+    let token = token.trim().to_string();
+    if token.is_empty() {
+        return Err(AppError::from("请先登录 GitHub".to_string()));
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let agent = make_agent();
+        let old_ids: Vec<String> = find_all_backup_gists(&agent, &token)?
+            .into_iter()
+            .map(|g| g.gist_id)
+            .collect();
+        let mut deleted_count = 0usize;
+        for old_id in old_ids {
+            delete_gist(&agent, &token, &old_id)?;
+            deleted_count += 1;
+        }
+        Ok(deleted_count)
     })
     .await
     .map_err(|e| AppError::from(format!("任务执行失败: {e}")))?

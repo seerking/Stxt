@@ -110,6 +110,7 @@ pub fn build_app() -> tauri::Builder<tauri::Wry> {
             github_sync::github_gist_check,
             github_sync::github_gist_backup,
             github_sync::github_gist_restore,
+            github_sync::github_gist_delete,
             ssh::ssh_list_hosts,
             ssh::ssh_save_host,
             ssh::ssh_delete_host,
