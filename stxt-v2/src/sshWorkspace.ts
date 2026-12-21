@@ -1,6 +1,7 @@
 import { sshApi, SshHostSummary, SshOpenParams, SshVaultStatus } from "./ipc/ssh";
 import { resolveSshTheme } from "./sshTerminal";
 import type { SshTerminalInstance, SshThemeId, SshThemePreference } from "./sshTerminal";
+import { loadSettings } from "./settings";
 import { formatError, showToast } from "./toast";
 
 interface SshTab {
@@ -20,7 +21,6 @@ export interface SshWorkspaceController {
 
 const CLOSE_SVG = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`;
 const THEME_STORAGE_KEY = "stxt.ssh.theme.v2";
-const FONT_SIZE_STORAGE_KEY = "stxt.ssh.fontSize";
 
 const THEME_OPTIONS: Array<{ id: SshThemePreference; label: string }> = [
   { id: "auto", label: "跟随界面" },
@@ -45,12 +45,8 @@ function uiIsDark(): boolean {
 }
 
 function loadFontSize(): number {
-  try {
-    const raw = Number(localStorage.getItem(FONT_SIZE_STORAGE_KEY));
-    if (Number.isFinite(raw) && raw >= 11 && raw <= 22) return raw;
-  } catch {
-    // ignore
-  }
+  const raw = Number(loadSettings().fontSize);
+  if (Number.isFinite(raw) && raw >= 11 && raw <= 22) return raw;
   return 13;
 }
 
@@ -147,9 +143,6 @@ export function initSshWorkspace(rootEl: HTMLElement): SshWorkspaceController {
           <select id="ssh-ws-theme-sel" class="ssh-ws-tool-select" title="终端配色主题">
             ${THEME_OPTIONS.map((t) => `<option value="${t.id}"${t.id === themePreference ? " selected" : ""}>${t.label}</option>`).join("")}
           </select>
-          <button id="ssh-ws-font-dec" class="ssh-ws-tool-btn" type="button" title="减小字号">A-</button>
-          <span id="ssh-ws-font-label" class="ssh-ws-font-label">${currentFontSize}px</span>
-          <button id="ssh-ws-font-inc" class="ssh-ws-tool-btn" type="button" title="增大字号">A+</button>
         </div>
       </div>
       <div id="ssh-ws-searchbar" class="ssh-ws-searchbar hidden">
@@ -223,9 +216,7 @@ export function initSshWorkspace(rootEl: HTMLElement): SshWorkspaceController {
   const reconnectBtn = rootEl.querySelector("#ssh-ws-reconnect-btn") as HTMLButtonElement;
   const findBtn = rootEl.querySelector("#ssh-ws-find-btn") as HTMLButtonElement;
   const themeSel = rootEl.querySelector("#ssh-ws-theme-sel") as HTMLSelectElement;
-  const fontDecBtn = rootEl.querySelector("#ssh-ws-font-dec") as HTMLButtonElement;
-  const fontIncBtn = rootEl.querySelector("#ssh-ws-font-inc") as HTMLButtonElement;
-  const fontLabel = rootEl.querySelector("#ssh-ws-font-label") as HTMLElement;
+
   const searchBar = rootEl.querySelector("#ssh-ws-searchbar") as HTMLElement;
   const termSearchInput = rootEl.querySelector("#ssh-ws-term-search-input") as HTMLInputElement;
   const findPrevBtn = rootEl.querySelector("#ssh-ws-find-prev") as HTMLButtonElement;
@@ -574,20 +565,6 @@ export function initSshWorkspace(rootEl: HTMLElement): SshWorkspaceController {
   new MutationObserver(() => {
     if (themePreference === "auto") applyThemeToTabs();
   }).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-  const applyFontSize = (next: number) => {
-    currentFontSize = Math.min(22, Math.max(11, next));
-    fontLabel.textContent = `${currentFontSize}px`;
-    try {
-      localStorage.setItem(FONT_SIZE_STORAGE_KEY, String(currentFontSize));
-    } catch {
-      // ignore
-    }
-    for (const t of tabs) {
-      t.instance?.setFontSize(currentFontSize);
-    }
-  };
-  fontDecBtn.onclick = () => applyFontSize(currentFontSize - 1);
-  fontIncBtn.onclick = () => applyFontSize(currentFontSize + 1);
 
   function groupHosts(hosts: SshHostSummary[]): Array<[string, SshHostSummary[]]> {
     const grouped = new Map<string, SshHostSummary[]>();
