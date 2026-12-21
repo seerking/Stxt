@@ -122,6 +122,16 @@ Stxt/
 - **自定义导入字体**：优先保存在 `Stxt.exe` 同目录 `fonts/` 文件夹（只读时自动回退至 `%APPDATA%`）。
 - **右键菜单注册表路径**（仅当前用户）：`HKCU\Software\Classes\*\shell\OpenWithStxt`。
 
+## Code signing policy（代码签名政策）
+
+Stxt 的 Windows 官方发布物（`Stxt.exe`、便携 ZIP 内的可执行文件与 MSI 安装包）计划通过 SignPath Foundation 的免费开源项目签名服务进行 Authenticode 代码签名，接入完成前发布物仍未签名，校验方式见上方 SHA256SUMS 说明。
+
+Free code signing provided by SignPath.io, certificate by SignPath Foundation.
+
+- 只有本仓库 GitHub Releases 中的官方发布物属于签名范围；第三方重新打包或修改过的文件不在此列。
+- 签名私钥由 SignPath 托管，项目维护者（seerking）负责审核发布内容，发布构建在 GitHub Actions 中完成。
+- 应用内更新另使用 minisign 签名校验更新包完整性，公钥见 `stxt-v2/src-tauri/tauri.conf.json`。
+
 ## 许可证
 
 [MIT](LICENSE)
